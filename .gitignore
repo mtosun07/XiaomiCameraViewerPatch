@@ -1,0 +1,11 @@
+# Build output and Xiaomi's files: copyrighted, never publish them
+dist/
+original/
+*.exe
+*.dll
+*.orig
+c201_profiles.json
+
+# App logs can hold account and device IDs
+*.log
+log.txt
