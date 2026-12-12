@@ -1,0 +1,53 @@
+name: Camera report
+description: Tell us whether a camera works with the patch. Both "works" and "does not work" help.
+title: "[Camera] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not post account names, device IDs, tokens, IP addresses or camera pictures.
+  - type: input
+    id: model
+    attributes:
+      label: Model ID
+      description: For example xiaomi.camera.c302n. The app writes it to log.txt.
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Product name and region
+      placeholder: Xiaomi Smart Camera C302, EU
+  - type: dropdown
+    id: listed
+    attributes:
+      label: Does the camera appear in the app's list?
+      options: ["Yes", "No"]
+    validations:
+      required: true
+  - type: dropdown
+    id: video
+    attributes:
+      label: Does live video work?
+      options:
+        - "Yes, on every quality setting"
+        - "Only on some quality settings (explain below)"
+        - "No picture"
+        - "Camera is not in the list"
+    validations:
+      required: true
+  - type: dropdown
+    id: audio
+    attributes:
+      label: Does sound work?
+      options: ["Yes", "No", "Not tested"]
+  - type: dropdown
+    id: ptz
+    attributes:
+      label: Does pan and tilt work?
+      options: ["Yes", "Wrong direction", "No", "Camera does not move", "Not tested"]
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Quality settings tried (Auto, HD, SD), second lens, errors. If you paste log lines, remove all IDs first.

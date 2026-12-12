@@ -12,7 +12,6 @@ $ErrorActionPreference = 'Stop'
 $exeName  = 'Xiaomi Camera Viewer.exe'
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
 $patched  = '04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E'   # patched 1.5.3.2
-$model    = 'xiaomi.camera.c201'
 $dist     = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
 
 # Once the patch is installed, the original EXE is the .orig file.
@@ -40,21 +39,28 @@ foreach ($p in $patches) {
     Write-Host ('Patched 0x{0:X}: {1}' -f $p.Off, $p.Why)
 }
 
-# --- Profile list: the app's own list plus the C201 entry ---
+# --- Profile list: the app's own list plus the entries of camera-profiles.json ---
 $listFile = Join-Path $AppDir 'device_profile.dll'
 if (-not (Test-Path -LiteralPath $listFile)) { throw 'device_profile.dll not found. Start the original app once, close it, then try again.' }
-$json   = [IO.File]::ReadAllText($listFile)
-$before = @(($json | ConvertFrom-Json).devices).Count
-if ($before -lt 1) { throw 'device_profile.dll holds no camera profiles.' }
-if (($json | ConvertFrom-Json).devices.model -notcontains $model) {
-    $entry = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'c201-profile.json')).Trim()
-    $end   = $json.LastIndexOf(']')
-    $json  = $json.Substring(0, $end) + ',' + $entry + $json.Substring($end)
+$json  = [IO.File]::ReadAllText($listFile)
+$stock = @(($json | ConvertFrom-Json).devices)
+if ($stock.Count -lt 1) { throw 'device_profile.dll holds no camera profiles.' }
+
+$extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'camera-profiles.json')) | ConvertFrom-Json
+$add = @()
+foreach ($p in $extra) {
+    if ($stock.model -contains $p.model) { Write-Host "Already in Xiaomi's list, kept as is: $($p.model)" }
+    else { $add += $p | ConvertTo-Json -Compress -Depth 5 }
+}
+if ($add.Count -eq 0) {
+    Write-Warning "Xiaomi's own list already has every camera of this patch. You may no longer need it."
 } else {
-    Write-Warning "$model is already in Xiaomi's own list. You may no longer need this patch."
+    $end  = $json.LastIndexOf(']')
+    $json = $json.Substring(0, $end) + ',' + ($add -join ',') + $json.Substring($end)
 }
 $after = @(($json | ConvertFrom-Json).devices)
-if (@($after | Where-Object { $_.model -eq $model }).Count -ne 1) { throw 'The C201 profile is missing after the merge.' }
+if ($after.Count -ne $stock.Count + $add.Count) { throw 'The merged profile list is not valid.' }
+foreach ($p in $extra) { if ($after.model -notcontains $p.model) { throw "Profile missing after the merge: $($p.model)" } }
 
 $null = New-Item -ItemType Directory -Force $dist
 $out = Join-Path $dist $exeName
@@ -62,5 +68,5 @@ $out = Join-Path $dist $exeName
 [IO.File]::WriteAllText((Join-Path $dist 'c201_profiles.json'), $json, (New-Object Text.UTF8Encoding $false))
 if ((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash -ne $patched) { throw 'The patched EXE does not have the expected hash. Do not install it.' }
 
-Write-Host "Camera profiles: $before -> $($after.Count)"
+Write-Host "Camera profiles: $($stock.Count) -> $($after.Count)"
 Write-Host "Done. Output: $dist" -ForegroundColor Green

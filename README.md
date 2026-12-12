@@ -1,8 +1,11 @@
-# Xiaomi Camera Viewer: C201 patch
+# Xiaomi Camera Viewer: C201 and newer camera patch
 
-Adds the **Xiaomi Smart Camera C201** (`xiaomi.camera.c201`) to the Windows app **Xiaomi Camera Viewer 1.5.3.2**, including live video.
+Adds cameras that the Windows app **Xiaomi Camera Viewer 1.5.3.2** hides, so that you can watch their live video on a PC.
 
-The official app hides the C201 because the model is missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the C201 added.
+- **Xiaomi Smart Camera C201** (`xiaomi.camera.c201`): tested and working.
+- **36 other models**, such as the C300, C302, C401, C500, CW300, CW400 and CW500: **untested**, a potential fix only. [Your feedback is needed](#untested-models).
+
+The official app hides these cameras because their models are missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the missing models added.
 
 > [!WARNING]
 > This is an unofficial modification, **not affiliated with or endorsed by Xiaomi**. You use it at your own risk. Read [Security notes](#security-notes) and [Legal notice](#legal-notice) first.
@@ -20,6 +23,79 @@ Xiaomi Camera Viewer 1.5.3.2 on Windows 10 (64-bit).
 | `chuangmi.camera.ipc019` | Still works |
 
 Smart home devices that are not cameras stay hidden, as before. Other setups are untested.
+
+## Untested models
+
+> [!IMPORTANT]
+> The author does not own these cameras, so **none of them has been tested with this patch**. They are added as a potential solution. A camera may appear in the list and still show no picture, no sound or the wrong pan and tilt direction.
+
+**If you have one of them, please [report your result](../../issues/new?template=camera-report.yml)**, whether it works or not. Reports decide which models move to the tested list and which get fixed or removed.
+
+### More likely to work
+
+Users of other open source software have reported live video from these models over the same kind of connection this app uses.
+
+| Camera | Model |
+|---|---|
+| Mi Home Security Camera 1080p | `isa.camera.hlc6` |
+| Xiaomi Outdoor Camera CW400 (China) | `isa.camera.hlc8` |
+| Xiaomi Outdoor Camera CW400 | `isa.camera.hlc8a` |
+| Xiaomi Outdoor Camera AW200 | `isa.camera.hlc9a` |
+| Xiaomi Outdoor Camera CW500 (China) | `isa.camera.cw500` |
+| Xiaomi Outdoor Camera CW500 Dual | `isa.camera.500dh` |
+| Xiaomi Outdoor Camera CW500 Dual (China) | `isa.camera.hlmax` |
+| Xiaomi Smart Outdoor Camera 4 Dual (China) | `isa.camera.cw501d` |
+| Xiaomi Outdoor Camera CW700S | `isa.camera.700sa` |
+| Xiaomi Smart Camera C301 | `mxiang.camera.c301` |
+| Xiaomi Smart Camera C500 Dual (China) | `mxiang.camera.c500ch` |
+| Xiaomi Outdoor Camera CW300 | `mxiang.camera.moc006` |
+| Xiaomi Outdoor Camera AW300 (China) | `mxiang.camera.mod11` |
+| Xiaomi Outdoor Camera AW300 | `mxiang.camera.mod13` |
+| Xiaomi Smart Camera 3 3K (China) | `xiaomi.camera.069a03` |
+| Xiaomi Smart Camera 4 Dual (China) | `xiaomi.camera.082ac1` |
+| Xiaomi Smart Camera 4 Zoom (China) | `xiaomi.camera.083ac1` |
+| Xiaomi Smart Camera C300 | `xiaomi.camera.c01a01` |
+| Xiaomi Smart Camera C302 | `xiaomi.camera.c302n` |
+
+Reports for the C300, C302 and AW200 are mixed: some users got video and others did not.
+
+### Less certain
+
+These are from the same product families, but no public report of working video was found.
+
+| Camera | Model |
+|---|---|
+| Xiaomi Smart Outdoor Camera 4 4K (China) | `isa.camera.cw501` |
+| Xiaomi Outdoor Camera CW700S (China) | `isa.camera.hlzoom` |
+| Xiaomi Smart Camera C500 Dual | `mxiang.camera.c500os` |
+| Xiaomi Outdoor Camera CW300 (China) | `mxiang.camera.moc001` |
+| Xiaomi Smart Camera C401 | `xiaomi.camera.080ao1` |
+| Xiaomi Smart Camera C701 Pro | `xiaomi.camera.083ae2` |
+| Xiaomi Smart Camera 5 Pro (China) | `xiaomi.camera.090ac1` |
+| Xiaomi Smart Camera 4 Pro (China) | `xiaomi.camera.091ac1` |
+| Xiaomi Smart Camera 3 (China) | `xiaomi.camera.92ac1` |
+| Xiaomi Smart Camera Video Call Edition 2 (China) | `xiaomi.camera.096ac1` |
+| Xiaomi Smart Camera PTZ 2K (China) | `xiaomi.camera.c01a02` |
+| Xiaomi Smart Camera 4C 3.5K (China) | `xiaomi.camera.c302` |
+| Xiaomi Smart Camera C500 | `xiaomi.camera.c302o` |
+| Xiaomi Smart Camera C500 Neo | `xiaomi.camera.c500a` |
+| Xiaomi Smart Outdoor Camera 4C 3K (China) | `xiaomi.camera.cw301` |
+| Xiaomi Smart Outdoor Camera 4 Pro triple-lens (China) | `xiaomi.camera.cw701` |
+| Xiaomi Smart Camera 4 Max AI Zoom (China) | `xiaomi.camera.pc02` |
+
+"(China)" marks models sold under a Chinese product name; the English names are translations. Regional versions of one product can have different model IDs, so go by the ID.
+
+### Tips
+
+- **No picture or a blurry one?** Switch the video quality in the app from **Auto** to **HD**. Some of these models, such as the CW300, CW400 and CW500, are known to need it.
+- **Two lenses?** The app was not made for dual-lens cameras. Expect to see only one lens.
+- **Which model do I have?** With the original app, look in `log.txt` in the app folder for lines such as `ignore model: xiaomi.camera.c201`. Other smart home devices are listed there too.
+
+### Not on these lists?
+
+- Models with `chuangmi.camera` or `mijia.camera` in their ID, such as the C200, C400 and C700, are not affected. The original app already accepts them.
+- Battery, 4G and doorbell cameras, and old models that use a different protocol, are left out on purpose.
+- For any other camera, open a report with its model ID.
 
 ## Requirements
 
@@ -49,6 +125,10 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
 If the app is not in `C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer`, add `-AppDir "<folder>"` to each command.
 
+## Update
+
+To get newly added models, download the latest version of this repository and repeat the install steps. You do not need to uninstall first.
+
 ## Uninstall
 
 Close the app, then run this as administrator:
@@ -62,7 +142,7 @@ This puts the original EXE back, checks its hash and removes the files the patch
 ## What changes
 
 - 23 bytes in `Xiaomi Camera Viewer.exe`. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
-- One new file, `c201_profiles.json`: your app's own camera list plus the C201.
+- One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
 
 Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
@@ -70,7 +150,7 @@ Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 - **No automatic camera list updates.** The patched app does not download new lists. To refresh yours, restore the original, start and close the app once, then build and install again.
 - **App updates remove the patch.** Versions other than 1.5.3.2 are not supported.
-- **Only the C201 is added.** Other missing models may use different settings or protocols.
+- **Only the C201 is confirmed.** All other added models are [untested](#untested-models).
 - Xiaomi can change its servers or camera firmware at any time, which may stop the patch from working.
 
 ## Security notes
