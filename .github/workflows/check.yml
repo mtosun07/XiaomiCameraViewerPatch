@@ -1,0 +1,47 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PowerShell syntax
+        shell: powershell
+        run: |
+          $failed = $false
+          foreach ($f in Get-ChildItem scripts -Filter *.ps1) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
+            foreach ($e in $errors) { Write-Host "$($f.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+      - name: PSScriptAnalyzer
+        shell: powershell
+        run: |
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $issues = Invoke-ScriptAnalyzer -Path scripts -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost
+          $issues | Format-Table -AutoSize
+          if ($issues) { exit 1 }
+
+      - name: Camera profiles
+        shell: powershell
+        run: |
+          $list = Get-Content scripts/camera-profiles.json -Raw | ConvertFrom-Json
+          $models = $list.model
+          if ($models.Count -ne ($models | Sort-Object -Unique).Count) { throw 'Duplicate model in camera-profiles.json.' }
+          foreach ($p in $list) {
+            foreach ($k in 'model', 'miss_version', 'full_encrypt', 'video_encoding', 'audio_encoding', 'ptz_direction', 'version') {
+              if ($null -eq $p.$k) { throw "$($p.model): missing $k" }
+            }
+          }
+          Write-Host "$($models.Count) profiles OK"

@@ -7,6 +7,8 @@ Adds cameras that the Windows app **Xiaomi Camera Viewer 1.5.3.2** hides, so tha
 
 The official app hides these cameras because their models are missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the missing models added.
 
+It also fixes full screen on PCs with more than one monitor. In the original app, full screen works only on the primary monitor. On a monitor above or to the left of it, the window jumps to another monitor instead and does not fill the screen.
+
 > [!WARNING]
 > This is an unofficial modification, **not affiliated with or endorsed by Xiaomi**. You use it at your own risk. Read [Security notes](#security-notes) and [Legal notice](#legal-notice) first.
 
@@ -22,7 +24,9 @@ Xiaomi Camera Viewer 1.5.3.2 on Windows 10 (64-bit).
 | `chuangmi.camera.026c02` | Still works |
 | `chuangmi.camera.ipc019` | Still works |
 
-Smart home devices that are not cameras stay hidden, as before. Other setups are untested.
+Smart home devices that are not cameras stay hidden, as before.
+
+Full screen was tested with four monitors: the primary one, one above it, one to its left and one diagonally above left, with different resolutions. Other setups are untested.
 
 ## Untested models
 
@@ -107,7 +111,7 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
 ## Install
 
-1. Download this repository (**Code > Download ZIP**) and extract it, or clone it.
+1. Download the source code ZIP of the [latest release](../../releases/latest) and extract it, or clone this repository.
 2. Open PowerShell in the repository folder and build the patched files:
 
    ```powershell
@@ -127,7 +131,7 @@ If the app is not in `C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer`, add `
 
 ## Update
 
-To get newly added models, download the latest version of this repository and repeat the install steps. You do not need to uninstall first.
+To get newly added models and fixes, download the [latest release](../../releases/latest) and repeat the install steps. You do not need to uninstall first: the install script replaces an earlier version of the patch. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Uninstall
 
@@ -141,7 +145,7 @@ This puts the original EXE back, checks its hash and removes the files the patch
 
 ## What changes
 
-- 23 bytes in `Xiaomi Camera Viewer.exe`. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
+- 90 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list and 67 for the full screen fix. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
 - One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
 
 Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).

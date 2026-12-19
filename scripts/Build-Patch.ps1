@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 $exeName  = 'Xiaomi Camera Viewer.exe'
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
-$patched  = '04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E'   # patched 1.5.3.2
+$patched  = '8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE'   # patched 1.5.3.2, patch 1.1.0
 $dist     = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
 
 # Once the patch is installed, the original EXE is the .orig file.
@@ -24,11 +24,31 @@ if ($hash -ne $expected) { throw "Unsupported EXE ($hash). This patch only fits 
 # --- EXE ---
 $bytes = [IO.File]::ReadAllBytes($src)
 $ascii = [Text.Encoding]::ASCII
+function ConvertFrom-Hex([string]$s) { [byte[]]($s.Trim() -split '\s+' | ForEach-Object { [Convert]::ToByte($_, 16) }) }
+
+# Full screen on monitors above or left of the primary one (see docs/TECHNICAL.md).
+# 0x460055: the window's top edge was set to -1 instead of one pixel above its own monitor.
+# 0x4600A3: leaving full screen moved a maximized window to (0,0), the primary monitor.
+#           It now gets the work area of its own monitor, as the app's maximize button does.
 $patches = @(
     @{ Why = 'skip the profile list download, use the local file'
        Off = 0xE755C;  Old = [byte[]](0xE8,0xDF,0xF5,0xFF,0xFF); New = [byte[]](0x33,0xC0,0x90,0x90,0x90) },
     @{ Why = 'read c201_profiles.json instead of device_profile.dll'
-       Off = 0x8167C4; Old = $ascii.GetBytes("device_profile.dll`0"); New = $ascii.GetBytes("c201_profiles.json`0") }
+       Off = 0x8167C4; Old = $ascii.GetBytes("device_profile.dll`0"); New = $ascii.GetBytes("c201_profiles.json`0") },
+    @{ Why = 'full screen: top edge relative to the monitor'
+       Off = 0x5F455
+       Old = (ConvertFrom-Hex '6A FF 8D 4D D0 FF 15 C0 37 52 00')
+       New = (ConvertFrom-Hex 'FF 4D D4 90 90 90 90 90 90 90 90') },
+    @{ Why = 'full screen: restore on the same monitor'
+       Off = 0x5F4A3
+       Old = (ConvertFrom-Hex '8B 4D FC FF 15 80 49 52 00 8B C8 FF 15 54 3B 52 00 50 8B 4D FC FF 15 80 49 52 00 8B C8 FF 15 58 3B 52 00 50 6A 00 6A 00 8B 4D FC FF 15 58 49 52 00')
+       New = (ConvertFrom-Hex '83 EC 08 8B 4D FC 8B C4 50 FF 15 1C 46 52 00 83 EC 10 8B D4 50 52 FF 15 08 46 52 00 8B C8 FF 15 04 46 52 00 50 8B 4D FC FF 15 54 49 52 00 83 C4 18') },
+    @{ Why = 'full screen: relocation table entries of the changed code'
+       Off = 0x874732; Old = (ConvertFrom-Hex '5C 30'); New = (ConvertFrom-Hex '00 00') },
+    @{ Why = 'full screen: relocation table entries of the changed code'
+       Off = 0x87473C
+       Old = (ConvertFrom-Hex 'A8 30 B0 30 BA 30 C2 30 D0 30')
+       New = (ConvertFrom-Hex 'AE 30 BB 30 C3 30 CD 30 00 00') }
 )
 foreach ($p in $patches) {
     if ($p.Old.Length -ne $p.New.Length) { throw 'Patch length mismatch.' }

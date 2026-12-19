@@ -1,0 +1,47 @@
+name: Bug report
+description: A script fails, or the patched app does something wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not post account names, device IDs, tokens, IP addresses or camera pictures.
+        To report a camera model, use the Camera report form instead.
+  - type: input
+    id: version
+    attributes:
+      label: Patch version
+      description: From the release you downloaded, or the latest entry in CHANGELOG.md.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 10 22H2, 64-bit
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where does it go wrong?
+      options:
+        - Build-Patch.ps1
+        - Install-Patch.ps1
+        - Restore-Original.ps1
+        - The patched app
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The steps you took, what you expected and what happened instead. Paste the full error text of the script.
+    validations:
+      required: true
+  - type: textarea
+    id: monitors
+    attributes:
+      label: Monitors
+      description: Only for display or full screen problems. How many monitors, their resolutions and how they are arranged.

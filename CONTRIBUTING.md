@@ -1,0 +1,19 @@
+# Contributing
+
+Thanks for helping. The most useful contribution is a test report for a camera model.
+
+## Camera reports
+
+Open an issue with the **Camera report** form. Both "works" and "does not work" help. Remove account names, device IDs, tokens, IP addresses and camera pictures before you post anything.
+
+## Bugs
+
+Open an issue with the **Bug report** form. Include the patch version, your Windows version and the exact error text of the script.
+
+## Pull requests
+
+- Keep each pull request to one change.
+- Never add Xiaomi files, patched files or parts of them. The repository holds scripts and documentation only.
+- For a new camera model, add its entry to `scripts/camera-profiles.json` and to the lists in `README.md`, and say where its details come from.
+- For a change to the EXE, document the address, the old and new bytes and the reason in `docs/TECHNICAL.md`, and update the hashes in all three scripts.
+- Run `Build-Patch.ps1` before you submit, and check that it finishes without errors.

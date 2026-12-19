@@ -27,7 +27,42 @@ The list examined had 41 entries and no C201. Adding the C201 to `device_profile
 | `0xE755C` | `0x4E815C` | `E8 DF F5 FF FF` (`call 0x4E7740`) | `33 C0 90 90 90` (`xor eax, eax` and three `nop`) | The download counts as failed, so the app reads the local file |
 | `0x8167C4` | `0xC177C4` | `device_profile.dll` | `c201_profiles.json` | The app reads the patch's own file and leaves the stock file alone |
 
-The second change replaces a string of the same length (18 characters). No other byte changes.
+The second change replaces a string of the same length (18 characters).
+
+The full screen fix adds the changes listed under [Full screen on other monitors](#full-screen-on-other-monitors). No other byte changes.
+
+## Full screen on other monitors
+
+The app has no real full screen mode for its main window. The tile's full screen button calls `0x45FFD0`, which resizes the frameless main window to cover the monitor it is on, and back.
+
+| Address | Role |
+|---|---|
+| `0x45FFD0` | Turns full screen on or off for the main window (`this->parent()`) |
+| `0x460030` | On: saves the geometry, gets `screenGeometry(screenNumber(window))` and applies it |
+| `0x460082` | Off: restores the saved geometry. A maximized window is then moved to `(0, 0)` |
+
+Two lines are wrong for any monitor whose top edge is not at 0, or whose left edge is not at 0:
+
+- **On:** the rectangle's top edge is set with `QRect::setY(-1)`. The intent is to start one pixel above the monitor, but `-1` is an absolute coordinate. On a monitor above the primary one, for example from y = -1440 to -1, the window becomes one pixel high at y = -1 and Windows places it on the monitor below.
+- **Off:** `setGeometry(0, 0, width, height)` puts a maximized window on the primary monitor.
+
+The fix:
+
+| File offset | Address | Before | After |
+|---|---|---|---|
+| `0x5F455` | `0x460055` | `push -1`, `lea ecx, [ebp-30h]`, `call QRect::setY` | `dec dword ptr [ebp-2Ch]` (`y1` of the rectangle) and 8 `nop` |
+| `0x5F4A3` | `0x4600A3` | `setGeometry(0, 0, geometry().width(), geometry().height())` | `setGeometry(QApplication::desktop()->availableGeometry(pos()))`, the same call the app's own maximize button uses |
+
+So the top edge is now one pixel above the window's own monitor, and leaving full screen maximizes the window on the monitor it came from. On the primary monitor nothing changes.
+
+The EXE is built with ASLR (`/DYNAMICBASE`), so Windows can load it at another address and then corrects every absolute address listed in the `.reloc` section. The relocation entries of the changed code are adjusted to match:
+
+| File offset | Page | Before | After |
+|---|---|---|---|
+| `0x874732` | `0x460000` | `0x305C` | `0x0000` (the `setY` call is gone) |
+| `0x87473C` | `0x460000` | `0x30A8`, `0x30B0`, `0x30BA`, `0x30C2`, `0x30D0` | `0x30AE`, `0x30BB`, `0x30C3`, `0x30CD`, `0x0000` |
+
+An entry of `0x0000` has type `IMAGE_REL_BASED_ABSOLUTE`, which Windows skips.
 
 ## Camera profiles
 
@@ -82,4 +117,7 @@ At startup the app looks for unexpected `.exe` and `.dll` files in its folder. T
 | File | SHA-256 |
 |---|---|
 | Original `Xiaomi Camera Viewer.exe` | `8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442` |
-| Patched `Xiaomi Camera Viewer.exe` | `04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E` |
+| Patched `Xiaomi Camera Viewer.exe`, patch 1.1.0 | `8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE` |
+| Patched `Xiaomi Camera Viewer.exe`, patch 1.0.0 | `04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E` |
+
+The install script accepts the 1.0.0 file and replaces it. The restore script accepts both.
