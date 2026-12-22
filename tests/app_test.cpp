@@ -465,7 +465,8 @@ int main(int argc, char **argv)
     /* what was downloaded is there without the camera: of one that is not connected, and of one that is not in the app any more */
     {
         languages->show(); click(languages, turkish); QCoreApplication::processEvents();
-        const QString mine = dir + "/clips/Zeta_i_ [some.model 555]/2020-01-02_03-04-05+0300-555.mp4", old = dir + "/clips/" + QString::fromUtf8("Kap\xC4\xB1") + " [old.model 4242]/2020-01-02/2020-01-02_03-04-05+0300.mp4";
+        const int minutes = QDateTime(QDate(2020, 1, 2), QTime(3, 0)).offsetFromUtc() / 60; const QString zone = QString::asprintf("%c%02d%02d", minutes < 0 ? '-' : '+', qAbs(minutes) / 60, qAbs(minutes) % 60);
+        const QString mine = dir + "/clips/Zeta_i_ [some.model 555]/2020-01-02_03-04-05" + zone + "-555.mp4", old = dir + "/clips/" + QString::fromUtf8("Kap\xC4\xB1") + " [old.model 4242]/2020-01-02/2020-01-02_03-04-05" + zone + ".mp4";
         for (const QString &n : { mine, old }) { QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.write("x"); }
         w->hide(); w->show(); CHECK(cams->count() == 5);
         cams->setCurrentRow(3); CHECK(views->count() == 3 && rows->rowCount() == 1 && text(0, 3) == saved_text && text(0, 2).isEmpty() && connect_button->isVisible() && !now->isVisible());
@@ -492,7 +493,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 4; i++) CHECK(text(i, 3) == saved_text);
         said.clear(); choose(card, "Kapat"); CHECK(said.contains(QString::fromUtf8("Hepsi zaten bilgisayarda.")));
         /* the card of another camera */
-        { const QString n = dir + "/clips/other.model [other.model 987]/2020-01-02_03-01-30" + QFileInfo(mine).fileName().mid(19, 5) + ".mp4"; QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.close(); w->hide(); w->show(); cams->setCurrentRow(2); CHECK(rows->rowCount() == 1);
+        { const QString n = dir + "/clips/other.model [other.model 987]/2020-01-02_03-01-30" + zone + ".mp4"; QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.close(); w->hide(); w->show(); cams->setCurrentRow(2); CHECK(rows->rowCount() == 1);
           said.clear(); choose(card, QString::fromUtf8("\xC4\xB0ptal")); CHECK(said.contains(QString::fromUtf8("Dikkat: Kart bu kameran\xC4\xB1n de\xC4\x9Fil, Zeta<i> kameras\xC4\xB1n\xC4\xB1n gibi g\xC3\xB6r\xC3\xBCn\xC3\xBCyor.")) && rows->rowCount() == 1); QFile::copy("ask-import.png", dir + "/ask-import.png"); CHECK(QDir(QFileInfo(n).path()).removeRecursively()); }
         CHECK(QDir(dir + "/clips/Zeta_i_ [some.model 555]/2020-01-02").removeRecursively());
         CHECK(QFile::remove(mine)); w->hide(); w->show(); CHECK(!now->isVisible()); cams->setCurrentRow(3); CHECK(views->count() == 2 && rows->rowCount() == 0); cams->setCurrentRow(2);
