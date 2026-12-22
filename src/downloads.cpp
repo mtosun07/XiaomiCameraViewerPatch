@@ -609,7 +609,7 @@ private:
         else if (view >= FirstDay && view - FirstDay < m_days.size()) rows = clipRows(m_days[view - FirstDay].first, m_days[view - FirstDay].last);
         m_model->dates = view < FirstDay;
         m_table->setColumnHidden(Clips::Camera, view != QueueView);
-        if (keep && rows == m_model->rows()) return;
+        if (keep && std::equal(rows.cbegin(), rows.cend(), m_model->rows().cbegin(), m_model->rows().cend())) return;    /* the == of QVector does not compile with versions after Visual Studio 2022 */
 
         QSet<QPair<QByteArray, DWORD>> selected;
         const Row *top = nullptr;
