@@ -161,7 +161,7 @@ A joined video is a normal MP4 file with one index. At its end is a box of the t
 | Version (1), number of recordings | 8 bytes |
 | For each recording: start (Unix time), size of its samples; then for the video and for the sound: number of samples, number of samples of silence added behind them, original length of the last sample | 32 bytes |
 
-A video that another program has changed usually loses this box. Its recordings can then only be joined again from files of their own.
+A video that another program has changed usually loses this box. Its recordings are then downloaded again when they are to be joined, if the camera still has them, and removed afterwards.
 
 On the SD card of `chuangmi.camera.ipc019`, the only one examined, the recordings are in `MIJIA_RECORD_VIDEO\2026120507\00M00S_<Unix time>.mp4`. They have the same start and size as in the list and in a download.
 

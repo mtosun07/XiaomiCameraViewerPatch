@@ -734,13 +734,29 @@ static void exports(const QString &dir)
     /* clips that are only in a joined video, with one that is a file: taken out of it, and the video stays as it is */
     {
         restart(); const QString e = dir + "/export-in"; Library m; m.setFolder(e); m.join(c, { clip(0), clip(1), clip(2) }, whole_one); arrive(); CHECK(step(m, t) && m.joined(c).size() == 3); put(m.path(c, clip(3)), 3); m.lookAgain(); const QString video = m.joinedFile(c, h); QFile v(video); CHECK(v.open(QIODevice::ReadOnly)); const QByteArray was = v.readAll(); v.close();
-        CHECK(!m.notInside(c, { clip(0), clip(2), clip(3) }) && m.exportJoined(c, { clip(3), clip(2), clip(0) }, whole_one, out + "/inside.mp4", false) && all(m) && m.exportState().videos == 1 && !m.exportState().error && !m.exportState().alone);
+        CHECK(m.outside(c, { clip(0), clip(2), clip(3) }).isEmpty() && m.exportJoined(c, { clip(3), clip(2), clip(0) }, whole_one, out + "/inside.mp4", false) && all(m) && m.exportState().videos == 1 && !m.exportState().error && !m.exportState().alone);
         Mp4File f; const std::atomic<bool> go{ false }; CHECK(f.open(out + "/inside.mp4", go) && f.tracks[0].samples.size() == 120); for (int i = 0; i < 3; i++) { const Mp4Sample &s = f.tracks[0].samples[i * 40]; CHECK(f.data.mid(int(s.offset), int(s.size)) == one('V', int((h + DWORD(i < 1 ? 0 : i + 1) * 60) / 60 % 100) * (i < 2) + 3 * (i == 2), 0)); }
         CHECK(v.open(QIODevice::ReadOnly) && v.readAll() == was); v.close(); CHECK(!m.exportJoined(c, { clip(0), clip(1) }, whole_one, video, false));
         /* from the video that was just made, too: nothing is lost on the way */
         { Mp4Parts p; CHECK(p.open(out + "/inside.mp4") && p.has(h) && !p.has(h + 60) && p.has(h + 120) && p.has(h + 180)); }
         /* a video without that knowledge is said to be one; if it is damaged meanwhile, that is an error and no video */
-        { QByteArray old = was; old.replace("uuid", "free"); CHECK(v.open(QIODevice::WriteOnly)); v.write(old); v.close(); } CHECK(m.notInside(c, { clip(0), clip(1), clip(3) }) == 2);
+        { QByteArray old = was; old.replace("uuid", "free"); CHECK(v.open(QIODevice::WriteOnly)); v.write(old); v.close(); } CHECK(m.outside(c, { clip(0), clip(1), clip(3) }) == QSet<DWORD>({ h, h + 60 }));
+        /* they come from the camera again, and go afterwards; the old video stays, and so does a clip that is wanted for itself */
+        restart(); setClips("x1", { h, h + 60, h + 120 }); const QStringList here = videos(e);
+        CHECK(m.exportJoined(c, { clip(0), clip(1), clip(3) }, whole_one, out + "/again.mp4", false) && queue.size() == 2 && queue[0].first && m.joinState().fetching == 2 && m.joinState().exports == 1);
+        for (int i = 0; i < 4; i++) m.joinStep(t); CHECK(m.joinState().percent < 0 && m.joinState().exports == 1); queue[1].state = DL_ACTIVE; arrive(); m.joinStep(t); CHECK(m.joinState().percent < 0 && m.joinState().fetching == 1);
+        queue[1].state = DL_QUEUED; arrive(); CHECK(all(m) && m.exportState().videos == 1 && !m.exportState().missing && !m.joinState().fetching && f.open(out + "/again.mp4", go) && f.tracks[0].samples.size() == 120 && videos(e) == here && m.joined(c).size() == 3);
+        restart(); m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false); m.keepAlone({ ClipKey("x1", h + 60) }); arrive(); CHECK(all(m) && m.exportState().videos == 1 && !videos(e).contains(stamp(h)) && videos(e).contains(stamp(h + 60))); QFile::remove(m.path(c, clip(1))); m.lookAgain();
+        /* asked for twice: the second video has them too before they go */
+        restart(); m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false); arrive(); m.refreshJobs(); CHECK(m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/twice.mp4", false) && m.joinState().exports == 2 && all(m) && m.exportState().videos == 2 && !m.exportState().error && QFile::remove(out + "/twice.mp4") && videos(e) == here);
+        /* one does not come: no video, and nothing is left; the same when it is cancelled */
+        QFile::remove(out + "/again.mp4"); restart(); m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false); queue[1].state = DL_FAILED; queue[1].error = DL_E_NO_REPLY; arrive(); CHECK(all(m) && m.exportState().missing == 1 && !m.exportState().videos && !QFile::exists(out + "/again.mp4") && videos(e) == here);
+        restart(); m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false); queue[1].state = DL_ACTIVE; arrive(); m.refreshJobs(); queue[1].state = DL_QUEUED; m.cancelAll(); CHECK(queue[1].state == DL_CANCELLED && !m.joinState().exports && videos(e) == here);
+        /* the video says where they are, but it is damaged there: noticed while it is read, and the camera is asked then */
+        { QByteArray torn = was; const int at = torn.lastIndexOf("co64") + 12; torn[at + 1] = char(0x7F); CHECK(v.open(QIODevice::WriteOnly)); v.write(torn); v.close(); }
+        restart(); m.lookAgain(); CHECK(m.outside(c, { clip(0), clip(1) }).isEmpty() && m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false) && queue.isEmpty()); for (int i = 0; i < 500 && queue.isEmpty(); i++) { m.joinStep(t); QThread::msleep(2); }
+        CHECK(queue.size() == 2 && m.joinState().fetching == 2 && !m.exportState().error); arrive(); CHECK(all(m) && m.exportState().videos == 1 && !m.exportState().error && f.open(out + "/again.mp4", go) && f.tracks[0].samples.size() == 80 && videos(e) == here); QFile::remove(out + "/again.mp4");
+        restart(); setClips("x1", {}); m.lookAgain();
         CHECK(m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/none.mp4", false) && all(m) && m.exportState().error == ERROR_FILE_CORRUPT && !m.exportState().videos && !QFile::exists(out + "/none.mp4"));
         QFile::remove(out + "/inside.mp4"); restart(); l.setFolder(d);
     }

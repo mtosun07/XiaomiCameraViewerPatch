@@ -446,7 +446,9 @@ void Library::cancelAll()
     stopImport();
     stopJoin();
     m_groups.clear();
+    const QVector<Export> exports = m_exports;
     m_exports.clear();
+    for (const Export &x : exports) removeFetched(x);
     noteJoins();
     refreshJobs();
     storeQueue();

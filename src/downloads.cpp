@@ -771,12 +771,20 @@ private:
 
     void exportJoined(const dl_camera &c, const QVector<dl_clip> &clips, const JoinChoice &how)
     {
-        if (const int n = g_library->notInside(c, clips)) {
-            QMessageBox m(QMessageBox::Warning, T("Save as"), T("%1 of the recordings are only in a joined video that does not say where they are in it. It was made by an earlier version, or changed by another program. Leave them out of the selection.").arg(n), QMessageBox::NoButton, this);
-            m.setObjectName("ask_outside");
-            m.addButton(T("Close"), QMessageBox::RejectRole);
-            m.exec();
-            return;
+        const QSet<DWORD> again = g_library->outside(c, clips);     /* these come from the camera once more */
+        if (!again.isEmpty()) {
+            QSet<DWORD> gone = again;
+            const QVector<dl_clip> card = g_library->clips(c.did);
+            for (const dl_clip &k : card) gone.remove(k.start);
+            if (!gone.isEmpty()) {
+                QMessageBox m(QMessageBox::Warning, T("Save as"), (card.isEmpty() ? T("%1 of the recordings are only in a joined video that does not say where they are in it, so they have to be downloaded again. Connect the camera first.")
+                                                                                 : T("%1 of the recordings are only in a joined video that does not say where they are in it, and they are not on the camera's SD card any more. Leave them out of the selection.")).arg(gone.size()), QMessageBox::NoButton, this);
+                m.setObjectName("ask_outside");
+                m.addButton(T("Close"), QMessageBox::RejectRole);
+                m.exec();
+                return;
+            }
+            if (!folderThere()) { refresh(); return; }
         }
         const SameFolder same;
         bool known;
@@ -804,6 +812,7 @@ private:
             const QString d = QFileDialog::getExistingDirectory(this, T("Folder for the joined videos"), folder);
             if (!d.isEmpty() && g_library->exportJoined(c, clips, how, d, true)) m_table->clearSelection();
         }
+        if (g_library->joinState().fetching) want(QSet<QByteArray>() << QByteArray(c.did));
         refresh();
     }
 
@@ -1114,8 +1123,9 @@ private:
         if (join.waiting) lines << T("Videos to be joined once their clips are here: %1").arg(join.waiting);
         const Library::ExportState &written = g_library->exportState();
         m_exportSeen = isVisible() && !join.exports;
+        if (join.fetching) lines << T("Downloaded again for a joined video, and removed afterwards: %1").arg(join.fetching);
         if (join.exports > 1) lines << T("Videos that are still to be written: %1").arg(join.exports - 1);
-        if (written.videos && !join.exports) lines << T("Joined videos written: %1").arg(written.videos) + (written.alone ? "  -  " + T("Kept as separate clips: %1").arg(written.alone) : QString());
+        if ((written.videos || written.alone) && !join.exports) lines << T("Joined videos written: %1").arg(written.videos) + (written.alone ? "  -  " + T("Kept as separate clips: %1").arg(written.alone) : QString());
         const Library::ImportState &import = g_library->importState();
         if (import.running) lines << T("Importing from the card: %1").arg(QString("%1, %2 / %3  -  %4%").arg(m_names.value(import.did)).arg(import.done).arg(import.total).arg(import.percent));
         m_importSeen = import.total && !import.running;
@@ -1133,6 +1143,7 @@ private:
             error = QString("%1, %2 - %3").arg(m_names.value(last.did, QString::fromUtf8(last.did)), at(last.clip.start).toString("yyyy-MM-dd HH:mm:ss"), failure(last));
         if (join.error) error += (error.isEmpty() ? "" : "\n") + T("A joined video could not be written and is tried again: %1").arg(reason(join.error));
         if (written.error) error += (error.isEmpty() ? "" : "\n") + T("A joined video could not be written: %1").arg(reason(written.error));
+        if (written.missing) error += (error.isEmpty() ? "" : "\n") + T("A joined video was not written, because recordings did not come from the camera: %1").arg(written.missing);
         QString why;
         if (import.error) why = import.error < 0 ? T("The card cannot be read any more. The next import goes on from there.") : T("The import has stopped: %1").arg(reason(import.error));
         else if (import.failed) why = T("Recordings on the card that are damaged or could not be copied: %1").arg(import.failed);

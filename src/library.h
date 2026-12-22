@@ -100,7 +100,7 @@ public:
     void dropFromJoins(const QSet<ClipKey> &clips);
     void joinStep(const QDateTime &now);                    /* every few seconds */
     void stopJoin();                                        /* waits until the file is closed; it starts again with joinStep */
-    struct JoinState { int waiting; int percent; QByteArray did; DWORD first, last; int error; int exports; };   /* percent -1: none is being written; error: of Windows; exports: what exportJoined() has left */
+    struct JoinState { int waiting; int percent; QByteArray did; DWORD first, last; int error; int exports; int fetching; };   /* percent -1: none is being written; error: of Windows; exports: what exportJoined() has left; fetching: the recordings that it waits for */
     JoinPlan planned(const dl_camera &c, const QVector<dl_clip> &clips, const JoinChoice &how);     /* what join() would do */
     void keepAlone(const QSet<ClipKey> &clips);            /* the files stay when they are in the joined video */
     static qint64 largestFile;
@@ -110,10 +110,10 @@ public:
     static JoinPlan exportPlan(QVector<dl_clip> clips, const JoinChoice &how, bool *known);     /* known: the lengths are, and so is the rest of the plan */
     QString exportFolder(const dl_camera &c, const dl_clip &first);     /* to begin with: that of the clip, or the next one if a numbered folder is full */
     static QString exportName(const dl_camera &c, const dl_clip &first, const dl_clip &last);
-    int notInside(const dl_camera &c, const QVector<dl_clip> &clips);   /* how many are only in a joined video that does not say where they are in it */
+    QSet<DWORD> outside(const dl_camera &c, const QVector<dl_clip> &clips);     /* those that are only in a joined video that does not say where they are in it: exportJoined() downloads them again, and removes them afterwards */
     static QString freeName(const QString &folder, const QString &name);     /* the same with a number, if there is such a video already */
     bool exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder);     /* target: a folder, or one file, which is replaced. false: it is one of the clips */
-    struct ExportState { int videos = 0, alone = 0, error = 0; };   /* what came of it; error: of Windows */
+    struct ExportState { int videos = 0, alone = 0, error = 0, missing = 0; };  /* what came of it; error: of Windows; missing: recordings that the camera did not send, so there is no video */
     const ExportState &exportState() const { return m_exportState; }
     void forgetExport() { if (m_exports.isEmpty()) m_exportState = ExportState(); }
     JoinState joinState() const;
@@ -161,10 +161,12 @@ private:
     bool collect(const QDateTime &now);                     /* false: not yet */
     void loadJoins();
     void storeJoins();
-    struct Export { QByteArray did; QVector<JoinClip> clips; int minutes; QString folder, file, id; bool small_files; };     /* minutes: at most in one video, or 0 */
+    struct Export { dl_camera camera; QVector<JoinClip> clips; int minutes; QString folder, file, id; bool small_files; QSet<DWORD> fetched, own; };     /* minutes: at most in one video, or 0; fetched: downloaded again for it; own: and removed afterwards */
     QVector<Export> m_exports;                              /* the first one is being written; m_threadGroup is 0 meanwhile */
     ExportState m_exportState;
     void startExport();
+    bool nextExport();                                      /* the first one becomes one that has all its recordings; false: there is none */
+    void removeFetched(const Export &x);
     JoinClip source(const dl_camera &c, const dl_clip &clip);
     bool collectExport();                                   /* false: not yet */
     QVector<Group> m_groups;

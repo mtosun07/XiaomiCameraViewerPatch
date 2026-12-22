@@ -33,6 +33,7 @@ public:
     QVector<JoinedVideo> done;
     QSet<DWORD> joined;                                         /* for collect() */
     int moves = 0;
+    QString bad;                                                /* the joined video that a clip could not be taken out of */
     int error = 0;                                              /* of Windows */
     std::atomic<int> percent{ 0 };
     std::atomic<bool> stop{ false };
@@ -58,6 +59,7 @@ private:
         const int e = parts->error;
         parts.reset();
         error = e ? e : ERROR_FILE_CORRUPT;
+        bad = file;
         return false;
     }
 
@@ -67,6 +69,7 @@ private:
             if (!c.inside) return f.open(c.file, stop);
             if (openParts(c.file) && parts->read(c.clip.start, &f, stop)) return true;
             if (!f.error) f.error = error ? error : ERROR_FILE_CORRUPT;     /* there is no other file of it */
+            if (!stop) bad = c.file;
         } catch (const std::bad_alloc &) { if (c.inside) f.error = ERROR_NOT_ENOUGH_MEMORY; }
         return false;
     }
@@ -261,6 +264,7 @@ int Library::join(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &
 void Library::keepAlone(const QSet<ClipKey> &clips)
 {
     for (Group &g : m_groups) for (Member &m : g.clips) if (m.own && clips.contains(ClipKey(g.did, m.clip.start))) m.own = false;
+    for (Export &x : m_exports) for (const JoinClip &k : x.clips) if (clips.contains(ClipKey(x.camera.did, k.clip.start))) x.own.remove(k.clip.start);
 }
 
 void Library::dropFromJoins(const QSet<ClipKey> &clips)
@@ -293,11 +297,12 @@ void Library::stopJoin()
 
 Library::JoinState Library::joinState() const
 {
-    JoinState s = { m_groups.size(), -1, QByteArray(), 0, 0, 0, m_exports.size() };
+    JoinState s = { m_groups.size(), -1, QByteArray(), 0, 0, 0, m_exports.size(), 0 };
+    for (const Export &x : m_exports) for (DWORD t : x.fetched) if (!m_alone.value(x.camera.did).contains(t)) s.fetching++;
     for (const Group &g : m_groups) if (!s.error) s.error = g.error;
     if (m_thread && !m_threadGroup) {
         s.percent = m_percent;
-        s.did = m_exports.first().did;
+        s.did = m_exports.first().camera.did;
         s.first = m_exports.first().clips.first().clip.start;
         s.last = m_exports.first().clips.last().clip.start + m_exports.first().clips.last().clip.seconds;
     } else if (m_thread) for (const Group &g : m_groups) if (g.id == m_threadGroup) {
@@ -406,7 +411,7 @@ void Library::joinStep(const QDateTime &now)
         }
         if (!(m_threadGroup ? collect(now) : collectExport())) return;
     }
-    if (!m_exports.isEmpty()) { startExport(); return; }
+    if (nextExport()) { startExport(); return; }
     if (m_groups.isEmpty()) return;
     refreshJobs();
     const int before = m_joining.size();
@@ -483,17 +488,17 @@ JoinClip Library::source(const dl_camera &c, const dl_clip &clip)
     return JoinClip{ inside ? joinedFile(c, clip.start) : path(c, clip), clip, inside };
 }
 
-int Library::notInside(const dl_camera &c, const QVector<dl_clip> &clips)
+QSet<DWORD> Library::outside(const dl_camera &c, const QVector<dl_clip> &clips)
 {
     QHash<QString, std::shared_ptr<Mp4Parts>> videos;
     const QSet<DWORD> inside = joined(c);
-    int n = 0;
+    QSet<DWORD> n;
     for (const dl_clip &k : clips) {
         if (!inside.contains(k.start)) continue;
         const QString file = joinedFile(c, k.start);
         std::shared_ptr<Mp4Parts> &p = videos[file];
         if (!p) { p = std::make_shared<Mp4Parts>(); p->open(file); }
-        if (!p->has(k.start)) n++;
+        if (!p->has(k.start)) n.insert(k.start);
     }
     return n;
 }
@@ -504,20 +509,74 @@ bool Library::exportJoined(const dl_camera &c, QVector<dl_clip> clips, const Joi
     std::sort(clips.begin(), clips.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
     if (!folder) for (const dl_clip &k : clips) if (!QDir::cleanPath(source(c, k).file).compare(QDir::cleanPath(target), Qt::CaseInsensitive)) return false;
     forgetExport();
+    const QSet<DWORD> again = outside(c, clips);
+    refreshJobs();
     for (int i = 0, end; i < clips.size(); i = end) {
         end = how.period == JoinLength ? clips.size() : groupEnd(clips, i, how, offsets);     /* the thread knows the real lengths */
         if (end - i < 2) { m_exportState.alone++; continue; }
-        Export x = { c.did, {}, how.period == JoinLength ? int(LENGTH_MINUTES) : 0, folder ? target : QFileInfo(target).path(), folder ? QString() : target, fileId(c.did), false };
-        for (int k = i; k < end; k++) x.clips << source(c, clips[k]);
+        Export x = { c, {}, how.period == JoinLength ? int(LENGTH_MINUTES) : 0, folder ? target : QFileInfo(target).path(), folder ? QString() : target, fileId(c.did), false, {}, {} };
+        for (int k = i; k < end; k++) {
+            x.clips << source(c, clips[k]);
+            if (!again.contains(clips[k].start)) continue;
+            x.fetched.insert(clips[k].start);
+            add(c, clips[k], true);
+        }
+        x.own = x.fetched;
         m_exports << x;
     }
     m_version++;
     return true;
 }
 
+/* The joined video still has them. */
+void Library::removeFetched(const Export &x)
+{
+    const QByteArray did = x.camera.did;
+    saved(x.camera);
+    for (DWORD t : x.own) {
+        bool wanted = false;
+        for (Export &o : m_exports) for (const JoinClip &k : o.clips) if (did == o.camera.did && k.clip.start == t && !k.inside) { wanted = true; o.own.insert(t); }
+        if (wanted) continue;
+        const dl_job j = m_jobs.value(ClipKey(did, t), dl_job());
+        if (j.id && (j.state == DL_QUEUED || j.state == DL_ACTIVE)) dl_cancel(j.id);
+        const QString place = m_alone[did].value(t), video = joinedFile(x.camera, t), file = path(x.camera, dl_clip{ t, 0 });
+        if (place.isEmpty() || video.isEmpty() || !QFileInfo(video).isFile() || !QFile::remove(file)) continue;
+        m_alone[did].remove(t);
+        count(did, place, -1);
+        QDir().rmdir(QFileInfo(file).path());
+    }
+    refreshJobs();
+}
+
+bool Library::nextExport()
+{
+    if (m_exports.isEmpty()) return false;
+    refreshJobs();
+    for (int i = 0; i < m_exports.size(); i++) {
+        const QByteArray did = m_exports[i].camera.did;
+        saved(m_exports[i].camera);
+        int waiting = 0, missing = 0;
+        for (DWORD t : m_exports[i].fetched) {
+            if (m_alone[did].contains(t)) continue;
+            const dl_job j = m_jobs.value(ClipKey(did, t), dl_job());
+            if (j.id && (j.state == DL_QUEUED || j.state == DL_ACTIVE)) waiting++; else missing++;
+        }
+        if (missing) {
+            m_exportState.missing += missing;
+            removeFetched(m_exports.takeAt(i--));
+            m_version++;
+        } else if (!waiting) {
+            m_exports.move(i, 0);
+            return true;
+        }
+    }
+    return false;
+}
+
 void Library::startExport()
 {
-    const Export &x = m_exports.first();
+    Export &x = m_exports.first();
+    for (JoinClip &k : x.clips) if (x.fetched.contains(k.clip.start)) { k.file = path(x.camera, k.clip); k.inside = false; }
     m_thread = new JoinThread;
     m_thread->folder = x.folder;
     m_thread->clips = x.clips;
@@ -532,6 +591,23 @@ void Library::startExport()
 bool Library::collectExport()
 {
     Export &x = m_exports.first();
+    if (!m_thread->bad.isEmpty()) {                             /* the camera may still have what is in there */
+        QSet<DWORD> card;
+        QVector<dl_clip> again;
+        for (const dl_clip &k : clips(x.camera.did)) card.insert(k.start);
+        bool all = true;
+        for (const JoinClip &k : x.clips) if (k.inside && k.file == m_thread->bad) { again << k.clip; all = all && card.contains(k.clip.start); }
+        if (all && !again.isEmpty()) {
+            for (const JoinedVideo &v : m_thread->done) QFile::remove(v.part);
+            delete m_thread;
+            m_thread = nullptr;
+            refreshJobs();
+            for (JoinClip &k : x.clips) for (const dl_clip &a : again) if (a.start == k.clip.start) k.inside = false;
+            for (const dl_clip &k : again) { x.fetched.insert(k.start); x.own.insert(k.start); add(x.camera, k, true); }
+            m_version++;
+            return true;
+        }
+    }
     if (m_thread->too_large && !x.small_files) {                /* at once again, as several */
         for (const JoinedVideo &v : m_thread->done) QFile::remove(v.part);
         x.small_files = true;
@@ -551,7 +627,7 @@ bool Library::collectExport()
             const QByteArray line = '\n' + QFileInfo(name).fileName().toUtf8() + "|\n";
             if (!list.open(QIODevice::Append) || list.write(line) != line.size() || !list.flush()) unlisted = file_error(list);
             list.close();
-            m_saved.remove(x.did);
+            m_saved.remove(x.camera.did);
         }
         if (unlisted) { m_thread->error = unlisted; QFile::remove(v.part); }
         else if (!MoveFileExW(LPCWSTR(nativePath(v.part).utf16()), LPCWSTR(nativePath(name).utf16()), x.file.isEmpty() ? 0 : MOVEFILE_REPLACE_EXISTING)) {
@@ -568,9 +644,10 @@ bool Library::collectExport()
     }
     if (m_thread->error) m_exportState.error = m_thread->error;
     m_exportState.alone += x.clips.size() - m_thread->joined.size();
-    m_exports.removeFirst();
+    const Export over = m_exports.takeFirst();
     delete m_thread;
     m_thread = nullptr;
+    removeFetched(over);
     m_version++;
     return true;
 }
