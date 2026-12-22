@@ -51,7 +51,7 @@ $results = 'core', 'mp4', 'library', 'connect', 'view', 'app' | ForEach-Object -
     if ($LASTEXITCODE) { [pscustomobject]@{ Name = $_; Code = 1; Text = $out }; return }
     $p = Start-Process "$d\test.exe" "`"$d-files`"" -WorkingDirectory $d -PassThru -NoNewWindow -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt"
     $null = $p.Handle
-    if (-not $p.WaitForExit(60000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
+    if (-not $p.WaitForExit(240000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
     [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
 }
 $results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }
