@@ -68,7 +68,7 @@ private:
             percent = i * 100 / clips.size();
             Mp4File f;
             if (!read(f, clips[i].file, stop)) {
-                if (!f.error) continue;                /* it stays a file of its own */
+                if (!f.error) continue;                         /* it stays a file of its own */
                 fail(f.error);
                 return;
             }
@@ -100,7 +100,7 @@ private:
         return true;
     }
 
-    void fail(int why)                               /* the videos before this one are complete */
+    void fail(int why)                                          /* the videos before this one are complete */
     {
         error = why;
         if (!w) return;
@@ -436,6 +436,13 @@ static QString stamp(qint64 t) { const QDateTime d = QDateTime::fromSecsSinceEpo
 static QString videoName(const dl_clip &first, const dl_clip &last, const QString &id) { return stamp(first.start) + " - " + stamp(qint64(last.start) + last.seconds) + '-' + id; }
 QString Library::exportName(const dl_camera &c, const dl_clip &first, const dl_clip &last) { return videoName(first, last, fileId(c.did)) + ".mp4"; }
 
+QString Library::freeName(const QString &folder, const QString &name)
+{
+    QString n = name;
+    for (int i = 2; QFile::exists(folder + '/' + n); i++) n = name.left(name.size() - 4) + " (" + QString::number(i) + ").mp4";
+    return n;
+}
+
 QString Library::exportFolder(const dl_camera &c, const dl_clip &first)
 {
     const QString place = QFileInfo(path(c, first)).path(), top = QFileInfo(place).path();
@@ -492,10 +499,7 @@ bool Library::collectExport()
         JoinedVideo &v = m_thread->done.first();
         const QString base = videoName(v.clips.first(), v.clips.last(), x.id);
         QString name = x.file;
-        if (name.isEmpty()) {
-            name = x.folder + '/' + base + ".mp4";
-            for (int i = 2; QFile::exists(name); i++) name = x.folder + '/' + base + " (" + QString::number(i) + ").mp4";
-        }
+        if (name.isEmpty()) name = x.folder + '/' + freeName(x.folder, base + ".mp4");
         if (!MoveFileExW(LPCWSTR(nativePath(v.part).utf16()), LPCWSTR(nativePath(name).utf16()), x.file.isEmpty() ? 0 : MOVEFILE_REPLACE_EXISTING)) {
             const DWORD e = GetLastError();
             if ((e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION || e == ERROR_ACCESS_DENIED) && ++m_thread->moves < MOVES) return false;
@@ -527,8 +531,7 @@ bool Library::collect(const QDateTime &now)
         const QString base = videoName(v.clips.first(), v.clips.last(), id);
         int error = 0;
         if (v.name.isEmpty()) {
-            v.name = base + ".mp4";
-            for (int i = 2; QFile::exists(m_thread->folder + '/' + v.name); i++) v.name = QString("%1 (%2).mp4").arg(base).arg(i);
+            v.name = freeName(m_thread->folder, base + ".mp4");
             QByteArray line = '\n' + v.name.toUtf8() + '|';
             for (const dl_clip &k : v.clips) line += QByteArray::number(uint(k.start)) + ' ';
             line += '\n';

@@ -109,6 +109,7 @@ public:
     static JoinPlan exportPlan(QVector<dl_clip> clips, const JoinChoice &how, bool *known);     /* known: the lengths are, and so is the rest of the plan */
     QString exportFolder(const dl_camera &c, const dl_clip &first);     /* to begin with: that of the clip, or the next one if a numbered folder is full */
     static QString exportName(const dl_camera &c, const dl_clip &first, const dl_clip &last);
+    static QString freeName(const QString &folder, const QString &name);     /* the same with a number, if there is such a video already */
     bool exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder);     /* target: a folder, or one file, which is replaced. false: it is one of the clips */
     struct ExportState { int videos = 0, alone = 0, error = 0; };   /* what came of it; error: of Windows */
     const ExportState &exportState() const { return m_exportState; }

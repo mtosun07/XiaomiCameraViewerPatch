@@ -767,7 +767,7 @@ private:
             QFileDialog d(this, T("Save as"), folder, T("Videos") + " (*.mp4)");
             d.setAcceptMode(QFileDialog::AcceptSave);
             d.setDefaultSuffix("mp4");
-            d.selectFile(Library::exportName(c, v.first(), v.last()));
+            d.selectFile(Library::freeName(folder, Library::exportName(c, v.first(), v.last())));
             while (d.exec() == QDialog::Accepted) {
                 if (g_library->exportJoined(c, clips, how, d.selectedFiles().value(0), false)) { m_table->clearSelection(); break; }
                 QMessageBox m(QMessageBox::Warning, T("Save as"), T("That is one of the recordings themselves. Choose another name."), QMessageBox::NoButton, this);

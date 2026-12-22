@@ -397,9 +397,10 @@ int main(int argc, char **argv)
         /* all are here: a joined video can be made again, where the user wants it. The one that is no video stays alone */
         pick(59); pick(60, Qt::ShiftModifier); CHECK(text(60, 3) == saved_text && plan->text() == QString::fromUtf8("2 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 2 dk") && go->isEnabled() && go->text() == QString::fromUtf8("Birle\xC5\x9Ftir (2)"));
         { QFile v(file(61)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(61)); } w->hide(); w->show(); views->setCurrentRow(6); pick(60); pick(61, Qt::ShiftModifier);
+        const QStringList taken = QDir(camera_folder).entryList({ "*.mp4" }, QDir::Files); CHECK(taken.size() == 1 && QFile::copy(camera_folder + '/' + taken.value(0), folder + '/' + taken.value(0)));      /* a video of these recordings, with the name that would be offered */
         QString begin, offered; const QString chosen = dir + "/chosen.mp4";
         QTimer::singleShot(100, [&] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { begin = f->directory().path(); QLineEdit *n = f->findChild<QLineEdit *>("fileNameEdit"); offered = n->text(); n->setText(chosen); QMetaObject::invokeMethod(f, "accept"); } });
-        go->click(); CHECK(begin == folder && offered.endsWith("-123456789.mp4") && offered.contains(" - "));
+        go->click(); CHECK(begin == folder && offered == QString(taken.value(0)).replace(".mp4", " (2).mp4") && QFile::remove(folder + '/' + taken.value(0)));
         CHECK(wait([&] { return QFile::exists(chosen) && now->text().contains(QString::fromUtf8("Yaz\xC4\xB1lan birle\xC5\x9Fik video: 1")); }) && text(60, 3) == saved_text && text(61, 3) == saved_text);
         pick(61); w->grab().save(dir + "/window-joined.png");
         join->setCurrentIndex(0); emit join->activated(0);
