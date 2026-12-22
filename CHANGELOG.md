@@ -2,7 +2,7 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Every version applies to Xiaomi Camera Viewer 1.5.3.2 only.
 
-## [1.2.0] - Unreleased
+## [1.2.0] - 2026-12-23
 
 ### Added
 
