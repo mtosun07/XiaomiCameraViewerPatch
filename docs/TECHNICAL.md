@@ -29,7 +29,7 @@ The list examined had 41 entries and no C201. Adding the C201 to `device_profile
 
 The second change replaces a string of the same length (18 characters).
 
-The full screen fix adds the changes listed under [Full screen on other monitors](#full-screen-on-other-monitors). No other byte changes.
+The full screen fix adds the changes listed under [Full screen on other monitors](#full-screen-on-other-monitors), and the add-on module needs the one under [Add-on module](#add-on-module). No other byte changes.
 
 ## Full screen on other monitors
 
@@ -63,6 +63,106 @@ The EXE is built with ASLR (`/DYNAMICBASE`), so Windows can load it at another a
 | `0x87473C` | `0x460000` | `0x30A8`, `0x30B0`, `0x30BA`, `0x30C2`, `0x30D0` | `0x30AE`, `0x30BB`, `0x30C3`, `0x30CD`, `0x0000` |
 
 An entry of `0x0000` has type `IMAGE_REL_BASED_ABSOLUTE`, which Windows skips.
+
+## Add-on module
+
+SD card downloads, the camera layouts and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
+
+| File offset | Address | Before | After | Effect |
+|---|---|---|---|---|
+| `0x849D9A` | `0xC4AD9A` | `libmiss.dll` | `libmiss.rec` | The name in the import table. Three bytes differ, from `0x849DA2` |
+
+- `libmiss.dll` stays in place, unchanged, and the module loads it. The [startup check](#startup-check) compares its MD5, so replacing it would cause a warning.
+- The module's name does not end in `.dll`, because the same check looks for unexpected `.dll` files.
+- The string has the same length and holds no address, so the `.reloc` section does not change.
+
+### Functions
+
+The EXE imports six functions of `libmiss.dll` by number. The module exports the same numbers:
+
+| Number | Function | In the module |
+|---|---|---|
+| 75 | `invoke_miss_rpc_process` | Passed on |
+| 79 | `miss_client_session_close` | Ends the downloads of the session first |
+| 80 | `miss_client_session_open` | Notes the camera's ID, model and name |
+| 82 | `miss_cmd_send` | Passed on |
+| 85 | `miss_rdt_send` | Puts the app's requests in line with the module's own |
+| 93 | `register_miss_client_callback` | Replaces the callbacks for the file channel and for a lost connection, and passes on what is not the module's |
+
+The camera's name is not among the arguments of number 80. It is read from the caller's object at `0x4C381B`, and only if the ID there is the expected one.
+
+### File channel
+
+The app asks for the list of recordings over the file channel (RDT). The module uses the same channel to ask for files. All numbers are 32-bit little-endian.
+
+| Message | Content |
+|---|---|
+| Request | command, length of the data, data |
+| Command 6 | The list. The reply has a header of 12 bytes and 8 bytes for each recording: start (Unix time), then length in seconds and flags |
+| Command 1 | One file. Data: start as in the list, 0, 0 |
+| Reply to command 1 | 1, size of the file, four zero bytes, then the MP4 file |
+
+The channel carries one request at a time. The module waits until the app's own request is answered, and keeps the replies to its own requests from the app.
+
+### Windows of the app
+
+The module runs inside the app's process and uses the Qt files that the app ships with. It starts with `qAddPreRoutine` when the app creates its `QApplication`, and finds the app's menus, buttons and camera cells by their Qt class and object names.
+
+To open a camera for a download, it presses the app's own Play and Stop Play buttons in the main window. There are no connections besides the app's.
+
+For the layouts, five functions of the main window are redirected in memory. The file on disk is not changed for this. If the first bytes of any function are not the expected ones, the layouts stay off and the rest works.
+
+| Address | Role |
+|---|---|
+| `0x45FF00` | Number of cameras on a page |
+| `0x460450` | Places the cameras of a page |
+| `0x45C830` | Applies a view |
+| `0x45C770` | A view was chosen in the menu |
+| `0x45C8C0` | Turns the page |
+| `0x4900D0` | Called: marks the chosen entry of the view button |
+| `0x45FC30` | Called: fills the page |
+
+### Files
+
+| Place | Content |
+|---|---|
+| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini`, `queue.txt` (waiting downloads), `joins.txt` (videos to be joined) |
+| `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
+| `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
+| `joined.txt` in a camera's folder | Which recordings are in which joined video. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
+| `*.part`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
+| `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved |
+
+The app runs as administrator, but the temporary folder and usually the folder of the recordings can be written to without these rights. The preview folder has a random name, and links in its place are not followed. In the folder of the recordings links are followed, because some people keep their videos on another drive that way.
+
+Videos and folders are opened through the Windows Explorer of the desktop, so that the player does not run as administrator. If that is not possible, they are not opened and the window shows where they are.
+
+The folder of a camera is `Name [model ID]` and is found by the ID, so a new name does not matter. A recording is named after its start in local time with the UTC offset, then the camera ID: `2026-12-05_07-00-00+0300-<ID>.mp4`.
+
+On the SD card of `chuangmi.camera.ipc019`, the only one examined, the recordings are in `MIJIA_RECORD_VIDEO\2026120507\00M00S_<Unix time>.mp4`. They have the same start and size as in the list and in a download.
+
+### Building
+
+`Build-Addon.ps1` needs Visual Studio with the C++ tools and the package "qtbase" of Qt 5.12.10 for MSVC 2017 32-bit:
+
+```text
+https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt5_51210/qt.qt5.51210.win32_msvc2017/5.12.10-0-202011040843qtbase-Windows-Windows_10-MSVC2017-Windows-Windows_10-X86.7z
+SHA-256 262bb66304079b9fd6692a273b750b3a74b95a5576fca5e3fa7274e3561594a0
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Addon.ps1 -QtDir "<folder>\5.12.10\msvc2017"
+```
+
+The result is `dist\libmiss.rec`. The same compiler version always gives the same file; another version gives another hash. That is why the install script has no fixed hash for the module. It checks that the file is a 32-bit DLL, compares it with `libmiss.rec.sha256` if that is in `dist` too, shows its hash and asks before it changes anything.
+
+For a tag that begins with `v`, GitHub builds and tests the module and puts it into a draft release. It also records where the file was built. To check that with the GitHub command line tool:
+
+```powershell
+gh attestation verify libmiss.rec --repo mtosun07/XiaomiCameraViewerPatch
+```
+
+`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera.
 
 ## Camera profiles
 
@@ -119,7 +219,10 @@ The app also compares the MD5 of the files it ships with against a table in the 
 | File | SHA-256 |
 |---|---|
 | Original `Xiaomi Camera Viewer.exe` | `8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442` |
+| Patched `Xiaomi Camera Viewer.exe`, patch 1.2.0 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.1.0 | `8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.0.0 | `04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E` |
 
-The install script accepts the 1.0.0 file and replaces it. The restore script accepts both.
+The install script accepts the files of earlier patches and replaces them. The restore script accepts all of them.
+
+The hash of `libmiss.rec` is on the page of each release.

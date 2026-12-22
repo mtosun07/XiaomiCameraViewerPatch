@@ -1,0 +1,80 @@
+/* Downloads recordings from the SD cards of the cameras.
+ *
+ * The module sits between the app and libmiss.dll on the file channel (RDT). It
+ * keeps the lists of recordings that the app asks for, and sends its own file
+ * requests while the channel is free. All functions can be called from any thread.
+ */
+#ifndef DOWNLOAD_H
+#define DOWNLOAD_H
+#include <windows.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DL_ID_LEN 64
+#define DL_NAME_LEN 128
+
+typedef int (__cdecl *dl_send_fn)(void *session, const void *data, unsigned len);
+
+typedef enum {
+    DL_QUEUED,                  /* also while the camera is not connected */
+    DL_ACTIVE,
+    DL_DONE,
+    DL_SKIPPED,                 /* the target file was already there */
+    DL_CANCELLED,
+    DL_FAILED
+} dl_state;
+
+typedef enum {
+    DL_OK,
+    DL_E_NO_REPLY,              /* the camera did not answer */
+    DL_E_REFUSED,               /* the answer was not a video, e.g. the clip was overwritten */
+    DL_E_INCOMPLETE,            /* the transfer stopped before the end */
+    DL_E_TOO_LARGE,
+    DL_E_DISK                   /* os_error has the Windows error code */
+} dl_error;
+
+typedef struct { DWORD start; DWORD seconds; } dl_clip;     /* start: Unix time, UTC */
+typedef struct { char did[DL_ID_LEN], model[DL_ID_LEN]; WCHAR name[DL_NAME_LEN]; int connected, listed; unsigned clips, list; } dl_camera;
+                                /* listed: the list is from this connection; list: another number for every changed list */
+typedef struct {
+    unsigned id;
+    char     did[DL_ID_LEN];
+    dl_clip  clip;
+    dl_state state;
+    dl_error error;
+    DWORD    os_error;
+    DWORD    received, size;    /* bytes; size is 0 while unknown */
+    int      first;             /* 1 goes before the others of the camera, 2 before those */
+} dl_job;
+
+/* For the module that is loaded in place of libmiss.dll. */
+int  dl_start(dl_send_fn send);
+void dl_opened(void *session, const char *did, const char *model, const WCHAR *name);   /* name can be NULL */
+void dl_disconnected(void *session);
+void dl_closing(void *session);                             /* before the real close; waits for a running send */
+int  dl_app_send(void *session, const void *data, unsigned len);
+int  dl_received(void *session, const void *data, unsigned len);    /* 1: keep it from the app */
+
+/* For the window. The list functions return the total count, which can exceed max. */
+unsigned dl_cameras(dl_camera *out, unsigned max);
+unsigned dl_clips(const char *did, dl_clip *out, unsigned max);     /* oldest first */
+unsigned dl_jobs(dl_job *out, unsigned max);
+unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first);   /* job id, 0 on failure */
+void     dl_move(unsigned id, const WCHAR *path);                   /* another target for a job that is not over */
+int      dl_paused(void);                                           /* 1: the disk is full, 2: its drive is gone; goes on by itself */
+void     dl_cancel(unsigned id);                                    /* 0: all jobs */
+void     dl_forget(const char *did, DWORD start, unsigned before);  /* drops what is done up to that clip, with a smaller ID */
+LONG     dl_version(void);                                          /* changes when any of the above changes */
+
+/* What was written is on the disk afterwards. Drives that do not know the call are taken as they are. */
+static __inline DWORD dl_flush(HANDLE f)
+{
+    DWORD e = FlushFileBuffers(f) ? 0 : GetLastError();
+    return e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED ? 0 : e;
+}
+
+#ifdef __cplusplus
+}
+#endif
+#endif

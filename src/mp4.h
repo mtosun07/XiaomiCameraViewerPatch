@@ -1,0 +1,71 @@
+/* Writes several MP4 recordings one after the other into a new file. The video and the
+ * sound are copied as they are. Reads the two forms that the cameras make: with one index
+ * for the whole file, and in fragments. The new file always has one index. */
+#ifndef MP4_H
+#define MP4_H
+#include <QByteArray>
+#include <QFile>
+#include <QString>
+#include <QTemporaryFile>
+#include <QVector>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+struct Mp4Sample { quint32 offset, size, duration; bool key; };
+struct Mp4Track {
+    bool video = false;
+    quint32 id = 0, scale = 0;                                  /* scale: units of time per second */
+    QByteArray entry;                                           /* the description of the format */
+    QVector<Mp4Sample> samples;
+    quint64 length() const { quint64 n = 0; for (const Mp4Sample &s : samples) n += s.duration; return n; }
+};
+
+/* A recording. It is held in memory; they are a few MB each. */
+struct Mp4File {
+    bool open(const QString &path, const std::atomic<bool> &stop);  /* false: not a video of the kind described above, or error() */
+    bool parse();
+    int error = 0;                                              /* of Windows: the file could not be read */
+    QByteArray data;
+    QVector<Mp4Track> tracks;                                   /* the video, then the sound if there is any */
+};
+
+int file_error(const QFileDevice &f);                           /* the error of Windows behind the last call that failed; never 0 */
+bool mp4_whole(const QString &path);                            /* begins like a video, has an index, and does not end inside one of its parts */
+bool mp4_alike(const Mp4File &a, const Mp4File &b);             /* they can go into the same file */
+
+class Mp4Writer {
+public:
+    bool open(const QString &path);
+    bool full() const;                                          /* no room for another one */
+    bool room(const Mp4File &f, qint64 largest) const;          /* with it, the file does not get larger than that */
+    bool add(const Mp4File &f, const std::atomic<bool> &stop);
+    bool finish(quint32 created, const std::atomic<bool> &stop);    /* Unix time; the file is on the disk afterwards */
+    void close() { m_file.close(); }
+    int error() const { return m_error; }
+
+private:
+    struct Table {                                              /* can get large, so it is not kept in memory */
+        QTemporaryFile file;
+        quint32 entries = 0;
+        bool put(std::initializer_list<quint32> values);
+    };
+    struct Track {
+        Mp4Track format;                                        /* without samples */
+        Table sizes, times, chunks, places, keys;
+        quint64 time = 0;
+        quint32 samples = 0, size = 0, run = 0, duration = 0, per_chunk = 0;
+        bool same_size = true, all_keys = true;
+    };
+    struct Box;
+    bool sample(Track &t, const char *data, quint32 size, quint32 duration, bool key);
+    bool chunk(Track &t, qint64 place, quint32 samples);
+    bool padTo(Track &t, quint64 time, const std::atomic<bool> &stop);
+    bool failed(const QFileDevice &f);
+
+    QFile m_file;
+    int m_error = 0;
+    std::vector<std::unique_ptr<Track>> m_tracks;
+    double m_time = 0;                                          /* seconds: where the next recording begins */
+};
+#endif

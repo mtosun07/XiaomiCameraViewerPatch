@@ -1,0 +1,150 @@
+#include "connect.h"
+#include <QAbstractButton>
+#include <QApplication>
+#include <QHideEvent>
+#include <QShowEvent>
+
+static const int OPEN_SECONDS = 90;                             /* the app itself tries several times */
+static const int LINGER_SECONDS = 60;                           /* time for a new list, and for a next download */
+static const int RETRY_SECONDS = 30 * 60;                       /* between two automatic openings of a camera */
+static const int QUEUE_SECONDS = 5 * 60;                        /* the same while clips of it wait, and it did connect last time */
+static const int TOUCH_SECONDS = 10;                            /* a connection that ends this soon after a click was stopped by the user */
+static const int OFFLINE_SECONDS = 2 * 60;                      /* the same for one that was offline or asleep */
+
+/* ---- the camera cells of the app ---- */
+
+/* Every camera of the account has a cell, a QLabel of the class MiCameraWidget, even when
+ * another room is shown. At +24h is its content, whose state is at +2Ch, and at +28h the
+ * camera: model +28h, ID +2Ch, name +38h (QString). */
+template <class T> static const T &at(const void *p, int offset) { return *reinterpret_cast<const T *>(static_cast<const char *>(p) + offset); }
+static const void *camera(const QWidget *cell) { return at<const void *>(cell, 0x28); }
+static bool isCell(const QObject *o) { return o->inherits("MiCameraWidget"); }
+
+bool cell_id_of(const QWidget *w) { return isCell(w) && camera(w); }
+QString cell_id(const QWidget *cell) { return at<QString>(camera(cell), 0x2C); }
+
+enum CellState { Stopped = 2, Sleeping = 3, PlayFailed = 4, PinWanted = 5, CellOffline = 11 };
+
+static QWidget *findCell(const QByteArray &did)
+{
+    for (QWidget *w : QApplication::allWidgets())
+        if (isCell(w) && camera(w) && at<QString>(camera(w), 0x2C).toUtf8() == did) return w;
+    return nullptr;
+}
+
+static QVector<dl_camera> knownCameras()
+{
+    QVector<dl_camera> v;
+    for (QWidget *w : QApplication::allWidgets()) {
+        if (!isCell(w) || !camera(w)) continue;
+        dl_camera c = {};
+        qstrncpy(c.did, at<QString>(camera(w), 0x2C).toUtf8(), sizeof c.did);
+        qstrncpy(c.model, at<QString>(camera(w), 0x28).toUtf8(), sizeof c.model);
+        const QString name = at<QString>(camera(w), 0x38).left(DL_NAME_LEN - 1);
+        c.name[name.toWCharArray(c.name)] = 0;
+        if (c.did[0]) v << c;
+    }
+    return v;
+}
+
+/* The app fills a cell when it is shown for the first time. */
+static QAbstractButton *playButton(QWidget *cell)
+{
+    QAbstractButton *b = cell->findChild<QAbstractButton *>("play_btn_");
+    if (b) return b;
+    QShowEvent show;
+    QCoreApplication::sendEvent(cell, &show);
+    if (!cell->isVisible()) { QHideEvent hide; QCoreApplication::sendEvent(cell, &hide); }
+    return cell->findChild<QAbstractButton *>("play_btn_");
+}
+
+/* ---- opening and closing ---- */
+
+bool Connector::fail(Item &i, Reason r)
+{
+    i.state = Failed;
+    i.reason = r;
+    i.ours = false;
+    m_version++;
+    return false;
+}
+
+bool Connector::open(const QByteArray &did, const QDateTime &now)
+{
+    Item &i = m_items[did];
+    i.left = false;
+    if (i.state == Opening) return true;
+    i.tried = i.since = now;
+    QWidget *cell = findCell(did);
+    QAbstractButton *play = cell ? playButton(cell) : nullptr;
+    if (!play) return fail(i, NoAnswer);
+    switch (at<int>(at<const void *>(cell, 0x24), 0x2C)) {
+    case CellOffline: return fail(i, Offline);
+    case Sleeping:    return fail(i, Asleep);
+    case PinWanted:   return fail(i, NeedsPin);
+    case Stopped:
+    case PlayFailed:  i.ours = true; break;
+    default:          i.ours = false;                           /* already on its way, by the user */
+    }
+    i.state = Opening;
+    i.reason = NoReason;
+    m_version++;
+    if (i.ours) play->click();
+    return true;
+}
+
+void Connector::close(const QByteArray &did)
+{
+    QWidget *cell = findCell(did);
+    QAbstractButton *stop = cell ? cell->findChild<QAbstractButton *>("stop_play_btn_") : nullptr;
+    if (stop) stop->click();
+}
+
+void Connector::touched(QWidget *w, const QDateTime &now)
+{
+    while (w && !isCell(w)) w = w->parentWidget();
+    if (!w || !camera(w)) return;
+    Item &i = m_items[at<QString>(camera(w), 0x2C).toUtf8()];
+    i.ours = false;
+    i.touched = now;
+    if (i.state == Opening) i.left = true;                      /* unless it does connect */
+}
+
+void Connector::step(const QDateTime &now)
+{
+    m_library->setKnown(knownCameras());
+    m_library->resumeQueue();
+    m_library->refreshJobs();
+    QSet<QByteArray> busy;                                      /* nothing is while the disk is full */
+    if (!dl_paused()) for (const dl_job &j : m_library->jobs()) if (j.state == DL_QUEUED || j.state == DL_ACTIVE) busy << j.did;
+    const dl_job &p = m_library->previewJob();
+    if (p.id && (p.state == DL_QUEUED || p.state == DL_ACTIVE)) busy << p.did;
+
+    for (const dl_camera &c : m_library->cameras()) {
+        const QByteArray did = c.did;
+        Item &seen = m_items[did];
+        if (c.connected) { seen.on = true; seen.left = false; }
+        else if (seen.on) {
+            seen.on = false;
+            if (seen.touched.isValid() && seen.touched.secsTo(now) <= TOUCH_SECONDS) { seen.left = true; seen.tried = now; }
+        }
+        const Item last = seen;
+        const bool waiting = busy.contains(did) && !last.left;
+        if (!c.connected && (waiting || m_library->autoDue(did, now))) {
+            const int pause = last.reason == Offline || last.reason == Asleep ? OFFLINE_SECONDS
+                              : waiting && last.state == Idle ? QUEUE_SECONDS : RETRY_SECONDS;
+            if (!last.tried.isValid() || last.tried.secsTo(now) >= pause) open(did, now);
+        }
+        Item &i = m_items[did];
+        if (c.connected && i.state != Idle) { i.state = Idle; i.reason = NoReason; i.since = now; m_version++; }
+        else if (i.state == Opening && i.since.secsTo(now) >= OPEN_SECONDS) {
+            const bool ours = i.ours;
+            fail(i, NoAnswer);
+            if (ours) close(did);
+        } else if (i.state == Idle && i.ours) {
+            if (!c.connected) i.ours = false;                   /* stopped by the user or by the app */
+            else if (busy.contains(did)) i.since = now;
+            else if (i.since.secsTo(now) >= LINGER_SECONDS) { i.ours = false; close(did); }
+        }
+    }
+}

@@ -2,6 +2,25 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Every version applies to Xiaomi Camera Viewer 1.5.3.2 only.
 
+## [1.2.0] - Unreleased
+
+### Added
+
+- An add-on module, `libmiss.rec`, with these features:
+  - Downloads of recordings from the cameras' SD cards: single ones, a selection or all, by hand, as soon as they are recorded, or every day at a set time.
+  - Joined videos for each hour, day, month or time slot, of about 60 minutes, or of the whole selection.
+  - Import of recordings from an SD card in a card reader.
+  - A folder for each day or one for each camera.
+  - Camera layouts: any number of cameras of the same size, ready-made and own layouts, and moving cameras with the mouse.
+  - Turkish as a language of the app.
+- `Build-Addon.ps1`, which builds the module from source, and tests for it.
+
+### Changed
+
+- The install script needs `libmiss.rec` in `dist` besides the files of `Build-Patch.ps1`. The release page has it. The script shows the hash of the module and asks before it installs it.
+- The scripts put each file in place only after a checked copy, so an interrupted installation can be repeated.
+- The install script replaces the patches 1.0.0 and 1.1.0 directly, and the restore script accepts all versions.
+
 ## [1.1.0] - 2026-12-19
 
 ### Fixed
@@ -20,5 +39,6 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - Profiles for 36 more camera models, untested.
 - Camera report form for issues.
 
+[1.2.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/tag/v1.0.0

@@ -1,0 +1,8 @@
+LIBRARY "libmiss.dll"
+EXPORTS
+    f_rpc @75 NONAME
+    f_close @79 NONAME
+    f_open @80 NONAME
+    f_cmd @82 NONAME
+    f_send @85 NONAME
+    f_reg @93 NONAME

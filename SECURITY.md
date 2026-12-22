@@ -6,7 +6,7 @@ Only the latest release is supported. It applies to Xiaomi Camera Viewer 1.5.3.2
 
 ## Reporting a problem
 
-If you find a security problem in the scripts of this repository, for example a way they could damage a system or leak data, please report it privately through [GitHub's private vulnerability reporting](https://github.com/mtosun07/XiaomiCameraViewerPatch/security/advisories/new). Do not open a public issue for it.
+If you find a security problem in the scripts or the add-on module of this repository, for example a way they could damage a system or leak data, please report it privately through [GitHub's private vulnerability reporting](https://github.com/mtosun07/XiaomiCameraViewerPatch/security/advisories/new). Do not open a public issue for it.
 
 Please include the steps to reproduce it and the version you used. You should get a first answer within a week.
 
@@ -15,4 +15,6 @@ Problems in Xiaomi Camera Viewer itself, in its libraries or in Xiaomi's service
 ## Good practice
 
 - Build the patched files yourself with `Build-Patch.ps1`. Never run a patched EXE that someone else sends you.
-- The scripts check SHA-256 hashes before they change anything. If a check fails, do not work around it.
+- Take `libmiss.rec` only from the releases of this repository, or build it yourself with `Build-Addon.ps1`. Compare its SHA-256 hash with the one on the release page.
+- The scripts check the SHA-256 hash of the EXE before they change anything. If a check fails, do not work around it.
+- The install script cannot know the hash of `libmiss.rec`. It shows the hash and asks you before it installs the module.

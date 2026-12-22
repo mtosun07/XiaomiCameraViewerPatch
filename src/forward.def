@@ -1,0 +1,8 @@
+LIBRARY "libmiss.rec"
+EXPORTS
+    x_rpc      @75 NONAME
+    x_close    @79 NONAME
+    x_open     @80 NONAME
+    x_cmd      @82 NONAME
+    x_rdt_send @85 NONAME
+    x_register @93 NONAME

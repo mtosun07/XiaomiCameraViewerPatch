@@ -12,7 +12,7 @@ jobs:
   scripts:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: PowerShell syntax
         shell: powershell
@@ -28,7 +28,7 @@ jobs:
       - name: PSScriptAnalyzer
         shell: powershell
         run: |
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
           $issues = Invoke-ScriptAnalyzer -Path scripts -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost
           $issues | Format-Table -AutoSize
           if ($issues) { exit 1 }

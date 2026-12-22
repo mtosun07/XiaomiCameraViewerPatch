@@ -1,0 +1,402 @@
+/* Plays the camera and the app around src/download.c. Usage: download_test <empty folder> */
+#define _CRT_SECURE_NO_WARNINGS
+#include "../src/download.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails, checks;
+#define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+#define WAIT(x) do { int w_ = 300; while (!(x) && w_--) Sleep(10); CHECK(x); } while (0)
+
+/* ---- what the camera was sent ---- */
+static struct { void *s; BYTE d[64]; unsigned n; } sent[256];
+static volatile LONG sent_n;
+static volatile int send_result;
+static int __cdecl fake_send(void *s, const void *d, unsigned n)
+{
+    LONG i = sent_n;
+    sent[i].s = s; sent[i].n = n; memcpy(sent[i].d, d, n < 64 ? n : 64);
+    InterlockedIncrement(&sent_n);
+    return send_result;
+}
+static DWORD get(const BYTE *p) { DWORD v; memcpy(&v, p, 4); return v; }
+static void put(BYTE *p, DWORD v) { memcpy(p, &v, 4); }
+static DWORD sent_cmd(LONG i) { return get(sent[i].d); }
+static DWORD sent_start(LONG i) { return get(sent[i].d + 8); }
+
+/* ---- what the app got ---- */
+static BYTE app[1 << 16]; static unsigned app_n;
+static void push(void *s, const void *d, unsigned n, unsigned step)
+{
+    unsigned i;
+    for (i = 0; i < n; i += step) {
+        unsigned k = n - i < step ? n - i : step;
+        if (!dl_received(s, (const BYTE *)d + i, k)) { memcpy(app + app_n, (const BYTE *)d + i, k); app_n += k; }
+    }
+}
+
+#define BASE 1790000000u
+static BYTE list[4096]; static unsigned list_n;
+static void make_list(void)
+{
+    /* newest first; one twice; one of a kind the app skips; one from 1970; one without length */
+    static const DWORD e[][2] = { { BASE + 180, 0x13B }, { BASE + 120, 60 }, { BASE + 60, 0x13C }, { BASE + 60, 60 },
+                                  { BASE + 240, 0x0100013C }, { 5, 60 }, { BASE + 300, 0x100 }, { BASE, 58 } };
+    memset(list, 0, sizeof list);
+    put(list, 6); put(list + 4, sizeof e); memcpy(list + 12, e, sizeof e);
+    list_n = 12 + sizeof e;
+}
+static BYTE reply[70000];
+/* As the cameras send it: command, length, a zero word that the length leaves out, the video. */
+static unsigned make_reply(unsigned size, BYTE seed)
+{
+    unsigned i;
+    put(reply, 1); put(reply + 4, size); put(reply + 8, 0);
+    for (i = 0; i < size; i++) reply[12 + i] = (BYTE)(i * 7 + seed);
+    memcpy(reply + 12, "\0\0\0\x18" "ftypisom", 12);
+    memcpy(reply + 36, "\0\0\0\0mdat", 8); reply[38] = (BYTE)((size - 24) >> 8); reply[39] = (BYTE)(size - 24);
+    return size + 12;
+}
+
+/* ---- the disk ---- */
+static volatile LONG disk_full, disk_gone, disk_writes; static volatile LONGLONG disk_free = 1000000000;
+static WCHAR disk_asked[MAX_PATH];
+BOOL dl_test_write(HANDLE f, const void *p, DWORD n, DWORD *done)
+{
+    InterlockedIncrement(&disk_writes);
+    if (disk_gone) { *done = 0; SetLastError(ERROR_DEV_NOT_EXIST); return FALSE; }
+    if (disk_full) { *done = 0; SetLastError(ERROR_DISK_FULL); return FALSE; }
+    return WriteFile(f, p, n, done, NULL);
+}
+int dl_test_gone(const WCHAR *path) { (void)path; return disk_gone; }
+ULONGLONG dl_test_free(const WCHAR *path) { wcsncpy(disk_asked, path, MAX_PATH - 1); return (ULONGLONG)disk_free; }
+
+static WCHAR dir[MAX_PATH];
+static const WCHAR *in_dir(const WCHAR *name) { static WCHAR p[4][MAX_PATH]; static int i; i = (i + 1) & 3; swprintf(p[i], MAX_PATH, L"%s\\%s", dir, name); return p[i]; }
+static int exists(const WCHAR *name) { return GetFileAttributesW(in_dir(name)) != INVALID_FILE_ATTRIBUTES; }
+static int same_file(const WCHAR *name, const BYTE *want, unsigned n)
+{
+    static BYTE b[80000]; size_t got; FILE *f = _wfopen(in_dir(name), L"rb");
+    if (!f) return 0;
+    got = fread(b, 1, sizeof b, f); fclose(f);
+    return got == n && !memcmp(b, want, n);
+}
+static unsigned add(const char *did, DWORD start, const WCHAR *name) { dl_clip c; c.start = start; c.seconds = 60; return dl_add(did, c, in_dir(name), 0); }
+static unsigned add_first(const char *did, DWORD start, const WCHAR *name) { dl_clip c; c.start = start; c.seconds = 60; return dl_add(did, c, in_dir(name), 1); }
+static dl_job job(unsigned id)
+{
+    static dl_job all[64]; dl_job none = {0}; unsigned i, n = dl_jobs(all, 64);
+    for (i = 0; i < n && i < 64; i++) if (all[i].id == id) return all[i];
+    none.state = (dl_state)-1; return none;
+}
+static DWORD six = 6;
+static void app_list(void *s) { app_n = 0; CHECK(dl_app_send(s, &six, 4) == 0); }
+static void open_ready(void *s, const char *did) { dl_opened(s, did, "model", NULL); app_list(s); push(s, list, list_n, 2048); }
+
+#define S1 ((void *)0x1000)
+#define S2 ((void *)0x2000)
+#define S3 ((void *)0x3000)
+#define S4 ((void *)0x4000)
+#define S5 ((void *)0x5000)
+
+static void test_list(void)
+{
+    dl_camera c[4]; dl_clip k[8];
+    dl_opened(S1, "one", "model.one", L"Garden \x0131");
+    CHECK(dl_cameras(c, 4) == 1 && !strcmp(c[0].did, "one") && !strcmp(c[0].model, "model.one") && !wcscmp(c[0].name, L"Garden \x0131") && !c[0].connected);
+    app_list(S1); push(S1, list, list_n, 36);              /* splits entries; the last piece is 4 bytes */
+    CHECK(app_n == list_n && !memcmp(app, list, list_n));
+    CHECK(dl_clips("one", k, 8) == 4);
+    CHECK(k[0].start == BASE && k[0].seconds == 58 && k[1].start == BASE + 60 && k[3].start == BASE + 180 && k[3].seconds == 59);
+    CHECK(dl_clips("nobody", k, 8) == 0);
+    CHECK(dl_cameras(c, 4) == 1 && c[0].connected && c[0].clips == 4);
+}
+
+static void test_download(void)
+{
+    LONG n = sent_n;
+    unsigned size = make_reply(5000, 1), a = add("one", BASE, L"x\\y\\a.mp4"), b = add("one", BASE + 60, L"b.mp4");
+    CHECK(a && b && a != b);
+    WAIT(sent_n == n + 1);
+    CHECK(sent[n].s == S1 && sent[n].n == 20 && sent_cmd(n) == 1 && get(sent[n].d + 4) == 12 && sent_start(n) == BASE && get(sent[n].d + 16) == 0);
+    /* the app asks for its list in the middle: held back once, however often it asks */
+    app_list(S1); app_list(S1); app_n = 0;
+    push(S1, reply, 3000, 2048);
+    CHECK(job(a).state == DL_ACTIVE && job(a).received == 2988 && job(a).size == 5000);
+    CHECK(sent_n == n + 1 && !exists(L"x\\y\\a.mp4"));
+    push(S1, reply + 3000, size - 3000, 2048);
+    WAIT(job(a).state == DL_DONE);
+    CHECK(app_n == 0 && same_file(L"x\\y\\a.mp4", reply + 12, 5000) && !exists(L"x\\y\\a.mp4.part"));
+    /* the app's request goes first, and its reply ends before the next file is asked for */
+    WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6 && sent[n + 1].n == 4);
+    Sleep(50); CHECK(sent_n == n + 2);
+    push(S1, list, list_n, 2048); CHECK(app_n == list_n && !memcmp(app, list, list_n));
+    WAIT(sent_n == n + 3); CHECK(sent_cmd(n + 2) == 1 && sent_start(n + 2) == BASE + 60);
+    size = make_reply(5000, 2); memcpy(reply + 16, "free", 4);      /* whole, but not a video */
+    push(S1, reply, size, 2048);
+    WAIT(job(b).state == DL_FAILED); CHECK(job(b).error == DL_E_REFUSED && !exists(L"b.mp4"));
+}
+
+static void test_no_length(void)
+{
+    LONG n = sent_n;
+    unsigned a = add("one", BASE, L"nolen.mp4");
+    make_reply(4000, 3); put(reply + 4, 0);
+    WAIT(sent_n == n + 1);
+    push(S1, reply, 8, 8); push(S1, reply + 8, 4004, 1000);
+    WAIT(job(a).state == DL_DONE); CHECK(same_file(L"nolen.mp4", reply + 12, 4000));
+}
+
+static void test_first_word(void)
+{
+    LONG n = sent_n; unsigned a = add("one", BASE, L"split.mp4"), b;
+    make_reply(3000, 11); WAIT(sent_n == n + 1);
+    push(S1, reply, 10, 10); push(S1, reply + 10, 3002, 7);        /* the word comes in two pieces */
+    WAIT(job(a).state == DL_DONE); CHECK(same_file(L"split.mp4", reply + 12, 3000) && job(a).received == 3000);
+    b = add("one", BASE, L"noword.mp4"); WAIT(sent_n == n + 2);    /* a camera that does not send it */
+    memmove(reply + 8, reply + 12, 3000); push(S1, reply, 3008, 2048);
+    WAIT(job(b).state == DL_DONE); CHECK(same_file(L"noword.mp4", reply + 8, 3000));
+}
+
+static void test_existing(void)
+{
+    LONG n = sent_n;
+    unsigned a = add("one", BASE, L"nolen.mp4");
+    WAIT(job(a).state == DL_SKIPPED); CHECK(sent_n == n);
+}
+
+static void test_failures(void)
+{
+    LONG n = sent_n; int i;
+    unsigned a = add("one", BASE, L"none.mp4"), b;
+    BYTE m[12] = {0};
+    for (i = 1; i <= 3; i++) WAIT(sent_n == n + i);        /* no reply: three tries */
+    WAIT(job(a).state == DL_FAILED); CHECK(job(a).error == DL_E_NO_REPLY);
+    Sleep(300); CHECK(sent_n == n + 3);
+
+    n = sent_n; b = add("one", BASE, L"refused.mp4");      /* refused: no second try */
+    WAIT(sent_n == n + 1); put(m, 1); push(S1, m, 12, 12);
+    WAIT(job(b).state == DL_FAILED); CHECK(job(b).error == DL_E_REFUSED); Sleep(300); CHECK(sent_n == n + 1);
+
+    n = sent_n; b = add("one", BASE, L"big.mp4");
+    WAIT(sent_n == n + 1); put(m + 4, 0x7FFFFFFF); push(S1, m, 12, 12);
+    WAIT(job(b).state == DL_FAILED); CHECK(job(b).error == DL_E_TOO_LARGE);
+
+    n = sent_n; b = add("one", BASE, L"nolen.mp4\\x.mp4"); /* the folder name is taken by a file */
+    make_reply(500, 4); WAIT(sent_n == n + 1); push(S1, reply, 512, 2048);
+    WAIT(job(b).state == DL_FAILED); CHECK(job(b).error == DL_E_DISK && job(b).os_error != 0);
+
+    /* cut short, then complete on the second try; the late rest does not reach the app */
+    n = sent_n; b = add("one", BASE, L"second.mp4"); make_reply(5000, 5);
+    WAIT(sent_n == n + 1); push(S1, reply, 3000, 2048);
+    WAIT(job(b).state == DL_QUEUED); CHECK(job(b).error == DL_E_INCOMPLETE && job(b).received == 0 && !exists(L"second.mp4"));
+    app_list(S1); push(S1, reply + 3000, 2012, 2048); CHECK(app_n == 0);
+    push(S1, list, list_n, 2048); CHECK(app_n == list_n);
+    WAIT(sent_n == n + 3); push(S1, reply, 5012, 2048);
+    WAIT(job(b).state == DL_DONE); CHECK(same_file(L"second.mp4", reply + 12, 5000));
+}
+
+static void test_cancel(void)
+{
+    LONG n = sent_n;
+    unsigned a = add("one", BASE, L"ca.mp4"), b = add("one", BASE + 60, L"cb.mp4"), c = add("one", BASE + 120, L"cc.mp4");
+    WAIT(sent_n == n + 1); make_reply(5000, 6); push(S1, reply, 2048, 2048);
+    dl_cancel(a); dl_cancel(b);
+    CHECK(job(a).state == DL_CANCELLED && job(b).state == DL_CANCELLED && job(c).state == DL_QUEUED);
+    Sleep(50); CHECK(sent_n == n + 1);                     /* waits for the rest of the cancelled file */
+    app_n = 0; push(S1, reply + 2048, 5012 - 2048, 2048); CHECK(app_n == 0);
+    WAIT(sent_n == n + 2); CHECK(sent_start(n + 1) == BASE + 120 && !exists(L"ca.mp4") && job(a).state == DL_CANCELLED);
+    push(S1, reply, 5012, 2048); WAIT(job(c).state == DL_DONE);
+    /* only what is done, of this camera, up to that clip and ID */
+    { unsigned all = dl_jobs(NULL, 0);
+      dl_forget("two", ~0u, ~0u); dl_forget("one", BASE - 1, ~0u); dl_forget("one", ~0u, 0); CHECK(dl_jobs(NULL, 0) == all && job(c).state == DL_DONE);
+      dl_forget("one", ~0u, c + 1); CHECK(job(c).id == 0 && job(a).state == DL_CANCELLED && dl_jobs(NULL, 0) < all); }
+}
+
+static void test_connections(void)
+{
+    LONG n = sent_n;
+    unsigned a = add("two", BASE, L"two.mp4"), b;
+    Sleep(200); CHECK(sent_n == n && job(a).state == DL_QUEUED);           /* camera not there yet */
+    dl_opened(S2, "two", "m", NULL); Sleep(200); CHECK(sent_n == n);             /* there, but no list yet */
+    app_list(S2); n = sent_n; push(S2, list, list_n, 2048);
+    WAIT(sent_n == n + 1); CHECK(sent[n].s == S2);
+    b = add("one", BASE, L"par.mp4"); WAIT(sent_n == n + 2); CHECK(sent[n + 1].s == S1);   /* cameras work side by side */
+    make_reply(5000, 7); push(S2, reply, 2048, 2048);
+    make_reply(4000, 8); push(S1, reply, 4024, 2048); /* 12 bytes too many */ WAIT(job(b).state == DL_DONE); CHECK(same_file(L"par.mp4", reply + 12, 4000));
+
+    dl_closing(S2);                                        /* closed in mid-file, then opened again */
+    CHECK(job(a).state == DL_QUEUED && !exists(L"two.mp4"));
+    n = sent_n; app_n = 0; push(S2, reply, 100, 100); CHECK(app_n == 100);  /* a closed session is not ours */
+    dl_opened(S3, "two", "m", NULL); app_list(S3); push(S3, list, list_n, 2048);
+    WAIT(sent_n == n + 2); CHECK(sent[n + 1].s == S3);
+    dl_disconnected(S3); CHECK(job(a).state == DL_QUEUED);
+    n = sent_n; Sleep(400); CHECK(sent_n == n);            /* waits until the channel works again */
+    app_list(S3); push(S3, list, list_n, 2048);
+    WAIT(sent_n == n + 2); make_reply(5000, 9); push(S3, reply, 5012, 2048);
+    WAIT(job(a).state == DL_DONE); CHECK(same_file(L"two.mp4", reply + 12, 5000));
+}
+
+static void test_two_sessions(void)
+{
+    LONG n;
+    unsigned a, b;
+    open_ready(S4, "four"); open_ready(S5, "four");
+    n = sent_n; a = add("four", BASE, L"f1.mp4"); b = add("four", BASE + 60, L"f2.mp4");
+    WAIT(sent_n == n + 1); Sleep(50); CHECK(sent_n == n + 1);              /* one file at a time per camera */
+    make_reply(300, 10); push(sent[n].s, reply, 312, 2048);
+    WAIT(sent_n == n + 2); push(sent[n + 1].s, reply, 312, 2048);
+    WAIT(job(b).state == DL_DONE); CHECK(job(a).state == DL_DONE);
+    send_result = -1; n = sent_n; a = add("four", BASE, L"f3.mp4");
+    /* sending fails: tried again after a pause, and the clip is not given up for it */
+    WAIT(sent_n >= n + 5); CHECK(job(a).state == DL_QUEUED); send_result = 0;
+    { LONG was = sent_n; WAIT(job(a).state == DL_ACTIVE && sent_n > was); push(sent[sent_n - 1].s, reply, 312, 2048); WAIT(job(a).state == DL_DONE); }
+}
+
+static void serve(LONG i) { make_reply(300, 11); push(sent[i].s, reply, 312, 2048); }
+
+static void test_order(void)
+{
+    LONG n = sent_n; unsigned a = add("four", BASE, L"o1.mp4"), b = add("four", BASE + 60, L"o2.mp4"), c, d;
+    WAIT(sent_n == n + 1);
+    c = add_first("four", BASE + 120, L"o3.mp4"); d = add_first("four", BASE + 180, L"o4.mp4");
+    serve(n); WAIT(sent_n == n + 2); serve(n + 1); WAIT(sent_n == n + 3); serve(n + 2); WAIT(sent_n == n + 4); serve(n + 3);
+    WAIT(job(b).state == DL_DONE); CHECK(job(a).state == DL_DONE && job(c).state == DL_DONE && job(d).state == DL_DONE);
+    CHECK(sent_start(n) == BASE && sent_start(n + 1) == BASE + 120 && sent_start(n + 2) == BASE + 180 && sent_start(n + 3) == BASE + 60);
+}
+
+/* A preview goes before the new recordings, those before the rest; cancelling one leaves the others. */
+static void test_preview(void)
+{
+    LONG n = sent_n; dl_clip k = { BASE + 180, 60 }; unsigned a = add("four", BASE, L"v1.mp4"), b = add("four", BASE + 60, L"v2.mp4"), c, d;
+    WAIT(sent_n == n + 1);
+    c = add_first("four", BASE + 120, L"v3.mp4"); d = dl_add("four", k, in_dir(L"v4.mp4"), 2);
+    dl_cancel(b);
+    serve(n); WAIT(sent_n == n + 2); serve(n + 1); WAIT(sent_n == n + 3); serve(n + 2); WAIT(job(c).state == DL_DONE);
+    CHECK(sent_start(n + 1) == BASE + 180 && sent_start(n + 2) == BASE + 120 && job(a).state == DL_DONE && job(d).state == DL_DONE && job(b).state == DL_CANCELLED && sent_n == n + 3);
+}
+
+/* A preview goes to another folder: it comes although the disk of the downloads is full, and does not stop them. */
+static void test_preview_disk(void)
+{
+    LONG n = sent_n; dl_clip k = { BASE + 60, 60 }; unsigned a, b, c;
+    disk_full = 1; disk_free = 0; a = dl_add("four", k, in_dir(L"w1.mp4"), 2);
+    WAIT(sent_n == n + 1); serve(n); WAIT(job(a).state == DL_FAILED); CHECK(job(a).error == DL_E_DISK && !dl_paused());
+    b = add("four", BASE, L"w2.mp4"); WAIT(sent_n == n + 2); serve(n + 1); WAIT(dl_paused() == 1 && job(b).state == DL_QUEUED);
+    disk_full = 0; c = dl_add("four", k, in_dir(L"w3.mp4"), 2);
+    WAIT(sent_n == n + 3); CHECK(sent_start(n + 2) == BASE + 60); serve(n + 2); WAIT(job(c).state == DL_DONE); CHECK(dl_paused() == 1 && job(b).state == DL_QUEUED);
+    dl_cancel(0); disk_free = 1000000000; { int w = 800; while (dl_paused() && w--) Sleep(10); } CHECK(!dl_paused());
+}
+
+/* The next file is asked for while one is written, so two arrive before the disk is known to be full. */
+static LONG two_in_vain(LONG n, unsigned a, unsigned b)
+{
+    WAIT(sent_n == n + 1); serve(n); WAIT(sent_n == n + 2); serve(n + 1);
+    WAIT(job(a).state == DL_QUEUED && job(b).state == DL_QUEUED && dl_paused());
+    CHECK(sent_n == n + 2);
+    return n + 2;
+}
+
+static void test_full_disk(void)
+{
+    LONG n = sent_n, w = disk_writes; unsigned a, b;
+    disk_full = 1; disk_free = 100 * 1024 * 1024;           /* a little, but not enough */
+    a = add("four", BASE, L"d1.mp4"); b = add("four", BASE + 60, L"d2.mp4"); CHECK(!dl_paused());
+    n = two_in_vain(n, a, b);
+    CHECK(!exists(L"d1.mp4") && !exists(L"d1.mp4.part") && disk_writes == w + 2);
+    Sleep(700); CHECK(sent_n == n && disk_writes == w + 2); /* nothing more is asked of the camera */
+    /* the reported space is wrong: tried again, but less and less often, and it is never given up */
+    disk_free = 1000000000; n = two_in_vain(n, a, b);
+    Sleep(250); CHECK(sent_n == n); n = two_in_vain(n, a, b);
+    Sleep(600); CHECK(sent_n == n); n = two_in_vain(n, a, b);
+    Sleep(1200); CHECK(sent_n == n && job(a).state == DL_QUEUED);
+    /* another folder: looked at there and soon, and the files go there */
+    disk_full = 0; dl_move(b, in_dir(L"moved2.mp4")); dl_move(a, in_dir(L"moved.mp4")); w = GetTickCount();
+    WAIT(sent_n == n + 1); CHECK(GetTickCount() - w < 400 && !wcscmp(disk_asked, in_dir(L"moved.mp4")) && !dl_paused());
+    /* the failed saves do not count as tries: a camera that does not answer now is asked again */
+    { LONG i = n + 1; int left = 500;
+      while (left-- && (job(a).state != DL_DONE || job(b).state != DL_DONE)) { if (sent_n > i) serve(i++); Sleep(10); } }
+    CHECK(job(a).state == DL_DONE && job(b).state == DL_DONE);
+    CHECK(exists(L"moved.mp4") && exists(L"moved2.mp4") && !exists(L"d1.mp4") && !exists(L"d2.mp4"));
+    dl_move(a, in_dir(L"late.mp4")); CHECK(exists(L"moved.mp4"));
+}
+
+/* The reply to a request that was given up must not be taken for the next clip. */
+static void test_late_reply(void)
+{
+    LONG n; unsigned a, b, size;
+    BYTE *want = (BYTE *)malloc(5000);
+    open_ready((void *)0x8000, "eight"); n = sent_n; a = add("eight", BASE, L"l1.mp4"); b = add("eight", BASE + 60, L"l2.mp4");
+    WAIT(sent_n == n + 1); WAIT(job(a).state == DL_QUEUED && job(a).error == DL_E_NO_REPLY);
+    Sleep(100); CHECK(sent_n == n + 1);
+    size = make_reply(5000, 21); app_n = 0; push(sent[n].s, reply, 3000, 2048); Sleep(100); CHECK(sent_n == n + 1);
+    push(sent[n].s, reply + 3000, size - 3000, 2048); CHECK(app_n == 0);
+    WAIT(sent_n == n + 2); make_reply(5000, 22); memcpy(want, reply + 12, 5000); push(sent[n + 1].s, reply, size, 2048);
+    WAIT(sent_n == n + 3); make_reply(5000, 23); push(sent[n + 2].s, reply, size, 2048);
+    WAIT(job(a).state == DL_DONE && job(b).state == DL_DONE);
+    CHECK(same_file(sent_start(n + 1) == BASE ? L"l1.mp4" : L"l2.mp4", want, 5000) && same_file(sent_start(n + 1) == BASE ? L"l2.mp4" : L"l1.mp4", reply + 12, 5000));
+    free(want);
+}
+
+/* The drive is not there: nothing is asked for, nothing is lost. */
+static void test_no_drive(void)
+{
+    LONG n = sent_n; unsigned a, b;
+    disk_gone = 1; a = add("four", BASE, L"g1.mp4"); b = add("four", BASE + 60, L"g2.mp4");
+    WAIT(dl_paused() == 2); Sleep(500); CHECK(sent_n == n && job(a).state == DL_QUEUED);
+    disk_gone = 0; WAIT(sent_n == n + 1); CHECK(!dl_paused());
+    disk_gone = 1; serve(n); WAIT(dl_paused() == 2 && job(a).state == DL_QUEUED);      /* it goes away during the transfer */
+    if (sent_n == n + 2) serve(n + 1);
+    Sleep(300); CHECK(job(b).state == DL_QUEUED); n = sent_n; disk_gone = 0;
+    WAIT(sent_n == n + 1); serve(n); WAIT(sent_n == n + 2); serve(n + 1);
+    WAIT(job(a).state == DL_DONE && job(b).state == DL_DONE); CHECK(exists(L"g1.mp4") && exists(L"g2.mp4"));
+}
+
+/* Lost connections do not use up the tries, but one clip cannot hold up the others for ever. */
+static void test_drops(void)
+{
+    LONG n; int i; void *s = (void *)0x7000; unsigned a;
+    dl_opened(s, "seven", "m", NULL); a = add("seven", BASE, L"drop.mp4");
+    for (i = 1; i <= 12; i++) {
+        app_list(s); n = sent_n; push(s, list, list_n, 2048);
+        WAIT(sent_n == n + 1); dl_disconnected(s);
+        CHECK(job(a).state == (i < 12 ? DL_QUEUED : DL_FAILED));
+    }
+    CHECK(job(a).error == DL_E_INCOMPLETE);
+}
+
+/* The length that was sent is too small: the video ends in the middle of its data. */
+static void test_cut_short(void)
+{
+    LONG n = sent_n; unsigned a = add("four", BASE, L"cut.mp4");
+    WAIT(sent_n == n + 1); make_reply(5000, 24); put(reply + 4, 3000); push(sent[n].s, reply, 3012, 2048);
+    WAIT(job(a).state == DL_QUEUED && job(a).error == DL_E_INCOMPLETE); CHECK(!exists(L"cut.mp4"));
+    WAIT(sent_n == n + 2); serve(n + 1); WAIT(job(a).state == DL_DONE);
+}
+
+static void test_bad_lists(void)
+{
+    BYTE m[12] = {0}; dl_clip k[8]; LONG n = sent_n; unsigned a;
+    put(m, 6); put(m + 4, 0x7FFFFFFF);
+    app_list(S1); push(S1, m, 12, 12); CHECK(app_n == 12 && dl_clips("one", k, 8) == 4);
+    app_list(S1); push(S1, list, 28, 28); CHECK(app_n == 28);              /* a list that stops early still ends */
+    a = add("one", BASE, L"after.mp4"); WAIT(sent_n == n + 3); CHECK(sent_cmd(n + 2) == 1);
+    CHECK(dl_clips("one", k, 8) == 4);                     /* but does not replace the whole one */
+    dl_opened((void *)0x6000, "six", "m", NULL); app_list((void *)0x6000); push((void *)0x6000, list, 28, 28);
+    WAIT(dl_clips("six", k, 8) == 2);                      /* it is better than nothing */
+    { dl_camera c[8]; unsigned i, all = dl_cameras(c, 8); for (i = 0; i < all && strcmp(c[i].did, "six"); i++) ; CHECK(i < all && c[i].connected && !c[i].listed); }
+    dl_cancel(0); CHECK(job(a).state == DL_CANCELLED);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) return 2;
+    swprintf(dir, MAX_PATH, L"%hs", argv[1]);
+    if (!dl_start(fake_send)) return 2;
+    make_list();
+    test_list(); test_download(); test_no_length(); test_first_word(); test_existing(); test_failures();
+    test_cancel(); test_connections(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_late_reply(); test_no_drive(); test_drops(); test_cut_short(); test_bad_lists();
+    printf("%d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}

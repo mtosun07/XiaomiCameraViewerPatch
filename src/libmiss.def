@@ -1,0 +1,4 @@
+LIBRARY "libmiss.dll"
+EXPORTS
+    real_rpc @75 NONAME
+    real_cmd @82 NONAME

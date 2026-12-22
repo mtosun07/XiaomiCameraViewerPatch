@@ -13,7 +13,8 @@ Open an issue with the **Bug report** form. Include the patch version, your Wind
 ## Pull requests
 
 - Keep each pull request to one change.
-- Never add Xiaomi files, patched files or parts of them. The repository holds scripts and documentation only.
+- Never add Xiaomi files, patched files or parts of them. The repository holds only scripts, documentation and the source code of the add-on module.
 - For a new camera model, add its entry to `scripts/camera-profiles.json` and to the lists in `README.md`, and say where its details come from.
 - For a change to the EXE, document the address, the old and new bytes and the reason in `docs/TECHNICAL.md`, and update the hashes in all three scripts.
+- For a change to the add-on module, run `tests\Run-Tests.ps1` and add a test. See [docs/TECHNICAL.md](docs/TECHNICAL.md#building). Texts of its windows need an entry in both files in `src/lang`.
 - Run `Build-Patch.ps1` before you submit, and check that it finishes without errors.

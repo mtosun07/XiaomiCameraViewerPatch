@@ -1,0 +1,508 @@
+/* A small program built like the app: it links to libmiss.rec by ordinal, has its own
+ * translator and a user menu made in the same steps. Usage: app_test <empty folder> */
+#include <QAbstractButton>
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QListWidget>
+#include <QLocale>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSettings>
+#include <QTimer>
+#include <QTranslator>
+#include <QTreeView>
+#include "fake_cell.h"
+#include "make_mp4.h"
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QToolButton>
+#include <windows.h>
+#include <shellapi.h>
+#include <cstdio>
+
+extern "C" {
+int __cdecl x_rpc(int); int __cdecl x_cmd(void *, int);
+int __cdecl x_close(void *); void *__cdecl x_open(void **, void *);
+int __cdecl x_rdt_send(void *, const void *, unsigned);
+void __cdecl x_register(void *, void *, void *, void *, void *, void *, void *, void *, void *);
+}
+static int fails, checks;
+#define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+template <class F> static bool wait(F f, int ms = 8000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(10); } return f(); }
+
+class AppTexts : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char *, const char *s, const char *, int) const override
+    {
+        if (!strcmp(s, "QMenuAbout")) return chinese ? QString::fromUtf8("\xE5\x85\xB3\xE4\xBA\x8E") : QString("About");
+        if (!strcmp(s, "QMenuManageFiles")) return "Manage Files";
+        if (!strcmp(s, "QMenuManageDevices")) return "Manage Devices";
+        if (!strcmp(s, "Cancel")) return chinese ? QString::fromUtf8("\xE5\x8F\x96\xE6\xB6\x88") : QString("Cancel");
+        return QString();
+    }
+    bool chinese = false;
+};
+
+/* The app's menu: a frameless window without content that holds the two menus. */
+class FaceMenu : public QWidget {
+public:
+    FaceMenu(AppTexts *texts) : m_texts(texts)
+    {
+        main = make("QMenuMain");
+        main->installEventFilter(this);
+        main->addSeparator();
+        main->addAction(" ")->setCheckable(true);
+        for (const char *s : { "QMenuManageFiles", "QMenuManageDevices", "QMenuAbout" }) { main->addSeparator(); main->addAction(QCoreApplication::translate("FaceMenu", s)); }
+        resize(main->sizeHint());
+        languages = make("QMenuLanguage");
+        QActionGroup *group = new QActionGroup(this);
+        for (const QString &s : { QString::fromUtf8("\xE4\xB8\xAD\xE6\x96\x87"), QString("English") }) {
+            QAction *a = languages->addAction(s);
+            connect(a, &QAction::triggered, this, [this, s] {
+                switched << s;
+                m_texts->chinese = s != "English";
+                QCoreApplication::installTranslator(m_texts);
+                about_seen = QCoreApplication::translate("FaceMenu", "QMenuAbout");
+                label->setText(s + " >");
+            });
+            a->setCheckable(true); a->setActionGroup(group);
+            if (s == "English") a->setChecked(true);
+            languages->addSeparator();
+        }
+        languages->removeAction(languages->actions().last());
+        label = new QLabel(main); label->setObjectName("QLabelSelectedLanguage"); label->setText("English >");
+        title = new QLabel(main); title->setObjectName("QLabelSelectedLanguage"); title->setText("Dil");
+    }
+    static QMenu *make(const char *name)
+    {
+        QMenu *m = new QMenu(nullptr); m->setObjectName(name);
+        m->setAttribute(Qt::WA_TranslucentBackground); m->setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+        return m;
+    }
+    bool eventFilter(QObject *o, QEvent *e) override { if (e->type() == QEvent::Leave) leaves++; return QWidget::eventFilter(o, e); }
+    QMenu *main, *languages; QLabel *label, *title; QStringList switched; QString about_seen; int leaves = 0;
+private:
+    AppTexts *m_texts;
+};
+static QStringList entries(QMenu *m) { QStringList l; for (QAction *a : m->actions()) if (a->isVisible()) l << (a->isSeparator() ? QString("-") : a->text()); return l; }
+static QAction *entry(QMenu *m, const QString &text) { for (QAction *a : m->actions()) if (a->text() == text) return a; return nullptr; }
+/* A click like the user's, at the place where the entry is drawn. */
+static void click(QMenu *m, QAction *a)
+{
+    const QPoint p = m->actionGeometry(a).center(), g = m->mapToGlobal(p);
+    for (QEvent::Type t : { QEvent::MouseMove, QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
+        QMouseEvent e(t, p, g, t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m, &e);
+    }
+}
+
+static volatile LONG app_bytes;
+static void __cdecl app_rdt(void *, const BYTE *, int n, void *) { InterlockedExchangeAdd(&app_bytes, n); }
+
+/* x_open reads the camera name through the frame of its caller at a fixed place in the EXE.
+   This array covers that place, and the same instructions are put there. */
+static BYTE cover[0x200000];
+typedef void *(__cdecl *caller_fn)(void *client, void **dev);
+static caller_fn make_caller()
+{
+    BYTE *at = reinterpret_cast<BYTE *>(GetModuleHandleW(nullptr)) + 0xC3820;
+    static const BYTE before[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20, 0x8B, 0x45, 0x08, 0x89, 0x45, 0xF0, 0x6A, 0x00, 0xFF, 0x75, 0x0C, 0xE8 };
+    static const BYTE after[] = { 0x83, 0xC4, 0x08, 0xC9, 0xC3 };
+    if (at - 22 < cover || at + 16 > cover + sizeof cover) return nullptr;
+    DWORD old; VirtualProtect(at - 22, 64, PAGE_EXECUTE_READWRITE, &old);
+    memcpy(at - 22, before, sizeof before);
+    const int rel = int(reinterpret_cast<BYTE *>(x_open) - at);
+    memcpy(at - 4, &rel, 4); memcpy(at, after, sizeof after);
+    return reinterpret_cast<caller_fn>(at - 22);
+}
+
+/* In place of two functions of Windows that the module calls. */
+static bool replace(const char *name, void *fn)
+{
+    BYTE *m = reinterpret_cast<BYTE *>(GetModuleHandleA("libmiss.rec"));
+    const IMAGE_NT_HEADERS *h = reinterpret_cast<IMAGE_NT_HEADERS *>(m + reinterpret_cast<IMAGE_DOS_HEADER *>(m)->e_lfanew);
+    for (IMAGE_IMPORT_DESCRIPTOR *d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(m + h->OptionalHeader.DataDirectory[1].VirtualAddress); d->Name; d++) {
+        IMAGE_THUNK_DATA *n = reinterpret_cast<IMAGE_THUNK_DATA *>(m + d->OriginalFirstThunk), *f = reinterpret_cast<IMAGE_THUNK_DATA *>(m + d->FirstThunk);
+        for (; n->u1.AddressOfData; n++, f++) {
+            if (IMAGE_SNAP_BY_ORDINAL(n->u1.Ordinal) || strcmp(reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(m + n->u1.AddressOfData)->Name, name)) continue;
+            DWORD old; VirtualProtect(f, sizeof *f, PAGE_READWRITE, &old); f->u1.Function = reinterpret_cast<DWORD>(fn); VirtualProtect(f, sizeof *f, old, &old);
+            return true;
+        }
+    }
+    return false;
+}
+static UINT delete_flags; static QStringList deleted;
+static int WINAPI fake_delete(SHFILEOPSTRUCTW *op)
+{
+    delete_flags = op->fFlags;
+    for (const wchar_t *p = op->pFrom; *p; p += wcslen(p) + 1) { deleted << QString::fromWCharArray(p); if (!DeleteFileW(p)) return 1; }
+    return op->wFunc != FO_DELETE;
+}
+/* A card that is really in this computer is not touched. */
+static UINT WINAPI fake_drive(LPCWSTR) { return DRIVE_FIXED; }
+static EXECUTION_STATE awake = ES_CONTINUOUS;
+static EXECUTION_STATE WINAPI fake_awake(EXECUTION_STATE s) { awake = s; return ES_CONTINUOUS; }
+
+static QWidget *window() { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "sd_downloads") return w; return nullptr; }
+static QAbstractButton *button(QWidget *w, const QString &text) { for (QAbstractButton *b : w->findChildren<QAbstractButton *>()) if (b->text().startsWith(text)) return b; return nullptr; }
+
+/* QMessageBox::showEvent needs the Windows platform plugin; these tests run without a screen. */
+class NoShow : public QObject { bool eventFilter(QObject *o, QEvent *e) override { return e->type() == QEvent::Show && o->objectName().startsWith("ask_"); } };
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) return 2;
+    cover[0] = 1;
+    const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
+    QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());    /* previews */
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
+    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); }
+    /* what was left the last time */
+    DWORD kept = DWORD(QDateTime(QDate::currentDate().addDays(-4), QTime(0, 10)).toSecsSinceEpoch()) + 10 * 1200;
+    { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); q.open(QIODevice::WriteOnly); q.write("777 " + QByteArray::number(uint(kept)) + " 60 0\n"); }
+    QApplication app(argc, argv); app.setFont(QFont("Segoe UI", 9));    /* as wide as on a screen */
+    const QString about = QString::fromUtf8("Hakk\xC4\xB1nda");
+
+    /* texts of the app */
+    AppTexts texts;
+    QCoreApplication::installTranslator(&texts);           /* later than the module's own */
+    CHECK(QCoreApplication::translate("FaceMenu", "QMenuAbout") == about);
+    CHECK(QCoreApplication::translate("FaceMenu", "not a text") == "not a text");
+    CHECK(QCoreApplication::translate("HouseKeepingWidget", "FullScreen") == "Tam ekran" && QCoreApplication::translate("UI", "FullScreen") == "Tam ekran (F11)");
+
+    /* The app runs for a while before it uses libmiss for the first time. */
+    { QElapsedTimer e; e.start(); CHECK(wait([&] { return e.elapsed() > 2500; })); }
+
+    /* the user menu */
+    const QString tr = QString::fromUtf8("T\xC3\xBCrk\xC3\xA7" "e"), entry_tr = QString::fromUtf8("SD kart kay\xC4\xB1tlar\xC4\xB1"), chinese = QString::fromUtf8("\xE4\xB8\xAD\xE6\x96\x87");
+    QMenu other; other.addAction("x"); other.popup(QPoint(0, 0)); CHECK(other.actions().size() == 1); other.hide();
+    FaceMenu face(&texts); QMenu *menu = face.main, *languages = face.languages;
+    face.show(); menu->move(0, 0); menu->show(); menu->hide(); menu->show();
+    const QStringList files = { QString::fromUtf8("Dosyalar\xC4\xB1 y\xC3\xB6net"), "-", entry_tr, "-", QString::fromUtf8("Cihazlar\xC4\xB1 y\xC3\xB6net"), "-", about };
+    CHECK(entries(menu).mid(3) == files && entries(menu).size() == 10);
+    CHECK(menu->sizeHint() == menu->size() && menu->rect().contains(menu->actionGeometry(menu->actions().last())));
+    CHECK(face.label->text() == tr + " >" && face.title->text() == "Dil");
+    menu->grab().save(dir + "/menu-tr.png");
+    languages->show(); languages->hide(); languages->show();
+    CHECK(entries(languages) == QStringList({ chinese, "-", "English", "-", tr }));
+    QAction *turkish = entry(languages, tr), *english = entry(languages, "English"), *zh = entry(languages, chinese);
+    CHECK(turkish->isChecked() && !english->isChecked() && face.switched.isEmpty() && languages->rect().contains(languages->actionGeometry(turkish)));
+    languages->grab().save(dir + "/languages.png");
+    click(languages, english);
+    CHECK(english->isChecked() && !turkish->isChecked() && face.switched == QStringList("English") && face.about_seen == "About" && face.label->text() == "English >");
+    menu->hide(); menu->show(); CHECK(face.label->text() == "English >" && entry(menu, "SD card recordings"));
+    languages->show(); click(languages, turkish);
+    CHECK(turkish->isChecked() && !english->isChecked() && face.switched.size() == 2 && face.about_seen == about && face.label->text() == tr + " >");
+    languages->show(); click(languages, zh); CHECK(face.about_seen == QString::fromUtf8("\xE5\x85\xB3\xE4\xBA\x8E") && zh->isChecked());
+    languages->show(); click(languages, turkish); CHECK(face.switched.last() == "English" && !texts.chinese && face.about_seen == about);
+    menu->hide(); menu->show();
+    QAction *open = entry(menu, entry_tr); CHECK(open); if (!open) return 1;
+
+    /* a camera */
+    CHECK(x_rpc(1) == 76 && x_cmd(nullptr, 1) == 83);
+    x_register(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, reinterpret_cast<void *>(app_rdt));
+    DWORD *base = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_base"));
+    *base = DWORD(QDateTime(QDate::currentDate().addDays(-4), QTime(0, 10)).toSecsSinceEpoch());
+    const QString did = "123456789", none, name = QString::fromUtf8("G\xC3\xB6zc\xC3\xBC");
+    BYTE device[0x40] = {}, client[0x70] = {};
+    void *dev[3] = { const_cast<char *>("123456789"), nullptr, const_cast<char *>("some.model") }, *p = device, **pd = dev;
+    memcpy(device + 0x2C, &did, 4); memcpy(device + 0x30, &none, 4); memcpy(device + 0x38, &name, 4); memcpy(client + 0x68, &p, 4); memcpy(client + 0x48, &pd, 4);
+    const caller_fn call = make_caller(); CHECK(call != nullptr); if (!call) return 1;
+    const DWORD six = 6;
+    /* no camera yet: the window says so */
+    CHECK(!window()); click(menu, open); QCoreApplication::processEvents(); CHECK(window() && window()->isVisible());
+    { bool said = false; for (QLabel *l : window()->findChildren<QLabel *>()) said |= l->isVisible() && l->text() == QString::fromUtf8("Hen\xC3\xBCz kamera yok"); CHECK(said); }
+    window()->hide();
+    /* also from the title bar, before the button for the views, once */
+    QWidget title; QHBoxLayout *line = new QHBoxLayout(&title); QLabel *views_button = new QLabel("v"); views_button->setObjectName("page_mode_cbx_"); line->addStretch(); line->addWidget(views_button);
+    title.show(); title.hide(); title.show(); QToolButton *recordings = title.findChild<QToolButton *>("recordings_button");
+    CHECK(recordings && title.findChildren<QToolButton *>().size() == 1 && line->indexOf(recordings) == line->indexOf(views_button) - 1 && recordings->text() == entry_tr); if (!recordings) return 1;
+    recordings->click(); CHECK(window()->isVisible()); window()->hide(); title.setObjectName("title"); title.setStyleSheet("QWidget#title{background:#1e1e1e}"); title.resize(400, 40); wait([] { return false; }, 50); CHECK(recordings->isVisible() && recordings->width() > 60); title.grab().save(dir + "/title.png");
+    /* the queue goes on as soon as its camera is known */
+    FakeCell last("777", "Omega", 2); CHECK(wait([&] { return last.plays == 1; }));
+    void *dev4[3] = { const_cast<char *>("777"), nullptr, const_cast<char *>("some.model") }, *s4 = x_open(dev4, nullptr);
+    CHECK(x_rdt_send(s4, &six, 4) == 0);
+    const auto omega = [&] { int n = 0; QDirIterator i(dir + "/clips/Omega [some.model 777]", { "*.mp4" }, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) { i.next(); n++; } return n; };
+    CHECK(wait([&] { return omega() == 1; })); CHECK(x_close(s4) == 7);
+    app_bytes = 0;
+    void *s = call(client, dev); CHECK(s != nullptr);
+    void *dev2[3] = { const_cast<char *>("987"), nullptr, const_cast<char *>("other.model") };
+    void *s2 = x_open(dev2, nullptr); CHECK(s2 != nullptr);  /* another caller: no name, no crash */
+    const LONG list = 12 + 300 * 8;
+    CHECK(x_rdt_send(s, &six, 4) == 0); CHECK(wait([&] { return app_bytes == list; }));
+
+    /* the window */
+    FakeCell cell("555", "Zeta<i>", 2);
+    face.leaves = 0; click(menu, open); QCoreApplication::processEvents(); CHECK(face.leaves > 0);
+    QWidget *w = window(); CHECK(w && w->isVisible()); if (!w) return 1;
+    QListWidget *views = w->findChild<QListWidget *>("views"), *cams = w->findChild<QListWidget *>("cameras"); QTreeView *table = w->findChild<QTreeView *>();
+    QAbstractItemModel *rows = table->model();
+    const auto text = [&](int row, int column) { return rows->index(row, column).data().toString(); };
+    /* A click like the user's. */
+    const auto pick = [&](int row, Qt::KeyboardModifiers keys = Qt::NoModifier) {
+        table->scrollTo(rows->index(row, 1)); const QPoint p = table->visualRect(rows->index(row, 1)).center();
+        for (QEvent::Type type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) { QMouseEvent e(type, p, table->viewport()->mapToGlobal(p), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, keys); QCoreApplication::sendEvent(table->viewport(), &e); }
+    };
+    const QString saved_text = QString::fromUtf8("\xC4\xB0ndirildi"), waiting_text = "Bekliyor";
+    CHECK(wait([&] { return views->count() == 7; }));      /* the queue, all, and five days */
+    CHECK(views->currentRow() == 2 && views->item(1)->text() == QString::fromUtf8("T\xC3\xBCm kay\xC4\xB1tlar\n0 / 300 indirildi"));
+    CHECK(cams->count() == 4 && cams->currentRow() == 0 && cams->item(0)->text() == name + QString::fromUtf8("\n300 kay\xC4\xB1t") && cams->item(1)->text().startsWith("Omega\n") && cams->item(2)->text().startsWith("other.model\n") && cams->item(3)->text() == QString::fromUtf8("Zeta<i>\nBa\xC4\x9Fl\xC4\xB1 de\xC4\x9Fil"));
+    CHECK(cams->item(3)->toolTip().contains("Zeta&lt;i&gt;\n") && !cams->item(3)->toolTip().contains("<i>"));     /* a name is no HTML: it could load a file from anywhere */
+    QAbstractButton *connect_button = button(w, QString::fromUtf8("Ba\xC4\x9Flan")); CHECK(connect_button && !connect_button->isVisible());
+    views->setCurrentRow(6);
+    CHECK(rows->rowCount() == 72 && text(71, 1) == "00:10:00" && text(71, 2) == "1:00" && table->isColumnHidden(0));
+    QAbstractButton *go = w->findChild<QAbstractButton *>("primary"); CHECK(go && !go->isEnabled());
+    /* a range with Shift, single ones with Ctrl */
+    pick(60); pick(65, Qt::ShiftModifier); CHECK(go->isEnabled() && go->text().contains("(6)"));
+    pick(62, Qt::ControlModifier); CHECK(go->text().contains("(5)"));
+    pick(71); pick(70, Qt::ControlModifier); CHECK(go->text().contains("(2)"));
+    QLabel *error = w->findChild<QLabel *>("error"), *now = w->findChild<QLabel *>("now"); QProgressBar *bar = w->findChild<QProgressBar *>();
+    go->click();
+    CHECK(wait([&] { return text(70, 3) == saved_text && !now->isVisible() && bar->text().startsWith("2 / 2"); }) && text(71, 3) == saved_text);
+    CHECK(views->item(6)->text().endsWith("\n2 / 72 indirildi") && !go->isEnabled() && app_bytes == list);
+    const QString d = QDate::currentDate().addDays(-4).toString("yyyy-MM-dd");
+    const int offset = QDateTime(QDate::currentDate().addDays(-4), QTime(0, 10)).offsetFromUtc() / 60;
+    QFile f(QString("%1/clips/%2 [some.model 123456789]/%3/%3_00-10-00%4-123456789.mp4").arg(dir, name, d, QString::asprintf("%c%02d%02d", offset < 0 ? '-' : '+', qAbs(offset) / 60, qAbs(offset) % 60))); CHECK(f.open(QIODevice::ReadOnly) && f.size() == 200000);
+    DWORD start = 0; f.seek(32); f.read(reinterpret_cast<char *>(&start), 4); f.close(); CHECK(start == *base);   /* the clip that was asked for */
+    /* a failure is explained, and the next download starts counting anew */
+    const QString refused = QString::fromUtf8("Ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1z: kamera video g\xC3\xB6ndermedi"), fail1 = QString::fromUtf8("1 ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1z");
+    CHECK(!error->isVisible() && !now->isVisible() && bar->text().startsWith("2 / 2"));
+    /* rows that are there already do not count */
+    pick(71); CHECK(!go->isEnabled()); pick(69, Qt::ShiftModifier); CHECK(go->text().contains("(1)"));
+    pick(69); go->click();
+    CHECK(wait([&] { return text(69, 3) == refused && error->isVisible(); }));
+    CHECK(error->isVisible() && error->text() == name + ", " + d + " 00:50:00 - " + refused && bar->text().startsWith("0 / 1") && bar->value() == 0 && bar->text().contains(fail1));
+    w->grab().save(dir + "/window-error.png");
+    pick(68); go->click();
+    CHECK(wait([&] { return text(68, 3) == saved_text && bar->text().startsWith("1 / 1"); }));
+    CHECK(!error->isVisible() && bar->text().startsWith("1 / 1") && !bar->text().contains(fail1) && text(69, 3) == refused);
+    /* a folder that cannot be made: said at once, nothing is asked of the camera */
+    QSettings set(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings");
+    set.setValue("folder", f.fileName() + "/x");
+    pick(67); go->click();
+    CHECK(error->isVisible() && error->text().startsWith(QString::fromUtf8("Klas\xC3\xB6r kullan\xC4\xB1lam\xC4\xB1yor: ")) && go->text().contains("(1)") && bar->text().startsWith("1 / 1"));
+    set.setValue("folder", dir + "/clips");
+    /* a full card: the newest recording takes the place of the oldest, the number stays the same */
+    pick(40); pick(42, Qt::ShiftModifier); table->scrollTo(rows->index(38, 1), QAbstractItemView::PositionAtTop);
+    const QString top = text(table->indexAt(QPoint(1, 1)).row(), 1), chosen = text(40, 1), current = text(42, 1);
+    DWORD *newer = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_newer")); CHECK(newer != nullptr); if (!newer) return 1;
+    views->setCurrentRow(2); const int before = rows->rowCount(); const QString newest = text(0, 1);
+    *newer = 1; CHECK(x_rdt_send(s, &six, 4) == 0);
+    CHECK(wait([&] { return text(0, 1) != newest; }) && rows->rowCount() == before + 1 && text(1, 1) == newest && views->currentRow() == 2);
+    views->setCurrentRow(6); CHECK(rows->rowCount() == 72 && text(71, 1) == "00:10:00" && text(71, 2).isEmpty() && text(71, 3) == saved_text && text(70, 2) == "1:00");    /* what was downloaded stays in the list, without its length */
+    pick(40); pick(42, Qt::ShiftModifier); table->scrollTo(rows->index(38, 1), QAbstractItemView::PositionAtTop);
+    CHECK(text(40, 1) == chosen && text(table->indexAt(QPoint(1, 1)).row(), 1) == top);
+    *newer = 2; CHECK(x_rdt_send(s, &six, 4) == 0);
+    CHECK(wait([&] { return views->item(1)->text().endsWith("/ 302 indirildi"); }) && rows->rowCount() == 72 && views->currentRow() == 6);
+    CHECK(table->currentIndex().isValid() && text(table->currentIndex().row(), 1) == current);  /* Shift and the arrow keys go on from the same recording */
+    CHECK(go->text().contains("(3)") && text(table->selectionModel()->selection().first().top(), 1) == chosen && text(table->indexAt(QPoint(1, 1)).row(), 1) == top);
+    /* a file that was deleted is missed the next time the window is shown */
+    { QDirIterator i(dir + "/clips/" + name + " [some.model 123456789]", { "*00-*.mp4", "*01-*.mp4", "*.mp4" }, QDir::Files, QDirIterator::Subdirectories); QStringList moved; while (i.hasNext()) moved << i.next();
+      CHECK(moved.size() == 3 && views->item(6)->text().endsWith("\n3 / 72 indirildi") && text(68, 3) == saved_text);
+      for (const QString &m : moved) QFile::rename(m, m + ".away");
+      w->hide(); w->show(); CHECK(views->currentRow() == 2 && views->item(6)->text().endsWith("\n0 / 70 indirildi")); views->setCurrentRow(6); CHECK(text(68, 3).isEmpty());
+      for (const QString &m : moved) QFile::rename(m + ".away", m);
+      w->hide(); w->show(); CHECK(views->item(6)->text().endsWith("\n3 / 72 indirildi")); }
+    /* a double click downloads; what is there can be deleted, after a question */
+    { const bool safe = replace("GetDriveTypeW", reinterpret_cast<void *>(fake_drive)); CHECK(safe); if (!safe) return 1; }
+    CHECK(replace("SHFileOperationW", reinterpret_cast<void *>(fake_delete)) && replace("SetThreadExecutionState", reinterpret_cast<void *>(fake_awake)));
+    const auto twice = [&](int row) {
+        pick(row); const QPoint p = table->visualRect(rows->index(row, 1)).center();
+        for (QEvent::Type type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease }) { QMouseEvent e(type, p, table->viewport()->mapToGlobal(p), Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(table->viewport(), &e); }
+    };
+    NoShow no_show; qApp->installEventFilter(&no_show);
+    const auto answer = [&](const QString &text) { QTimer::singleShot(50, [text] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName() == "ask_delete") { q->grab().save("ask.png"); if (QAbstractButton *b = button(q, text)) b->click(); else { CHECK(!"no such button"); q->close(); } } }); };
+    QAbstractButton *del = button(w, "Sil"), *some = button(w, QString::fromUtf8("Se\xC3\xA7ilenleri iptal")), *again = button(w, QString::fromUtf8("Ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1zlar\xC4\xB1"));
+    CHECK(del && some && again && !del->isEnabled() && !some->isEnabled()); if (!del || !some || !again) return 1;
+    views->setCurrentRow(6); twice(67); CHECK(wait([&] { return text(67, 3) == saved_text; }) && bar->text().startsWith("1 / 1"));
+    pick(67); CHECK(del->isEnabled() && !go->isEnabled());
+    answer(QString::fromUtf8("\xC4\xB0ptal")); del->click(); CHECK(deleted.isEmpty() && text(67, 3) == saved_text);
+    answer("Sil"); del->click();
+    CHECK(deleted.size() == 1 && deleted[0].contains(text(67, 1).replace(':', '-')) && (delete_flags & (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)) == (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) && text(67, 3).isEmpty() && !del->isEnabled() && views->item(6)->text().endsWith("\n3 / 72 indirildi"));
+    /* a preview is not a download, but saves one */
+    QLabel *picture = w->findChild<QLabel *>("picture"); QPushButton *play = w->findChild<QPushButton *>("play"); const QString was = bar->text();
+    pick(66); CHECK(play->isEnabled() && play->text() == QString::fromUtf8("\xC3\x96nizle") && !picture->text().isEmpty());
+    w->grab().save(dir + "/window-preview.png");
+    QPushButton *save = w->findChild<QPushButton *>("save"); CHECK(save && !save->isVisible()); if (!save) return 1;
+    play->click(); CHECK(wait([&] { return picture->text() == QString::fromUtf8("Video g\xC3\xB6sterilemiyor"); }));   /* this program has no FFmpeg */
+    CHECK(text(66, 3).isEmpty() && bar->text() == was && go->isEnabled() && views->item(6)->text().endsWith("\n3 / 72 indirildi"));
+    go->click(); CHECK(text(66, 3) == saved_text && bar->text() == was);
+    pick(66); CHECK(save->isVisible() && !save->isEnabled() && save->text() == "Kaydedildi"); answer("Sil"); del->click(); CHECK(deleted.size() == 2 && text(66, 3).isEmpty());
+    /* it is still there from before, and is kept with the button below it */
+    pick(66); CHECK(save->isVisible() && save->isEnabled() && save->text() == "Kaydet"); save->click();
+    CHECK(text(66, 3) == saved_text && bar->text() == was && !save->isEnabled()); answer("Sil"); del->click(); CHECK(deleted.size() == 3 && text(66, 3).isEmpty());
+    pick(65); pick(64, Qt::ControlModifier); CHECK(!play->isEnabled() && picture->text().isEmpty() && !save->isVisible());
+    /* what failed is tried again */
+    CHECK(!again->isVisible()); twice(69); CHECK(wait([&] { return text(69, 3) == refused && again->isVisible(); }));
+    again->click(); CHECK(!again->isVisible() && text(69, 3) != refused && wait([&] { return text(69, 3) == refused; }) && bar->text().startsWith("0 / 1"));
+    /* the reason of a failure is in the language of the window: here a folder is in the way of the file */
+    {
+        const QString target = QFileInfo(f.fileName()).path() + '/' + d + '_' + text(64, 1).replace(':', '-') + f.fileName().right(19); CHECK(QDir().mkpath(target + ".part"));
+        CHECK(text(64, 3).isEmpty()); twice(64); CHECK(wait([&] { return text(64, 3) == QString::fromUtf8("Ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1z: dosya yaz\xC4\xB1lamad\xC4\xB1 (eri\xC5\x9Fim engellendi)"); }));
+        CHECK(QDir().rmdir(target + ".part")); again->click(); CHECK(wait([&] { return text(64, 3) == saved_text; }) && QFile::remove(target)); w->hide(); w->show(); views->setCurrentRow(6);
+    }
+    QAbstractButton *stay = button(w, QString::fromUtf8("\xC4\xB0ndirme s\xC3\xBCrerken")); CHECK(stay && !stay->isChecked() && awake == ES_CONTINUOUS); if (!stay) return 1;
+    stay->click();
+    /* joined videos: two clips that are here, one that is not a video, and one that comes */
+    {
+        QComboBox *join = w->findChild<QComboBox *>("join"), *auto_join = w->findChild<QComboBox *>("auto_join"); CHECK(join && auto_join && join->count() == 7 && auto_join->count() == 5 && join->currentIndex() == 0 && !auto_join->isVisible());
+        const QStringList ways = { QString::fromUtf8("Ayr\xC4\xB1 klipler"), QString::fromUtf8("Her saat i\xC3\xA7in bir video"), QString::fromUtf8("Her g\xC3\xBCn i\xC3\xA7in bir video"), QString::fromUtf8("Her ay i\xC3\xA7in bir video"), QString::fromUtf8("Ba\xC5\x9Fka s\xC3\xBCre..."), QString::fromUtf8("Se\xC3\xA7ilenlerin t\xC3\xBCm\xC3\xBC tek video"), QString::fromUtf8("Yakla\xC5\x9F\xC4\xB1k 60 dakikal\xC4\xB1k videolar") };
+        for (int i = 0; i < 7; i++) CHECK(join->itemText(i) == ways[i] && (i > 4 || auto_join->itemText(i) == ways[i]));
+        /* what comes of the selection is said before the download */
+        QLabel *plan = w->findChild<QLabel *>("plan"); CHECK(plan && !plan->isVisible()); if (!plan) return 1;
+        const auto way = [&](int i) { join->setCurrentIndex(i); emit join->activated(i); };
+        QAbstractButton *all = button(w, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC se\xC3\xA7"));
+        all->click(); way(1); CHECK(rows->rowCount() == 72 && plan->isVisible() && plan->text() == QString::fromUtf8("69 kay\xC4\xB1ttan 23 video \xC3\xA7\xC4\xB1kacak, en uzunu 3 dk  -  Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1"));   /* 00:50 is alone in its hour */
+        way(6); CHECK(plan->text() == QString::fromUtf8("70 kay\xC4\xB1ttan 2 video \xC3\xA7\xC4\xB1kacak, en uzunu 60 dk"));
+        way(5); CHECK(plan->text() == QString::fromUtf8("70 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 70 dk"));
+        const int height = table->height(); table->clearSelection(); QCoreApplication::processEvents(); CHECK(plan->text() == " " && plan->isVisible() && table->height() == height);    /* the table does not move */
+        /* the length of the slots is asked for; without an answer the choice stays */
+        QString asked; const auto reply = [&](int minutes) { QTimer::singleShot(50, [&asked, minutes] { for (QWidget *q : QApplication::topLevelWidgets()) if (QInputDialog *i = qobject_cast<QInputDialog *>(q)) { asked = i->labelText(); i->setIntValue(minutes); if (minutes) i->accept(); else i->reject(); } }); way(4); };
+        reply(0); CHECK(asked == QString::fromUtf8("Her dilimin s\xC3\xBCresi (dakika)") && join->currentIndex() == 5 && join->itemText(4) == ways[4]);
+        reply(45); CHECK(join->currentIndex() == 4 && join->currentText() == QString::fromUtf8("Her 45 dakikal\xC4\xB1k dilim i\xC3\xA7in bir video"));
+        way(1); CHECK(join->itemText(4) == ways[4]); pick(59); pick(61, Qt::ShiftModifier); CHECK(plan->text() == QString::fromUtf8("2 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 2 dk  -  Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1"));
+        pick(59); CHECK(plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1"));
+        views->setCurrentRow(0); CHECK(!plan->isVisible()); views->setCurrentRow(6); way(0); CHECK(!plan->isVisible());
+        const QString folder = QFileInfo(f.fileName()).path(), camera_folder = QFileInfo(folder).path();
+        const auto file = [&](int row) { return folder + '/' + d + '_' + text(row, 1).replace(':', '-') + f.fileName().right(19); };
+        for (int row : { 60, 61 }) { QFile v(file(row)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(row)); }
+        w->hide(); w->show(); views->setCurrentRow(6); CHECK(text(60, 3) == saved_text && text(61, 3) == saved_text);
+        pick(60); pick(61, Qt::ShiftModifier); CHECK(!go->isEnabled());
+        join->setCurrentIndex(2); emit join->activated(2); CHECK(go->isEnabled() && go->text() == QString::fromUtf8("Birle\xC5\x9Ftir (2)") && plan->text() == QString::fromUtf8("2 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 2 dk"));
+        pick(59); pick(61, Qt::ShiftModifier); pick(71, Qt::ControlModifier); CHECK(text(71, 2).isEmpty() && go->text() == QString::fromUtf8("\xC4\xB0ndir (1)")); go->click();
+        { QFile q(dir + "/config/XiaomiCameraViewerPatch/joins.txt"); CHECK(q.open(QIODevice::ReadOnly) && q.readAll().count("\nc ") == 3); }      /* not the one that is only here */
+        CHECK(now->isVisible() && now->text().contains(QString::fromUtf8("birle\xC5\x9Ftirilecek video: 1")) && button(w, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC iptal"))->isEnabled());
+        CHECK(wait([&] { return QDir(camera_folder).entryList({ "*.mp4" }, QDir::Files).size() == 1 && !now->isVisible(); }));
+        CHECK(text(59, 3) == saved_text && text(60, 3) == saved_text && text(61, 3) == saved_text);     /* what was here before, or did not fit, stays */
+        const QString in_video = QString::fromUtf8("Birle\xC5\x9Fik videoda");
+        for (int row : { 60, 61 }) CHECK(QFile::remove(file(row)));
+        w->hide(); w->show(); views->setCurrentRow(6); CHECK(text(59, 3) == saved_text && text(60, 3) == in_video && text(61, 3) == in_video);
+        pick(61); CHECK(!del->isEnabled() && !go->isEnabled() && !play->isEnabled() && picture->text().contains(QString::fromUtf8("\xC3\x87ift t\xC4\xB1klama")));
+        pick(59); pick(61, Qt::ShiftModifier); CHECK(plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1"));    /* the other two are in a video already */
+        /* a clip that is in a video and a file of its own too: nothing is offered that would not be done */
+        { QFile v(file(60)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(60)); } w->hide(); w->show(); views->setCurrentRow(6);
+        pick(59); pick(60, Qt::ShiftModifier); CHECK(text(60, 3) == saved_text && plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1") && !go->isEnabled());
+        pick(61); w->grab().save(dir + "/window-joined.png");
+        join->setCurrentIndex(0); emit join->activated(0);
+        for (int row : { 59, 60, 61 }) QFile::remove(file(row)); for (const QString &v : QDir(camera_folder).entryList({ "*.mp4", "joined.txt" }, QDir::Files)) QFile::remove(camera_folder + '/' + v);
+        w->hide(); w->show(); views->setCurrentRow(6); CHECK(text(60, 3).isEmpty());
+    }
+    /* all of them; what is coming in is named, and the queue shows it on top */
+    views->setCurrentRow(1); CHECK(rows->rowCount() == 302 && text(299, 1).startsWith(d + "  00:50"));
+    QAbstractButton *fresh = button(w, QString::fromUtf8("\xC4\xB0ndirilmeyenleri")); fresh->click(); CHECK(go->text().contains("(299)"));   /* one is copied from its preview */
+    go->click();
+    CHECK(wait([&] { return now->isVisible() && now->text().contains("MB"); }));
+    CHECK(now->text().startsWith(QString::fromUtf8("\xC5\x9Eu an iniyor: ") + name + ", " + d + " 0") && now->text().contains("/ 0,2 MB)"));
+    views->setCurrentRow(0);
+    CHECK(!go->isEnabled() && !table->isColumnHidden(0) && rows->rowCount() == 298 && text(0, 0) == name && text(0, 1).startsWith(d + "  0") && text(5, 3) == waiting_text && text(5, 1) < text(6, 1) && cams->item(0)->text().endsWith(QString::fromUtf8(" kald\xC4\xB1")) && !cams->item(3)->text().contains(QString::fromUtf8("kald\xC4\xB1")));
+    CHECK(wait([&] { return bar->text().startsWith("6 /") && text(297, 3) == saved_text; }, 20000) && text(0, 3) != waiting_text && text(1, 3) == waiting_text);
+    w->grab().save(dir + "/window-queue.png");
+    CHECK(wait([&] { return awake == (ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }));
+    { const int n = rows->rowCount(); pick(50); pick(52, Qt::ShiftModifier); CHECK(some->isEnabled() && !del->isEnabled()); some->click(); CHECK(rows->rowCount() == n - 3 && bar->text().contains("/ 295 ")); }
+    { QStringList seen; bool on = false; QTimer::singleShot(50, [&] { for (QWidget *m : QApplication::topLevelWidgets()) if (m->objectName() == "camera_menu") { seen = entries(static_cast<QMenu *>(m)); on = static_cast<QMenu *>(m)->actions()[0]->isEnabled(); m->close(); } });
+      emit cams->customContextMenuRequested(cams->visualItemRect(cams->item(0)).center()); CHECK(seen.size() == 1 && seen[0].startsWith("Bu kamera") && on); }
+    { QStringList seen; QTimer::singleShot(50, [&] { for (QWidget *m : QApplication::topLevelWidgets()) if (m->objectName() == "clip_menu") { seen = entries(static_cast<QMenu *>(m)); m->close(); } });
+      pick(rows->rowCount() - 1); emit table->customContextMenuRequested(table->visualRect(rows->index(rows->rowCount() - 1, 1)).center()); CHECK(seen.size() == 4 && seen[0] == QString::fromUtf8("A\xC3\xA7")); }
+    /* the longest texts have room in each language */
+    QComboBox *join = w->findChild<QComboBox *>("join"); QLabel *plan = w->findChild<QLabel *>("plan"); const int width = w->width();
+    const auto fits = [&](const QString &way, const QString &length, const QString &said) {
+        QCoreApplication::processEvents(); QCoreApplication::processEvents();
+        CHECK(join->currentText() == way && join->itemText(6) == length && plan->text() == said);
+        const QComboBox *folders = w->findChild<QComboBox *>("folders"); CHECK(folders && folders->width() >= folders->sizeHint().width());
+        CHECK(join->width() >= join->sizeHint().width() && plan->width() >= plan->sizeHint().width() && w->width() == width && w->minimumSizeHint().width() <= width);
+    };
+    set.setValue("join/manual", 4); set.setValue("join/manual_minutes", 30); { QEvent e(QEvent::LanguageChange); QCoreApplication::sendEvent(w, &e); }
+    views->setCurrentRow(6); pick(5); pick(12, Qt::ShiftModifier);
+    fits(QString::fromUtf8("Her 30 dakikal\xC4\xB1k dilim i\xC3\xA7in bir video"), QString::fromUtf8("Yakla\xC5\x9F\xC4\xB1k 60 dakikal\xC4\xB1k videolar"), QString::fromUtf8("4 kay\xC4\xB1ttan 2 video \xC3\xA7\xC4\xB1kacak, en uzunu 2 dk  -  Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 4")); w->grab().save(dir + "/window-tr.png");
+    button(w, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC iptal"))->click();
+    CHECK(wait([&] { return awake == ES_CONTINUOUS; }));
+    CHECK(!button(w, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC iptal"))->isEnabled() && !now->isVisible());
+    const auto day_name = [&](QLocale::Language l) { return QLocale(l).toString(QDate::currentDate().addDays(-4), QLocale::LongFormat); };
+    languages->show(); click(languages, english); QCoreApplication::processEvents(); CHECK(w->windowTitle() == "SD card recordings" && recordings->text() == "SD card recordings" && views->item(6)->text().startsWith(day_name(QLocale::English) + "\n") && rows->headerData(2, Qt::Horizontal).toString() == "Length");
+    fits("One video for each slot of 30 minutes", "Videos of about 60 minutes", "4 recordings will make 2 videos, the longest 2 min  -  Kept as separate clips: 4"); w->grab().save(dir + "/window-en.png");
+    languages->show(); click(languages, zh); wait([] { return false; }, 100);
+    CHECK(w->windowTitle() == QString::fromUtf8("SD \xE5\x8D\xA1\xE5\xBD\x95\xE5\x83\x8F"));
+    CHECK(views->item(6)->text().startsWith(day_name(QLocale::Chinese) + "\n"));
+    CHECK(!w->testAttribute(Qt::WA_QuitOnClose));
+    fits(QString::fromUtf8("\xE6\xAF\x8F\xE4\xB8\xAA 30 \xE5\x88\x86\xE9\x92\x9F\xE6\x97\xB6\xE6\xAE\xB5\xE5\x90\x88\xE5\xB9\xB6\xE4\xB8\xBA\xE4\xB8\x80\xE4\xB8\xAA\xE8\xA7\x86\xE9\xA2\x91"), QString::fromUtf8("\xE7\xBA\xA6 60 \xE5\x88\x86\xE9\x92\x9F\xE7\x9A\x84\xE8\xA7\x86\xE9\xA2\x91"), QString::fromUtf8("4 \xE4\xB8\xAA\xE5\xBD\x95\xE5\x83\x8F\xE5\xB0\x86\xE5\x90\x88\xE5\xB9\xB6\xE4\xB8\xBA 2 \xE4\xB8\xAA\xE8\xA7\x86\xE9\xA2\x91\xEF\xBC\x8C\xE6\x9C\x80\xE9\x95\xBF 2 \xE5\x88\x86\xE9\x92\x9F  -  \xE4\xBF\x9D\xE7\x95\x99\xE4\xB8\xBA\xE5\x8D\x95\xE7\x8B\xAC\xE7\x89\x87\xE6\xAE\xB5\xE7\x9A\x84\xE5\xBD\x95\xE5\x83\x8F\xEF\xBC\x9A" "4 \xE4\xB8\xAA")); w->grab().save(dir + "/window-zh.png");
+    join->setCurrentIndex(0); emit join->activated(0);
+    /* one folder for the camera: the next recording goes there, those from before are still known */
+    { QComboBox *folders = w->findChild<QComboBox *>("folders"); CHECK(folders && folders->count() == 2 && folders->currentIndex() == 0); if (!folders) return 1;
+      CHECK(text(20, 3).isEmpty()); const QString top = dir + "/clips/" + name + " [some.model 123456789]/", file = d + '_' + text(20, 1).replace(':', '-') + f.fileName().right(19); const auto known = [&] { return views->item(6)->text().section('\n', 1); }; const QString was = known();
+      folders->setCurrentIndex(1); emit folders->activated(1); CHECK(known() == was); pick(20); go->click();
+      CHECK(wait([&] { return QFile::exists(top + file) && !text(20, 3).isEmpty() && !now->isVisible(); }) && known() != was);
+      const QString more = known(); folders->setCurrentIndex(0); emit folders->activated(0); w->hide(); w->show(); CHECK(known() == more && !QFile::exists(top + d + '/' + file)); }
+    cams->setCurrentRow(2); CHECK(views->count() == 2 && rows->rowCount() == 0);
+    /* what was downloaded is there without the camera: of one that is not connected, and of one that is not in the app any more */
+    {
+        languages->show(); click(languages, turkish); QCoreApplication::processEvents();
+        const QString mine = dir + "/clips/Zeta_i_ [some.model 555]/2020-01-02_03-04-05+0300-555.mp4", old = dir + "/clips/" + QString::fromUtf8("Kap\xC4\xB1") + " [old.model 4242]/2020-01-02/2020-01-02_03-04-05+0300.mp4";
+        for (const QString &n : { mine, old }) { QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.write("x"); }
+        w->hide(); w->show(); CHECK(cams->count() == 5);
+        cams->setCurrentRow(3); CHECK(views->count() == 3 && rows->rowCount() == 1 && text(0, 3) == saved_text && text(0, 2).isEmpty() && connect_button->isVisible() && !now->isVisible());
+        QAbstractButton *include = button(w, "Bu kameray"), *forget = button(w, "Listeden"); CHECK(include && forget && !forget->isVisible()); if (!include || !forget) return 1;
+        CHECK(include->isChecked()); include->click(); cams->setCurrentRow(2); CHECK(include->isChecked()); cams->setCurrentRow(3); CHECK(!include->isChecked()); include->click();     /* its setting is there too */
+        cams->setCurrentRow(4); CHECK(cams->item(4)->text() == QString::fromUtf8("Kap\xC4\xB1\nArt\xC4\xB1k uygulamada yok") && rows->rowCount() == 1 && text(0, 3) == saved_text && forget->isVisible() && !connect_button->isVisible());
+        CHECK(now->isVisible() && now->text() == QString::fromUtf8("Bu kamera art\xC4\xB1k uygulamada g\xC3\xB6r\xC3\xBCnm\xC3\xBCyor. Listede, daha \xC3\xB6nce ondan indirilen kay\xC4\xB1tlar var."));
+        QCoreApplication::processEvents(); CHECK(cams->geometry().bottom() < table->mapTo(w, QPoint()).y() && cams->visualItemRect(cams->item(4)).bottom() < cams->viewport()->height());     /* a second row of cards has room */
+        w->grab().save(dir + "/window-past.png");
+        QString said; const auto say = [&](const QString &text) { said.clear(); QTimer::singleShot(50, [&said, text] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName().startsWith("ask_")) { for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) said = l->text(); if (QAbstractButton *b = button(q, text)) b->click(); else q->close(); } }); };
+        pick(0); say(QString::fromUtf8("\xC4\xB0ptal")); del->click(); CHECK(said.contains(QString::fromUtf8("Bunlar\xC4\xB1n 1 tanesi kameran\xC4\xB1n listesinde yok")) && QFile::exists(old));
+        say(QString::fromUtf8("\xC4\xB0ptal")); forget->click(); CHECK(said.startsWith(QString::fromUtf8("Kap\xC4\xB1 art\xC4\xB1k uygulamada g\xC3\xB6r\xC3\xBCnm\xC3\xBCyor.")) && cams->count() == 5);
+        say("Listeden"); forget->click(); CHECK(cams->count() == 4 && QFile::exists(old) && !forget->isVisible()); w->hide(); w->show(); CHECK(cams->count() == 4);
+        /* from a card, for the camera that is not connected */
+        cams->setCurrentRow(3); QAbstractButton *import = button(w, "Karttan"); CHECK(import && import->isEnabled()); if (!import) return 1;
+        const QString card = dir + "/card"; const qint64 first = QDateTime(QDate(2020, 1, 2), QTime(3, 0, 5)).toSecsSinceEpoch();
+        for (int i = 0; i < 3; i++) { const qint64 t = first + i * 60; const QString n = card + "/MIJIA_RECORD_VIDEO/2020010203/" + QString("0%1M05S_%2.mp4").arg(i).arg(t); QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(i)); }
+        const auto choose = [&](const QString &folder, const QString &answer) { QTimer::singleShot(100, [folder] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { f->findChild<QLineEdit *>("fileNameEdit")->setText(folder); QMetaObject::invokeMethod(f, "accept"); } });
+            QTimer::singleShot(600, [&said, answer] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName() == "ask_import") { for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) said = l->text(); q->grab().save("ask-import.png"); if (QAbstractButton *b = button(q, answer)) b->click(); else q->close(); } }); import->click(); };
+        const auto zeta = [&] { return QDir(dir + "/clips/Zeta_i_ [some.model 555]").entryList({ "2020*" }).size() - 1; };      /* the folder of the day */
+        said.clear(); choose(dir + "/config", "Kapat"); CHECK(said.startsWith(QString::fromUtf8("Orada kay\xC4\xB1t bulunamad\xC4\xB1.")));
+        said.clear(); choose(card, QString::fromUtf8("\xC4\xB0ptal")); CHECK(said.contains(QString::fromUtf8("Kartta 3 kay\xC4\xB1t bulundu (2020-01-02 ile 2020-01-02 aras\xC4\xB1).")) && said.contains(QString::fromUtf8("Bunlar\xC4\xB1n 3 tanesi (0,0 GB)")) && said.contains("Zeta<i>") && said.contains("Kartta hi") && said.contains(QString::fromUtf8("ait olup olmad\xC4\xB1\xC4\x9F\xC4\xB1 bilinmiyor")) && zeta() == 0 && rows->rowCount() == 1);
+        said.clear(); choose(card, QString::fromUtf8("\xC4\xB0\xC3\xA7" "e aktar")); CHECK(wait([&] { return rows->rowCount() == 4; }) && wait([&] { return import->isEnabled(); }) && now->text() == QString::fromUtf8("Karttan i\xC3\xA7" "e aktar\xC4\xB1ld\xC4\xB1: Zeta<i>, 3 / 3") && zeta() == 1 && !error->isVisible()); w->grab().save(dir + "/window-import.png"); w->hide(); w->show(); CHECK(!now->isVisible()); cams->setCurrentRow(3);
+        for (int i = 0; i < 4; i++) CHECK(text(i, 3) == saved_text);
+        said.clear(); choose(card, "Kapat"); CHECK(said.contains(QString::fromUtf8("Hepsi zaten bilgisayarda.")));
+        /* the card of another camera */
+        { const QString n = dir + "/clips/other.model [other.model 987]/2020-01-02_03-01-30" + QFileInfo(mine).fileName().mid(19, 5) + ".mp4"; QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.close(); w->hide(); w->show(); cams->setCurrentRow(2); CHECK(rows->rowCount() == 1);
+          said.clear(); choose(card, QString::fromUtf8("\xC4\xB0ptal")); CHECK(said.contains(QString::fromUtf8("Dikkat: Kart bu kameran\xC4\xB1n de\xC4\x9Fil, Zeta<i> kameras\xC4\xB1n\xC4\xB1n gibi g\xC3\xB6r\xC3\xBCn\xC3\xBCyor.")) && rows->rowCount() == 1); QFile::copy("ask-import.png", dir + "/ask-import.png"); CHECK(QDir(QFileInfo(n).path()).removeRecursively()); }
+        CHECK(QDir(dir + "/clips/Zeta_i_ [some.model 555]/2020-01-02").removeRecursively());
+        CHECK(QFile::remove(mine)); w->hide(); w->show(); CHECK(!now->isVisible()); cams->setCurrentRow(3); CHECK(views->count() == 2 && rows->rowCount() == 0); cams->setCurrentRow(2);
+    }
+    /* a camera that is not playing is opened from the window */
+    languages->show(); click(languages, turkish); QCoreApplication::processEvents();
+    cams->setCurrentRow(3);
+    CHECK(connect_button->isVisible() && connect_button->isEnabled() && cell.plays == 0);
+    connect_button->click(); CHECK(cell.plays == 1 && !connect_button->isEnabled());
+    QCoreApplication::processEvents(); w->grab().save(dir + "/window-connect.png");
+    void *dev3[3] = { const_cast<char *>("555"), nullptr, const_cast<char *>("some.model") }, *s3 = x_open(dev3, nullptr);
+    CHECK(x_rdt_send(s3, &six, 4) == 0 && wait([&] { return views->count() == 7 && !connect_button->isVisible(); }) && views->currentRow() == 2);
+    wait([] { return false; }, 2200); CHECK(x_close(s3) == 7);           /* the state is looked at every 2 s */
+    /* and by a download from its list */
+    CHECK(wait([&] { return connect_button->isVisible(); })); cell.con.state = 2;
+    views->setCurrentRow(6); pick(rows->rowCount() - 1); go->click();
+    CHECK(cell.plays == 2 && !connect_button->isEnabled() && now->isVisible() && now->text().endsWith(": Zeta<i>"));
+    /* a preview that is not there yet can be cancelled */
+    pick(0); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle")); play->click(); CHECK(play->isEnabled() && play->text() == QString::fromUtf8("\xC4\xB0ptal") && picture->text() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor..."));
+    play->click(); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle"));
+    wait([] { return false; }, 2500); cell.con.state = 11; w->grab().save(dir + "/window-waiting.png");
+    CHECK(x_close(s2) == 7 && x_close(s) == 7);
+    QMetaObject::invokeMethod(&app, "aboutToQuit"); wait([] { return false; }, 100);
+    { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); CHECK(q.open(QIODevice::ReadOnly)); const QByteArray left = q.readAll(); CHECK(left.startsWith("555 ") && left.count('\n') == 1); }
+    wait([] { return false; }, 300);
+    printf("%d checks, %d failed\n", checks, fails);
+    fflush(stdout);
+    return fails != 0;
+}

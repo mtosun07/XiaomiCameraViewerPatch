@@ -1,0 +1,58 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+    Builds the add-on module and its tests, and runs them without a camera or the app.
+.PARAMETER QtDir
+    See scripts\Build-Addon.ps1.
+.PARAMETER WorkDir
+    A folder for the build and the results. It is emptied first.
+#>
+param([Parameter(Mandatory)][string]$QtDir, [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'libmiss-tests'))
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$QtDir = (Resolve-Path $QtDir).Path
+if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
+$WorkDir = (New-Item -ItemType Directory $WorkDir).FullName
+foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
+
+& "$PSScriptRoot\check-texts.ps1"
+& "$root\scripts\Build-Addon.ps1" -QtDir $QtDir -OutDir "$WorkDir\app" | Out-Host
+
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$inc = '', '\QtCore', '\QtGui', '\QtWidgets' | ForEach-Object { "/I`"$QtDir\include$_`"" }
+$qt = "/nologo /MP /W3 /O2 /MD /EHsc /utf-8 /DUNICODE /DQT_NO_DEBUG /D_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING /D_CRT_SECURE_NO_WARNINGS $inc"
+$cmd = {
+    param($name, $body)
+    Set-Content "$WorkDir\$name\b.cmd" "@echo off`r`ncall `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul 2>nul`r`n$body" -Encoding Default
+}
+Set-Content "$WorkDir\core\a.rsp" "/nologo /W4 /O2 /MT /DT_NO_REPLY=250 /DT_IDLE=150 /DT_RETRY=100 /DT_SPACE=200 /DT_LATE=400 /DDL_TEST `"$root\src\download.c`" `"$root\tests\download_test.c`" /Fe:test.exe"
+& $cmd 'core' 'cl @a.rsp || exit /b 1'
+Set-Content "$WorkDir\mp4\a.rsp" "$qt `"$root\src\mp4.cpp`" `"$root\tests\mp4_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`""
+& $cmd 'mp4' 'cl @a.rsp || exit /b 1'
+Set-Content "$WorkDir\library\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\tests\library_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`""
+& $cmd 'library' 'cl @a.rsp || exit /b 1'
+Set-Content "$WorkDir\connect\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\tests\connect_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
+& $cmd 'connect' 'cl @a.rsp || exit /b 1'
+Set-Content "$WorkDir\view\a.rsp" "$qt `"$root\src\layout.cpp`" `"$root\src\layout_editor.cpp`" `"$root\src\view.cpp`" `"$root\tests\view_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
+& $cmd 'view' 'cl @a.rsp || exit /b 1'
+Set-Content "$WorkDir\app\f.rsp" "/nologo /W3 /O2 /MT /LD `"$root\tests\fake_camera.c`" /Fe:libmiss.dll /link /DEF:`"$root\tests\fake_camera.def`" /IMPLIB:fake.lib"
+Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" /Fe:test.exe forward.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
+& $cmd 'app' "cl @f.rsp || exit /b 1`r`nlib /nologo /MACHINE:X86 /DEF:`"$root\src\forward.def`" /OUT:forward.lib || exit /b 1`r`ncl @a.rsp || exit /b 1"
+
+$env:PATH = "$QtDir\bin;$env:PATH"
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:QT_QPA_FONTDIR = "$env:windir\Fonts"
+$env:QT_QPA_PLATFORM_PLUGIN_PATH = "$QtDir\plugins\platforms"
+$results = 'core', 'mp4', 'library', 'connect', 'view', 'app' | ForEach-Object -Parallel {
+    $d = "$using:WorkDir\$_"
+    Set-Location $d
+    $out = @(& cmd.exe /c '.\b.cmd' 2>&1)
+    if ($LASTEXITCODE) { [pscustomobject]@{ Name = $_; Code = 1; Text = $out }; return }
+    $p = Start-Process "$d\test.exe" "`"$d-files`"" -WorkingDirectory $d -PassThru -NoNewWindow -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt"
+    $null = $p.Handle
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
+    [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
+}
+$results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }
+if ($results.Code -ne 0) { exit 1 }

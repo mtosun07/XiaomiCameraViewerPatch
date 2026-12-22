@@ -12,7 +12,7 @@ body:
     attributes:
       label: Patch version
       description: From the release you downloaded, or the latest entry in CHANGELOG.md.
-      placeholder: 1.1.0
+      placeholder: 1.2.0
     validations:
       required: true
   - type: input
@@ -30,7 +30,10 @@ body:
         - Build-Patch.ps1
         - Install-Patch.ps1
         - Restore-Original.ps1
-        - The patched app
+        - Build-Addon.ps1
+        - SD card recordings
+        - Camera layouts
+        - Something else in the patched app
     validations:
       required: true
   - type: textarea

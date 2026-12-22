@@ -11,14 +11,16 @@ $ErrorActionPreference = 'Stop'
 
 $exeName  = 'Xiaomi Camera Viewer.exe'
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
-$patched  = '8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE'   # patched 1.5.3.2, patch 1.1.0
+$patched  = '94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7'   # patched 1.5.3.2, patch 1.2.0
 $dist     = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
 
 # Once the patch is installed, the original EXE is the .orig file.
-$src = Join-Path $AppDir "$exeName.orig"
-if (-not (Test-Path -LiteralPath $src)) { $src = Join-Path $AppDir $exeName }
-if (-not (Test-Path -LiteralPath $src)) { throw "Xiaomi Camera Viewer not found in '$AppDir'. Use -AppDir to set its folder." }
-$hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+$found = @("$exeName.orig", $exeName | ForEach-Object { Join-Path $AppDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
+if (-not $found) { throw "Xiaomi Camera Viewer not found in '$AppDir'. Use -AppDir to set its folder." }
+foreach ($src in $found) {
+    $hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+    if ($hash -eq $expected) { break }
+}
 if ($hash -ne $expected) { throw "Unsupported EXE ($hash). This patch only fits version 1.5.3.2." }
 
 # --- EXE ---
@@ -48,7 +50,9 @@ $patches = @(
     @{ Why = 'full screen: relocation table entries of the changed code'
        Off = 0x87473C
        Old = (ConvertFrom-Hex 'A8 30 B0 30 BA 30 C2 30 D0 30')
-       New = (ConvertFrom-Hex 'AE 30 BB 30 C3 30 CD 30 00 00') }
+       New = (ConvertFrom-Hex 'AE 30 BB 30 C3 30 CD 30 00 00') },
+    @{ Why = 'load the add-on module libmiss.rec, which passes everything on to libmiss.dll'
+       Off = 0x849D9A; Old = $ascii.GetBytes("libmiss.dll`0"); New = $ascii.GetBytes("libmiss.rec`0") }
 )
 foreach ($p in $patches) {
     if ($p.Old.Length -ne $p.New.Length) { throw 'Patch length mismatch.' }
@@ -90,3 +94,6 @@ if ((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash -ne $patched) { thro
 
 Write-Host "Camera profiles: $($stock.Count) -> $($after.Count)"
 Write-Host "Done. Output: $dist" -ForegroundColor Green
+if (-not (Test-Path -LiteralPath (Join-Path $dist 'libmiss.rec'))) {
+    Write-Host 'Still needed there: the add-on module libmiss.rec. Download it from the release page, or build it with Build-Addon.ps1.' -ForegroundColor Yellow
+}

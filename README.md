@@ -7,26 +7,58 @@ Adds cameras that the Windows app **Xiaomi Camera Viewer 1.5.3.2** hides, so tha
 
 The official app hides these cameras because their models are missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the missing models added.
 
+It adds these features to the app:
+
+- **[SD card recordings](#sd-card-recordings):** download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos.
+- **[Camera layouts](#camera-layouts):** more arrangements for the main window, and cameras that you can move with the mouse.
+- **Turkish** as a language of the app.
+
 It also fixes full screen on PCs with more than one monitor. In the original app, full screen works only on the primary monitor. On a monitor above or to the left of it, the window jumps to another monitor instead and does not fill the screen.
 
 > [!WARNING]
 > This is an unofficial modification, **not affiliated with or endorsed by Xiaomi**. You use it at your own risk. Read [Security notes](#security-notes) and [Legal notice](#legal-notice) first.
 
-This repository holds **scripts only**. It contains no Xiaomi software. The scripts build the patched files on your PC from the copy of the app you already have.
+This repository holds **scripts and the source code of an add-on module**. It contains no Xiaomi software. The scripts build the patched files on your PC from the copy of the app you already have.
 
 ## Tested with
 
 Xiaomi Camera Viewer 1.5.3.2 on Windows 10 (64-bit).
 
-| Model | Live video |
-|---|---|
-| `xiaomi.camera.c201` | Works |
-| `chuangmi.camera.026c02` | Still works |
-| `chuangmi.camera.ipc019` | Still works |
+| Model | Live video | SD card downloads | Import from the card |
+|---|---|---|---|
+| `xiaomi.camera.c201` | Works | Works | Not tested |
+| `chuangmi.camera.026c02` | Still works | Works | Not tested |
+| `chuangmi.camera.ipc019` | Still works | Works | Works |
 
 Smart home devices that are not cameras stay hidden, as before.
 
 Full screen was tested with four monitors: the primary one, one above it, one to its left and one diagonally above left, with different resolutions. Other setups are untested.
+
+## SD card recordings
+
+Click **SD card recordings** in the title bar of the app, or in the user menu.
+
+- **Download** single recordings, a selection or whole days. A double click downloads a recording, or plays it when it is there.
+- **Automatic download:** as soon as something is recorded, or every day at a set time. The app must be running. Cameras that are not playing are left out unless you turn on **Open cameras that are not playing**.
+- **Join** recordings into one video for each hour, day, month or time slot, into videos of about 60 minutes, or into a single one. The window shows how many videos this makes before you start. Recordings are never split or re-encoded. Once a joined video is ready, the clips that were downloaded only for it are deleted.
+- **Import from card:** put the camera's SD card in a card reader and copy the recordings from there. For a full card this is much faster than Wi-Fi. Nothing on the card is changed.
+- **Folders:** one for each day, or one for each camera.
+- What you have downloaded stays in the list when the camera is offline or no longer in the app.
+- A small preview, without sound.
+
+Good to know:
+
+- A camera sends its recordings only while it is connected. The app opens it in the main window for a download and closes it afterwards.
+- **Delete** moves the downloaded file to the Recycle Bin. The add-on never deletes anything on the SD card, but the camera itself overwrites its oldest recordings when the card is full.
+- Speed depends on the camera. In a test, recordings of one minute took between 1 and 31 seconds.
+
+The recordings are saved to `Xiaomi Camera` in your Videos folder unless you choose another one.
+
+## Camera layouts
+
+The view button of the main window has more choices: all cameras at once, any number of the same size, and ready-made layouts with one or two large cameras. You can also draw your own layouts and save them. To move a camera, drag its title onto another one.
+
+If the cameras do not fit on one page, the title bar shows the page and lets you turn it.
 
 ## Untested models
 
@@ -111,21 +143,24 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
 ## Install
 
-1. Download the source code ZIP of the [latest release](../../releases/latest) and extract it, or clone this repository.
+1. Download the source code ZIP and `libmiss.rec` from the [latest release](../../releases/latest), and extract the ZIP.
 2. Open PowerShell in the repository folder and build the patched files:
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Patch.ps1
    ```
 
-3. Close Xiaomi Camera Viewer completely, including its system tray icon.
-4. Open PowerShell **as administrator** in the same folder and install:
+3. Move `libmiss.rec` to the new `dist` folder. If you also put `libmiss.rec.sha256` from the release page there, the install script compares the two. You can also [build it yourself](docs/TECHNICAL.md#building).
+4. Close Xiaomi Camera Viewer completely, including its system tray icon.
+5. Open PowerShell **as administrator** in the same folder and install:
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Patch.ps1
    ```
 
-5. Start the app as usual. Windows now shows "Unknown publisher" in the administrator prompt; see [Security notes](#security-notes).
+   It shows the SHA-256 hash of the module and waits. Compare the hash with the one on the release page, and type `y` only if they are the same.
+
+6. Start the app as usual. Windows now shows "Unknown publisher" in the administrator prompt; see [Security notes](#security-notes).
 
 If the app is not in `C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer`, add `-AppDir "<folder>"` to each command.
 
@@ -143,10 +178,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Restore-Original.p
 
 This puts the original EXE back, checks its hash and removes the files the patch added.
 
+Your recordings stay where they are, and so do the settings of the add-on. To remove the settings too, delete the folder `%APPDATA%\XiaomiCameraViewerPatch`.
+
 ## What changes
 
-- 90 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list and 67 for the full screen fix. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
+- 93 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list, 67 for the full screen fix and 3 to load the add-on module. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
 - One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
+- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras.
 
 Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
@@ -155,15 +193,20 @@ Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **No automatic camera list updates.** The patched app does not download new lists. To refresh yours, restore the original, start and close the app once, then build and install again.
 - **App updates remove the patch.** Versions other than 1.5.3.2 are not supported.
 - **Only the C201 is confirmed.** All other added models are [untested](#untested-models).
+- **Automatic downloads need the app.** They run only while it is open and signed in.
+- **SD card downloads were tested with three models.** Others may use a different format.
 - Xiaomi can change its servers or camera firmware at any time, which may stop the patch from working.
 
 ## Security notes
 
 - **The digital signature becomes invalid.** Changing the EXE breaks Xiaomi's signature, so Windows shows "Unknown publisher", and antivirus or application control software may warn about the file or block it.
 - **The app runs as administrator**, as the original does. Only run a patched EXE that you built yourself. Do not download one from somebody else.
+- **The add-on module runs with the same rights.** Take `libmiss.rec` only from the [releases of this repository](../../releases), where GitHub builds it from the source code, or build it yourself.
 - Get the original app only from Xiaomi's official source.
 - Read the scripts before you run them. `-ExecutionPolicy Bypass` applies only to that one command and does not change your system settings.
-- The scripts make no network connections and do not read or change your Xiaomi account, password or tokens. The app itself still connects to Xiaomi as usual.
+- The scripts and the add-on make no network connections of their own and do not read or change your Xiaomi account, password or tokens. The app itself still connects to Xiaomi and to your cameras as usual.
+- Recordings are saved with the camera's device ID in the names of the files and folders. Rename a recording before you share it.
+- The add-on writes to the folder you choose with administrator rights, and follows links in it. Choose a folder that other Windows accounts cannot write to.
 - The app's `log.txt` can contain account and device IDs. Remove them before you share a log, for example in an issue.
 
 ## Legal notice
@@ -182,3 +225,5 @@ Rights holders with a concern can open an issue in this repository.
 ## License
 
 [MIT](LICENSE), copyright (c) 2026 Mustafa Tosun. You may use, modify and redistribute the contents of this repository, also commercially, as long as you keep the copyright and license notice.
+
+The add-on module uses the Qt 5 and FFmpeg libraries that come with the app. This repository and its releases do not include them.

@@ -1,0 +1,194 @@
+#include "window.h"
+#include "downloads.h"
+#include "text.h"
+#include "view.h"
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QBoxLayout>
+#include <QCursor>
+#include <QDateTime>
+#include <QEvent>
+#include <QLabel>
+#include <QMenu>
+#include <QPointer>
+#include <QTimer>
+#include <QToolButton>
+
+static const char TURKISH[] = "T\xC3\xBCrk\xC3\xA7" "e";
+static HINSTANCE g_module;
+static Library *g_library;
+static Connector *g_connector;
+static bool g_layouts;
+
+/* ---- the app's own windows ---- */
+
+/* The user menu of the app is two menus, "QMenuMain" and, for its first row, "QMenuLanguage".
+ * The row shows the current language in a label of its own. */
+class Hook : public QObject {
+public:
+    explicit Hook(QObject *parent) : QObject(parent) {}
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::LanguageChange && o == qApp) text_app_language_changed();
+        else if ((e->type() == QEvent::Polish || e->type() == QEvent::Show) && o->inherits("QMenu")) {
+            QMenu *menu = static_cast<QMenu *>(o);
+            if (menu->objectName() == QLatin1String("QMenuMain")) extendMain(menu);
+            else if (menu->objectName() == QLatin1String("QMenuLanguage")) extendLanguages(menu);
+        }
+        else if (e->type() == QEvent::Show && o->objectName() == QLatin1String("page_mode_cbx_")) addButton(static_cast<QWidget *>(o));
+        else if (e->type() == QEvent::LanguageChange && o == m_button) m_button->setText(T("SD card recordings"));
+        if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
+        return g_layouts && view_event(o, e);
+    }
+
+private:
+    /* In the title bar of the main window, where it cannot be overlooked. */
+    void addButton(QWidget *views)
+    {
+        QBoxLayout *line = views->parentWidget() ? qobject_cast<QBoxLayout *>(views->parentWidget()->layout()) : nullptr;
+        if (m_button || !line || line->indexOf(views) < 0) return;
+        m_button = new QToolButton(views->parentWidget());
+        m_button->setObjectName("recordings_button");
+        m_button->setStyleSheet("QToolButton{color:#ffffff;background:transparent;border:1px solid #00bc9c;border-radius:4px;padding:0 10px;font-size:12px}QToolButton:hover{background:#00bc9c}");
+        m_button->setFixedHeight(26);
+        m_button->setFocusPolicy(Qt::NoFocus);
+        m_button->setText(T("SD card recordings"));
+        connect(m_button.data(), &QToolButton::clicked, this, [this] { open(); });
+        line->insertWidget(line->indexOf(views), m_button);
+    }
+
+    void extendMain(QMenu *menu)
+    {
+        m_main = menu;
+        if (!m_downloads || m_downloads->parent() != menu) {
+            m_downloads = new QAction(menu);
+            /* Below "manage files"; the app keeps pointers to its entries, so the place is free. */
+            m_layouts = new QAction(menu);
+            m_layouts->setVisible(g_layouts);
+            const QString next = QCoreApplication::translate("FaceMenu", "QMenuManageDevices");
+            QAction *before = nullptr;
+            for (QAction *a : menu->actions()) if (a->text() == next) before = a;
+            if (before) {
+                menu->insertAction(before, m_downloads);
+                menu->insertSeparator(before);
+                menu->insertAction(before, m_layouts);
+                menu->insertSeparator(before)->setVisible(g_layouts);
+            } else {
+                menu->addSeparator();
+                menu->addAction(m_downloads);
+                menu->addAction(m_layouts);
+            }
+            connect(m_layouts.data(), &QAction::triggered, this, [this] {
+                if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
+                QTimer::singleShot(0, this, [] { view_menu(QCursor::pos()); });
+            });
+            connect(m_downloads.data(), &QAction::triggered, this, [this] {
+                /* The app closes the rest of its menu after the pointer has left it. */
+                if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
+                open();
+            });
+        }
+        m_downloads->setText(T("SD card recordings"));
+        m_layouts->setText(T("Camera layouts"));
+        showLanguage();
+        if (menu->isVisible()) menu->resize(menu->sizeHint());
+    }
+
+    void extendLanguages(QMenu *menu)
+    {
+        if (!m_turkish || m_turkish->parent() != menu) {
+            QActionGroup *group = nullptr;
+            m_english = nullptr;
+            for (QAction *a : menu->actions()) {
+                if (a->isSeparator()) continue;
+                group = a->actionGroup();
+                if (a->text() == QLatin1String("English")) m_english = a;
+                /* Sent before the app's own handler runs, which then shows its texts everywhere. */
+                connect(a, &QAction::toggled, this, [](bool on) { if (on) text_set_turkish(false); });
+            }
+            menu->addSeparator();
+            m_turkish = new QAction(QString::fromUtf8(TURKISH), menu);
+            m_turkish->setCheckable(true);
+            if (group) m_turkish->setActionGroup(group);
+            menu->addAction(m_turkish);
+            connect(m_turkish.data(), &QAction::triggered, this, [this] {
+                if (text_turkish()) return;
+                text_set_turkish(true);
+                /* The app changes to English, the language below the Turkish texts, and refreshes itself. */
+                if (m_english) emit m_english->triggered(true);
+                showLanguage();
+            });
+        }
+        if (text_turkish()) m_turkish->setChecked(true);
+        if (menu->isVisible()) menu->resize(menu->sizeHint());
+    }
+
+    void showLanguage()
+    {
+        if (!m_main || !text_turkish()) return;
+        for (QLabel *l : m_main->findChildren<QLabel *>("QLabelSelectedLanguage"))
+            if (l->text().endsWith('>')) l->setText(QString::fromUtf8(TURKISH) + " >");
+    }
+
+    void open()
+    {
+        g_connector->step(QDateTime::currentDateTime());    /* the window starts with all cameras */
+        if (!m_window) m_window = downloads_window(g_library, g_connector);
+        m_window->showNormal();
+        m_window->raise();
+        m_window->activateWindow();
+    }
+
+    QPointer<QMenu> m_main;
+    QPointer<QAction> m_downloads, m_layouts, m_turkish, m_english;
+    QPointer<QWidget> m_window;
+    QPointer<QToolButton> m_button;
+};
+
+/* Windows does not go to sleep by itself meanwhile, if the user wants that. The screen may turn off. */
+static void keepAwake()
+{
+    static bool was;
+    const bool on = g_library->working(QDateTime::currentDateTime()) && g_library->keepAwake();
+    if (on != was) SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED : ES_CONTINUOUS);
+    was = on;
+}
+
+/* Runs when the app creates its QApplication, before any window exists. */
+static void start()
+{
+    text_init(g_module);
+    g_library = new Library;
+    g_connector = new Connector(g_library, qApp);
+    g_layouts = view_start();
+    qApp->installEventFilter(new Hook(qApp));
+    QTimer *t = new QTimer(qApp);
+    QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
+    t->start(10000);
+    t = new QTimer(qApp);
+    QObject::connect(t, &QTimer::timeout, qApp, [] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); });
+    t->start(2000);
+    g_library->loadQueue();
+    Library::clearPreviews();
+    t = new QTimer(qApp);
+    QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->storeQueue(); });
+    t->start(60000);
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { g_library->stopImport(); g_library->stopJoin(); g_library->refreshJobs(); g_library->storeQueue(); Library::clearPreviews(); });
+}
+
+void window_register(HINSTANCE self)
+{
+    g_module = self;
+    qAddPreRoutine(start);
+}
+
+int window_read_name(const void *did, const void *name, const char *expected_did, WCHAR *out, unsigned size)
+{
+    if (*static_cast<const QString *>(did) != QString::fromUtf8(expected_did)) return 0;
+    const QString n = static_cast<const QString *>(name)->left(int(size) - 1);
+    out[n.toWCharArray(out)] = 0;
+    return !n.isEmpty();
+}

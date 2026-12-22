@@ -6,6 +6,9 @@ original/
 *.orig
 c201_profiles.json
 
+# The built add-on module
+*.rec
+
 # App logs can hold account and device IDs
 *.log
 log.txt

@@ -1,0 +1,39 @@
+/* A camera cell laid out like the app's MiCameraWidget, filled when it is first shown. */
+#ifndef FAKE_CELL_H
+#define FAKE_CELL_H
+#include <QLabel>
+#include <QPushButton>
+#include <QShowEvent>
+
+struct CellName { QByteArrayData d[1]; char s[15]; };
+static const CellName cell_name = { { Q_STATIC_BYTE_ARRAY_DATA_HEADER_INITIALIZER_WITH_OFFSET(14, sizeof(QByteArrayData)) }, "MiCameraWidget" };
+static const uint cell_data[] = { 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const QMetaObject cell_meta = { { &QLabel::staticMetaObject, cell_name.d, cell_data, nullptr, nullptr, nullptr } };
+
+struct FakeCamera { char a[0x28]; QString model, did, unused[2], name; };
+struct FakeContent { char a[0x2C] = {}; int state = 0; };
+
+class FakeCell : public QLabel {
+public:
+    FakeCell(const QString &did, const QString &name, int state) : m_first(state) { cam.model = "some.model"; cam.did = did; cam.name = name; camera = &cam; }
+    const QMetaObject *metaObject() const override { return &cell_meta; }
+    void *qt_metacast(const char *n) override { return !strcmp(n, "MiCameraWidget") ? this : QLabel::qt_metacast(n); }
+    int pad[3] = {}; FakeContent *content = nullptr; FakeCamera *camera;     /* +18h, +24h, +28h */
+    FakeCamera cam; FakeContent con; int plays = 0, stops = 0, shows = 0, hides = 0;
+    QPushButton *play = nullptr, *stop = nullptr;
+protected:
+    void showEvent(QShowEvent *) override
+    {
+        shows++;
+        if (content) return;
+        content = &con; con.state = m_first;
+        play = new QPushButton(this); play->setObjectName("play_btn_");
+        stop = new QPushButton(this); stop->setObjectName("stop_play_btn_");
+        connect(play, &QPushButton::clicked, this, [this] { plays++; con.state = 6; });
+        connect(stop, &QPushButton::clicked, this, [this] { stops++; con.state = 2; });
+    }
+    void hideEvent(QHideEvent *) override { hides++; }
+private:
+    int m_first;
+};
+#endif
