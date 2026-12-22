@@ -166,7 +166,7 @@ SHA-256 262bb66304079b9fd6692a273b750b3a74b95a5576fca5e3fa7274e3561594a0
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Addon.ps1 -QtDir "<folder>\5.12.10\msvc2017"
 ```
 
-The result is `dist\libmiss.rec`. The same compiler version always gives the same file; another version gives another hash. That is why the install script has no fixed hash for the module. It checks that the file is a 32-bit DLL, compares it with `libmiss.rec.sha256` if that is in `dist` too, shows its hash and asks before it changes anything.
+The result is `dist\libmiss.rec`. The same compiler version gives the same file in the same folder; another version or another path gives another hash. That is why the install script has no fixed hash for the module. It checks that the file is a 32-bit DLL, compares it with `libmiss.rec.sha256` if that is in `dist` too, shows its hash and asks before it changes anything.
 
 For a tag that begins with `v`, GitHub builds and tests the module and puts it into a draft release. It also records where the file was built. To check that with the GitHub command line tool:
 

@@ -19,4 +19,4 @@ foreach ($lang in 'tr', 'zh') {
     }
 }
 Write-Host "$($used.Count) window texts, $bad problems"
-if ($bad) { exit 1 }
+if ($bad) { throw "$bad problems in the texts." }

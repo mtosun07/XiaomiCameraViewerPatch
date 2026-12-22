@@ -11,6 +11,7 @@
 [CmdletBinding()]
 param([string]$AppDir = 'C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer')
 $ErrorActionPreference = 'Stop'
+$AppDir = (Resolve-Path -LiteralPath $AppDir).ProviderPath
 
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
 $patched  = '94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7'   # patched 1.5.3.2, patch 1.2.0
@@ -39,8 +40,12 @@ function Copy-Checked([string]$from, [string]$to, [string]$sha) {
     try {
         Copy-Item -LiteralPath $from $part -Force
         if ((Get-Sha $part) -ne $sha) { throw "'$from' was not copied correctly." }
-        if (Test-Path -LiteralPath $to) { [IO.File]::Replace($part, $to, [NullString]::Value) } else { [IO.File]::Move($part, $to) }
-    } finally { if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force } }
+        if (Test-Path -LiteralPath $to) {
+            try { [IO.File]::Replace($part, $to, [NullString]::Value) }
+            catch { if (Test-Path -LiteralPath $to) { throw } }     # Windows can fail after it has removed the old file
+        }
+        if (-not (Test-Path -LiteralPath $to)) { [IO.File]::Move($part, $to) }
+    } finally { if ((Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath $part)) { Remove-Item -LiteralPath $part -Force } }
 }
 
 if (Get-Process -Name 'Xiaomi Camera Viewer' -ErrorAction SilentlyContinue) { throw 'Close Xiaomi Camera Viewer first (also from the system tray).' }
@@ -48,6 +53,7 @@ foreach ($f in $new, $prof) { if (-not (Test-Path -LiteralPath $f)) { throw "Mis
 if (-not (Test-Path -LiteralPath $mod)) { throw "Missing '$mod'. Download it from the release page, or build it with Build-Addon.ps1." }
 if (-not (Test-Dll32 $mod)) { throw 'libmiss.rec in .\dist is damaged or not the add-on module. Nothing changed.' }
 if ((Get-Sha $new) -ne $patched) { throw 'The EXE in .\dist does not have the expected hash. Nothing changed.' }
+if (-not (Test-Path -LiteralPath $exe)) { throw "'$exe' is missing. Run Restore-Original.ps1 to put the original back." }
 $cur = Get-Sha $exe
 if ($cur -ne $expected -and $cur -ne $patched -and $earlier -notcontains $cur) { throw "Unsupported installed EXE ($cur). Nothing changed." }
 $backup = (Test-Path -LiteralPath $bak) -and (Get-Sha $bak) -eq $expected

@@ -8,6 +8,7 @@
 [CmdletBinding()]
 param([string]$AppDir = 'C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer')
 $ErrorActionPreference = 'Stop'
+$AppDir = (Resolve-Path -LiteralPath $AppDir).ProviderPath
 
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
 $patched  = @(
@@ -24,13 +25,17 @@ function Copy-Checked([string]$from, [string]$to, [string]$sha) {
     try {
         Copy-Item -LiteralPath $from $part -Force
         if ((Get-Sha $part) -ne $sha) { throw "'$from' was not copied correctly." }
-        if (Test-Path -LiteralPath $to) { [IO.File]::Replace($part, $to, [NullString]::Value) } else { [IO.File]::Move($part, $to) }
-    } finally { if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force } }
+        if (Test-Path -LiteralPath $to) {
+            try { [IO.File]::Replace($part, $to, [NullString]::Value) }
+            catch { if (Test-Path -LiteralPath $to) { throw } }     # Windows can fail after it has removed the old file
+        }
+        if (-not (Test-Path -LiteralPath $to)) { [IO.File]::Move($part, $to) }
+    } finally { if ((Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath $part)) { Remove-Item -LiteralPath $part -Force } }
 }
 
 if (Get-Process -Name 'Xiaomi Camera Viewer' -ErrorAction SilentlyContinue) { throw 'Close Xiaomi Camera Viewer first (also from the system tray).' }
-$cur = Get-Sha $exe
-if ($patched -contains $cur) {
+$cur = if (Test-Path -LiteralPath $exe) { Get-Sha $exe }     # a virus scanner may have taken it away
+if (-not $cur -or $patched -contains $cur) {
     if (-not (Test-Path -LiteralPath $bak)) { throw 'Backup not found. Reinstall the app from its official source instead.' }
     if ((Get-Sha $bak) -ne $expected) { throw 'The backup is not the original EXE. Nothing changed.' }
     try { Copy-Checked $bak $exe $expected } catch { throw "Restore failed. The installed EXE was not changed and the backup was kept. $($_.Exception.Message)" }
@@ -38,7 +43,8 @@ if ($patched -contains $cur) {
     # A different version, for example after an app update: never overwrite it with the old EXE.
     throw "The installed EXE is not the patched 1.5.3.2 build ($cur). Nothing changed."
 }
-foreach ($f in (Join-Path $AppDir 'c201_profiles.json'), (Join-Path $AppDir 'libmiss.rec'), $bak, "$exe.new", "$bak.new") {
+foreach ($f in (Join-Path $AppDir 'c201_profiles.json'), (Join-Path $AppDir 'libmiss.rec'), $bak,
+    "$exe.new", "$bak.new", (Join-Path $AppDir 'c201_profiles.json.new'), (Join-Path $AppDir 'libmiss.rec.new')) {
     if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f }
 }
 Write-Host 'The original EXE is in place and the patch files are removed.' -ForegroundColor Green

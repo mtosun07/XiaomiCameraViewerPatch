@@ -8,14 +8,15 @@
 .PARAMETER QtDir
     The folder that contains the bin, include and lib folders of Qt.
 .PARAMETER OutDir
-    Where libmiss.rec is written.
+    Where libmiss.rec is written. Default: the folder dist of the repository.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$QtDir,
-    [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot) 'dist')
+    [string]$OutDir
 )
 $ErrorActionPreference = 'Stop'
+if (-not $OutDir) { $OutDir = Join-Path (Split-Path $PSScriptRoot) 'dist' }     # $PSScriptRoot is empty above in Windows PowerShell
 $src = Join-Path (Split-Path $PSScriptRoot) 'src'
 if (-not (Test-Path "$QtDir\include\QtWidgets")) { throw "Qt was not found in $QtDir." }
 
@@ -39,6 +40,7 @@ try {
                      "`"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib"
         'build.cmd' = @"
 @echo off
+chcp 65001 >nul
 call "$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat" >nul 2>nul || exit /b 1
 lib /nologo /MACHINE:X86 /DEF:"$src\libmiss.def" /OUT:real.lib || exit /b 1
 rc /nologo /fo libmiss.res "$src\libmiss.rc" || exit /b 1
@@ -47,7 +49,8 @@ cl @cpp.rsp || exit /b 1
 link @link.rsp || exit /b 1
 "@
     }
-    foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$obj\$f", $files[$f], [Text.Encoding]::Default) }
+    # The compiler reads UTF-16 with a mark, the command prompt UTF-8 without one.
+    foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$obj\$f", $files[$f], $(if ($f -like '*.rsp') { [Text.Encoding]::Unicode } else { New-Object Text.UTF8Encoding $false })) }
     Push-Location $obj
     try { & cmd.exe /c '.\build.cmd'; if ($LASTEXITCODE) { throw 'The build failed.' } } finally { Pop-Location }
 }

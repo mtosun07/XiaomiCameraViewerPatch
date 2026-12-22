@@ -8,6 +8,8 @@
 [CmdletBinding()]
 param([string]$AppDir = 'C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer')
 $ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath $AppDir)) { throw "Xiaomi Camera Viewer not found in '$AppDir'. Use -AppDir to set its folder." }
+$AppDir = (Resolve-Path -LiteralPath $AppDir).ProviderPath
 
 $exeName  = 'Xiaomi Camera Viewer.exe'
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
