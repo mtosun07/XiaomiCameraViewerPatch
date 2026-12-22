@@ -66,4 +66,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" libmiss.rec libmiss.rec.sha256 --draft --verify-tag --title "$TAG" --notes "See CHANGELOG.md. SHA-256 of libmiss.rec: $(cut -d' ' -f1 libmiss.rec.sha256)" --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release create "$TAG" libmiss.rec libmiss.rec.sha256 --draft --verify-tag --title "$TAG" --notes "See CHANGELOG.md. SHA-256 of libmiss.rec: $(cut -d' ' -f1 libmiss.rec.sha256)" --repo "$GITHUB_REPOSITORY"
