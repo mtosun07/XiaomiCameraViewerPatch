@@ -316,7 +316,7 @@ protected:
         if (e->spontaneous()) m_preview->pause(); else closePreview();
         QDialog::hideEvent(e);
     }
-    void showEvent(QShowEvent *e) override { g_library->lookAgain(); m_notDeleted = false; if (m_importSeen) g_library->forgetImport(); m_did.clear(); m_list = 0; refresh(); QDialog::showEvent(e); }
+    void showEvent(QShowEvent *e) override { g_library->lookAgain(); m_notDeleted = false; if (m_importSeen) g_library->forgetImport(); g_library->forgetExport(); m_did.clear(); m_list = 0; refresh(); QDialog::showEvent(e); }
 
 private:
     /* The entries on the left: the queue, all recordings, and one for each day. */
@@ -663,6 +663,18 @@ private:
         m_table->selectionModel()->select(s, QItemSelectionModel::ClearAndSelect);
     }
 
+    /* The files that a joined video is made of at once, in a place that the user chooses: when all of the selection is here. */
+    QVector<dl_clip> toExport(const QVector<Row> &rows) const
+    {
+        QVector<dl_clip> v;
+        if (m_views->currentRow() == QueueView || g_library->joinChoice(false).period == JoinNone) return v;
+        for (const Row &r : rows) {
+            if (coming(r) || !have(r) || (g_library->inJoin(ClipKey(r.did, r.clip.start)))) return QVector<dl_clip>();
+            if (!m_inVideo.contains(r.clip.start)) v << r.clip;
+        }
+        return v;
+    }
+
     void updateButtons()
     {
         const bool queue = m_views->currentRow() == QueueView, joins = !queue && g_library->joinChoice(false).period != JoinNone;
@@ -677,13 +689,16 @@ private:
             else if (!queue && !waits) n++;
         }
         JoinPlan plan = {};
-        if (!clips.isEmpty()) {
+        bool known = true;
+        const QVector<dl_clip> files = toExport(selection());
+        if (!files.isEmpty()) plan = Library::exportPlan(files, g_library->joinChoice(false), &known);
+        else if (!clips.isEmpty()) {
             const QVector<dl_camera> cams = cameras();
             if (const dl_camera *c = current(cams)) plan = g_library->planned(*c, clips, g_library->joinChoice(false));
         }
         const bool only_join = !n && plan.videos;
         m_plan->setVisible(joins);
-        m_plan->setText(planText(plan));
+        m_plan->setText(planText(plan, known, g_library->joinChoice(false).period));
         m_cancelSome->setEnabled(waiting);
         m_delete->setEnabled(there);
         m_download->setText(only_join ? T("Join (%1)").arg(plan.clips) : n ? T("Download (%1)").arg(n) : T("Download"));
@@ -694,11 +709,13 @@ private:
     }
 
     /* Never empty: the line keeps its height, so the table does not move under the mouse. */
-    static QString planText(const JoinPlan &p)
+    static QString planText(const JoinPlan &p, bool known, JoinPeriod period)
     {
         const qint64 minutes = qMax(qint64(1), (p.seconds + 30) / 60);
         QStringList s;
-        if (p.videos == 1) s << T("%1 recordings will make one video of %2 min").arg(p.clips).arg(minutes);
+        if (!known && period == JoinLength) return T("The recordings will make videos of about 60 minutes");
+        if (!known && p.videos) s << (p.videos == 1 ? T("%1 recordings will make one video").arg(p.clips) : T("%1 recordings will make %2 videos").arg(p.clips).arg(p.videos));
+        else if (p.videos == 1) s << T("%1 recordings will make one video of %2 min").arg(p.clips).arg(minutes);
         else if (p.videos) s << T("%1 recordings will make %2 videos, the longest %3 min").arg(p.clips).arg(p.videos).arg(minutes);
         if (p.alone) s << T("Kept as separate clips: %1").arg(p.alone);
         return s.isEmpty() ? QString(" ") : s.join("  -  ");
@@ -712,6 +729,9 @@ private:
         if (!c || m_views->currentRow() == QueueView) return;
         m_notDeleted = false;
         g_library->forgetImport();
+        g_library->forgetExport();
+        const QVector<dl_clip> files = how.period == JoinNone ? QVector<dl_clip>() : toExport(rows);
+        if (!files.isEmpty()) { exportJoined(*c, files, how); return; }
         if (!folderThere()) { refresh(); return; }          /* the choice stays for the next try */
         g_library->refreshJobs();
         int added = 0;
@@ -729,6 +749,36 @@ private:
         m_table->clearSelection();
         g_library->storeQueue();
         if (added) want(QSet<QByteArray>() << m_did);
+        refresh();
+    }
+
+    void exportJoined(const dl_camera &c, const QVector<dl_clip> &clips, const JoinChoice &how)
+    {
+        bool known;
+        const JoinPlan plan = Library::exportPlan(clips, how, &known);
+        const auto range = std::minmax_element(clips.cbegin(), clips.cend(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
+        const QString folder = g_library->exportFolder(c, *range.first);
+        if (plan.videos == 1 && (known || how.period != JoinLength)) {
+            QVector<dl_clip> v = clips;                         /* the ones of that video, for its name: another can stay alone */
+            bool k;
+            std::sort(v.begin(), v.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
+            while (Library::exportPlan(v.mid(1), how, &k).clips == plan.clips) v.removeFirst();
+            while (Library::exportPlan(v.mid(0, v.size() - 1), how, &k).clips == plan.clips) v.removeLast();
+            QFileDialog d(this, T("Save as"), folder, T("Videos") + " (*.mp4)");
+            d.setAcceptMode(QFileDialog::AcceptSave);
+            d.setDefaultSuffix("mp4");
+            d.selectFile(Library::exportName(c, v.first(), v.last()));
+            while (d.exec() == QDialog::Accepted) {
+                if (g_library->exportJoined(c, clips, how, d.selectedFiles().value(0), false)) { m_table->clearSelection(); break; }
+                QMessageBox m(QMessageBox::Warning, T("Save as"), T("That is one of the recordings themselves. Choose another name."), QMessageBox::NoButton, this);
+                m.setObjectName("ask_other");
+                m.addButton(T("Close"), QMessageBox::RejectRole);
+                m.exec();
+            }
+        } else {
+            const QString d = QFileDialog::getExistingDirectory(this, T("Folder for the joined videos"), folder);
+            if (!d.isEmpty() && g_library->exportJoined(c, clips, how, d, true)) m_table->clearSelection();
+        }
         refresh();
     }
 
@@ -1018,7 +1068,7 @@ private:
         m_progress->setFormat(failed ? s + "  -  " + T("%1 failed").arg(failed) : s);
         m_retry->setVisible(failed);
         const Library::JoinState join = g_library->joinState();
-        m_cancel->setEnabled(waiting + active + unsigned(g_library->waitingForCamera()) + unsigned(join.waiting) || join.percent >= 0 || g_library->importState().running);
+        m_cancel->setEnabled(waiting + active + unsigned(g_library->waitingForCamera()) + unsigned(join.waiting) + unsigned(join.exports) || join.percent >= 0 || g_library->importState().running);
 
         /* One line for each camera: what is coming in, or why nothing is. */
         QStringList lines;
@@ -1034,6 +1084,9 @@ private:
             if (!k.connected && left.contains(k.did)) lines << T("Waiting for the connection: %1").arg(Library::cameraName(k));
         if (join.percent >= 0) lines << T("Joining: %1").arg(QString("%1, %2 - %3  -  %4%").arg(m_names.value(join.did), at(join.first).toString("yyyy-MM-dd HH:mm"), at(join.last).toString(at(join.first).date() == at(join.last).date() ? "HH:mm" : "yyyy-MM-dd HH:mm")).arg(join.percent));
         if (join.waiting) lines << T("Videos to be joined once their clips are here: %1").arg(join.waiting);
+        const Library::ExportState &written = g_library->exportState();
+        if (join.exports > 1) lines << T("Videos that are still to be written: %1").arg(join.exports - 1);
+        if (written.videos && !join.exports) lines << T("Joined videos written: %1").arg(written.videos) + (written.alone ? "  -  " + T("Kept as separate clips: %1").arg(written.alone) : QString());
         const Library::ImportState &import = g_library->importState();
         if (import.running) lines << T("Importing from the card: %1").arg(QString("%1, %2 / %3  -  %4%").arg(m_names.value(import.did)).arg(import.done).arg(import.total).arg(import.percent));
         m_importSeen = import.total && !import.running;
@@ -1050,6 +1103,7 @@ private:
         else if (failed)
             error = QString("%1, %2 - %3").arg(m_names.value(last.did, QString::fromUtf8(last.did)), at(last.clip.start).toString("yyyy-MM-dd HH:mm:ss"), failure(last));
         if (join.error) error += (error.isEmpty() ? "" : "\n") + T("A joined video could not be written and is tried again: %1").arg(reason(join.error));
+        if (written.error) error += (error.isEmpty() ? "" : "\n") + T("A joined video could not be written: %1").arg(reason(written.error));
         QString why;
         if (import.error) why = import.error < 0 ? T("The card cannot be read any more. The next import goes on from there.") : T("The import has stopped: %1").arg(reason(import.error));
         else if (import.failed) why = T("Recordings on the card that are damaged or could not be copied: %1").arg(import.failed);

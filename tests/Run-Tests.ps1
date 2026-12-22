@@ -34,7 +34,7 @@ Set-Content "$WorkDir\library\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\
 & $cmd 'library' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\connect\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\tests\connect_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
 & $cmd 'connect' 'cl @a.rsp || exit /b 1'
-Set-Content "$WorkDir\view\a.rsp" "$qt `"$root\src\layout.cpp`" `"$root\src\layout_editor.cpp`" `"$root\src\view.cpp`" `"$root\tests\view_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
+Set-Content "$WorkDir\view\a.rsp" "$qt `"$root\src\layout.cpp`" `"$root\src\layout_editor.cpp`" `"$root\src\view.cpp`" `"$root\src\titlebar.cpp`" `"$root\tests\view_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'view' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\app\f.rsp" "/nologo /W3 /O2 /MT /LD `"$root\tests\fake_camera.c`" /Fe:libmiss.dll /link /DEF:`"$root\tests\fake_camera.def`" /IMPLIB:fake.lib"
 Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" /Fe:test.exe forward.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""

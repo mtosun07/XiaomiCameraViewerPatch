@@ -134,7 +134,7 @@ QString Library::target(const dl_camera &c, const dl_clip &clip)
 
 /* A folder of FAT has room for 65,534 entries; a file takes one, and one more for each 13 characters of its name. */
 int Library::folderEntries = 60000;
-static int entries(const QString &name) { return 1 + (name.size() + 12) / 13; }
+int fatEntries(const QString &name) { return 1 + (name.size() + 12) / 13; }
 
 static QString fileSystemOf(const QString &folder)
 {
@@ -151,7 +151,7 @@ QString Library::newPlace(const dl_camera &c, const dl_clip &clip)
     if (!oneFolder()) return t.toString("yyyy-MM-dd") + '/' + name;
     if (!m_fat) return name;
     int n = 0;
-    for (const QVector<int> &used = m_entries[c.did]; n < used.size() && used[n] + entries(name) > folderEntries; n++) {}
+    for (const QVector<int> &used = m_entries[c.did]; n < used.size() && used[n] + fatEntries(name) > folderEntries; n++) {}
     return QString("%1/%2").arg(n + 1).arg(name);
 }
 
@@ -161,7 +161,7 @@ void Library::count(const QByteArray &did, const QString &place, int sign)
     if (n < 1 || n > 9999 || place.indexOf('/', slash + 1) >= 0) return;      /* another folder, for example that of a day */
     QVector<int> &used = m_entries[did];
     if (used.size() < n) used.resize(n);
-    used[n - 1] += sign * entries(place.mid(slash + 1));
+    used[n - 1] += sign * fatEntries(place.mid(slash + 1));
 }
 
 QSet<DWORD> Library::saved(const dl_camera &c)
@@ -446,6 +446,7 @@ void Library::cancelAll()
     stopImport();
     stopJoin();
     m_groups.clear();
+    m_exports.clear();
     noteJoins();
     refreshJobs();
     storeQueue();

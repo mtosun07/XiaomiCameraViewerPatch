@@ -20,6 +20,7 @@
 #include "../src/layout.h"
 #include "../src/layout_editor.h"
 #include "../src/text.h"
+#include "../src/titlebar.h"
 #include "../src/view.h"
 #include "fake_cell.h"
 #include <windows.h>
@@ -140,6 +141,46 @@ static bool choose(const QString &path)
     });
     view_menu(QPoint(0, 0));
     return found;
+}
+
+/* ---- the title bar of the app, as in the EXE ---- */
+
+struct Bar : QWidget {
+    QAbstractButton *max = new QPushButton(this), *restore = new QPushButton(this); QLabel *title = new QLabel("title", this);
+    bool dragging = false; QPoint last; QRect normal;
+    explicit Bar(QWidget *w) : QWidget(w)
+    {
+        max->setObjectName("max_btn_"); restore->setObjectName("restore_btn_"); restore->hide(); setGeometry(0, 0, 400, 40); title->setGeometry(0, 0, 100, 40); max->setGeometry(360, 0, 40, 40); restore->setGeometry(360, 0, 40, 40);
+        connect(max, &QAbstractButton::clicked, this, [this, w] { max->hide(); restore->show(); normal = w->geometry(); w->setGeometry(0, 0, 800, 800); resize(800, 40); });
+        connect(restore, &QAbstractButton::clicked, this, [this, w] { restore->hide(); max->show(); w->setGeometry(normal); resize(normal.width(), 40); });
+    }
+    void mousePressEvent(QMouseEvent *e) override { if (max->isVisible()) { dragging = true; last = e->globalPos(); } }
+    void mouseMoveEvent(QMouseEvent *e) override { if (dragging) { parentWidget()->move(parentWidget()->pos() + e->globalPos() - last); last = e->globalPos(); } }
+    void mouseReleaseEvent(QMouseEvent *) override { dragging = false; }
+    void mouseDoubleClickEvent(QMouseEvent *e) override { if (max->isVisible() || restore->isVisible()) (max->isVisible() ? max : restore)->click(); mousePressEvent(e); }
+};
+
+static void titleBar()
+{
+    struct F : QObject { bool eventFilter(QObject *o, QEvent *e) override { return titlebar_event(o, e); } } filter; qApp->installEventFilter(&filter);
+    QWidget w; w.setWindowFlags(Qt::FramelessWindowHint); w.setGeometry(100, 100, 400, 300); Bar *b = new Bar(&w); w.show(); QCoreApplication::processEvents();
+    const auto send = [&](QWidget *to, QEvent::Type t, const QPoint &p) { QMouseEvent e(t, to->mapFromGlobal(p), w.mapFromGlobal(p), p, t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(to, &e); };
+    const auto twice = [&](const QPoint &p) { send(b, QEvent::MouseButtonPress, p); send(b, QEvent::MouseButtonRelease, p); send(b, QEvent::MouseButtonDblClick, p); };
+    const auto up = [&](const QPoint &p) { send(b, QEvent::MouseButtonRelease, p); };
+    /* there and back: the window is where it was, also when the mouse trembles in the double click */
+    twice({ 200, 110 }); up({ 200, 110 }); CHECK(b->restore->isVisible() && w.geometry() == QRect(0, 0, 800, 800));
+    twice({ 200, 10 }); send(b, QEvent::MouseMove, { 197, 6 }); up({ 197, 6 }); CHECK(b->max->isVisible() && w.geometry() == QRect(100, 100, 400, 300));
+    /* the corner is off the screen that has the pointer: it goes there first, for the button too */
+    w.move(-30, -5); twice({ 200, 10 }); up({ 200, 10 }); CHECK(b->restore->isVisible() && b->normal == QRect(0, 0, 400, 300)); b->restore->click();
+    w.move(-30, 50); { const QPoint p = b->max->mapToGlobal(QPoint(10, 10)); send(b->max, QEvent::MouseButtonPress, p); send(b->max, QEvent::MouseButtonRelease, p); } CHECK(b->restore->isVisible() && b->normal == QRect(0, 50, 400, 300));
+    /* a maximized window is dragged by its title: a click does nothing; then it is below the pointer at the same part of its width, and follows */
+    send(b->title, QEvent::MouseButtonPress, { 80, 10 }); send(b->title, QEvent::MouseMove, { 81, 11 }); CHECK(b->restore->isVisible() && w.width() == 800); send(b->title, QEvent::MouseButtonRelease, { 81, 11 });
+    send(b, QEvent::MouseMove, { 200, 200 }); CHECK(b->restore->isVisible());
+    send(b, QEvent::MouseButtonPress, { 200, 10 }); send(b, QEvent::MouseMove, { 300, 210 }); CHECK(b->max->isVisible() && w.geometry() == QRect(200, 200, 400, 300));
+    send(b, QEvent::MouseMove, { 310, 230 }); CHECK(w.pos() == QPoint(210, 220)); up({ 310, 230 }); send(b, QEvent::MouseMove, { 400, 400 }); CHECK(w.pos() == QPoint(210, 220));
+    /* a window of a fixed size has neither button */
+    b->max->hide(); twice({ 220, 230 }); up({ 220, 230 }); CHECK(w.geometry() == QRect(210, 220, 400, 300));
+    qApp->removeEventFilter(&filter);
 }
 
 int main(int argc, char **argv)
@@ -294,6 +335,7 @@ int main(int argc, char **argv)
     /* the main window goes away, for example when the user logs out */
     choose("Same size/2 cameras"); look(); CHECK(pager->isVisible());
     delete u; g = nullptr; look(); CHECK(!pager->isVisible()); mouse(&window, QEvent::MouseButtonPress, QPoint(5, 5)); view_menu(QPoint(0, 0));
+    titleBar();
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);
     return fails != 0;

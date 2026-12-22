@@ -148,7 +148,16 @@
     "the disk is full": "disk dolu",
     "not enough memory": "bellek yetersiz",
     "Windows error %1": "Windows hatası %1",
-    "Windows Explorer did not open it. It is here: %1": "Windows Gezgini açmadı. Yeri: %1"
+    "Windows Explorer did not open it. It is here: %1": "Windows Gezgini açmadı. Yeri: %1",
+    "%1 recordings will make one video": "%1 kayıttan tek video çıkacak",
+    "%1 recordings will make %2 videos": "%1 kayıttan %2 video çıkacak",
+    "The recordings will make videos of about 60 minutes": "Kayıtlardan yaklaşık 60 dakikalık videolar çıkacak",
+    "Videos": "Videolar",
+    "That is one of the recordings themselves. Choose another name.": "Bu, kayıtların kendisinden biri. Başka bir ad seçin.",
+    "Folder for the joined videos": "Birleşik videoların klasörü",
+    "Videos that are still to be written: %1": "Yazılmayı bekleyen video: %1",
+    "Joined videos written: %1": "Yazılan birleşik video: %1",
+    "A joined video could not be written: %1": "Birleşik video yazılamadı: %1"
   },
   "app": {
     "*": {

@@ -15,6 +15,7 @@
 QSettings &settings();
 QString offsetText(const QDateTime &t);                     /* from UTC: "+0300" */
 QString fileId(const QByteArray &did);                      /* the camera ID at the end of file names */
+int fatEntries(const QString &name);                        /* that a file takes in a folder of a FAT drive */
 QString nativePath(const QString &path);                    /* for functions of Windows, also when it is long */
 
 enum AutoMode { AutoOff, AutoAlways, AutoDaily };
@@ -35,6 +36,7 @@ struct CardClip { DWORD start; qint64 size; QString file; };
 struct Card { QString folder; QVector<CardClip> clips; int others; };   /* others: videos with names of another kind */
 enum CardOwner { CardUnknown, CardMatches, CardDiffers };
 
+struct JoinClip { QString file; dl_clip clip; };
 class ImportThread;
 class JoinThread;
 
@@ -97,10 +99,20 @@ public:
     void dropFromJoins(const QSet<ClipKey> &clips);
     void joinStep(const QDateTime &now);                    /* every few seconds */
     void stopJoin();                                        /* waits until the file is closed; it starts again with joinStep */
-    struct JoinState { int waiting; int percent; QByteArray did; DWORD first, last; int error; };   /* percent -1: none is being written; error: of Windows */
+    struct JoinState { int waiting; int percent; QByteArray did; DWORD first, last; int error; int exports; };   /* percent -1: none is being written; error: of Windows; exports: what exportJoined() has left */
     JoinPlan planned(const dl_camera &c, const QVector<dl_clip> &clips, const JoinChoice &how);     /* what join() would do */
     void keepAlone(const QSet<ClipKey> &clips);            /* the files stay when they are in the joined video */
     static qint64 largestFile;
+
+    /* Joined videos of recordings that are all here, in a place that the user chose. They are copies: nothing is
+     * removed for them, and the recordings can be joined again. */
+    static JoinPlan exportPlan(QVector<dl_clip> clips, const JoinChoice &how, bool *known);     /* known: the lengths are, and so is the rest of the plan */
+    QString exportFolder(const dl_camera &c, const dl_clip &first);     /* to begin with: that of the clip, or the next one if a numbered folder is full */
+    static QString exportName(const dl_camera &c, const dl_clip &first, const dl_clip &last);
+    bool exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder);     /* target: a folder, or one file, which is replaced. false: it is one of the clips */
+    struct ExportState { int videos = 0, alone = 0, error = 0; };   /* what came of it; error: of Windows */
+    const ExportState &exportState() const { return m_exportState; }
+    void forgetExport() { if (m_exports.isEmpty()) m_exportState = ExportState(); }
     JoinState joinState() const;
     int version() const { return m_version; }               /* changes with joinState() and importState() */
 
@@ -146,6 +158,11 @@ private:
     bool collect(const QDateTime &now);                     /* false: not yet */
     void loadJoins();
     void storeJoins();
+    struct Export { QByteArray did; QVector<JoinClip> clips; int minutes; QString folder, file, id; bool small_files; };     /* minutes: at most in one video, or 0 */
+    QVector<Export> m_exports;                              /* the first one is being written; m_threadGroup is 0 meanwhile */
+    ExportState m_exportState;
+    void startExport();
+    bool collectExport();                                   /* false: not yet */
     QVector<Group> m_groups;
     QSet<ClipKey> m_joining;                                /* the clips of all groups */
     QHash<QByteArray, QHash<DWORD, QString>> m_alone;       /* files of their own, as found by saved(): their places in the camera's folder */

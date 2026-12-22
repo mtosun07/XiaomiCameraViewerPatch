@@ -1,6 +1,7 @@
 #include "window.h"
 #include "downloads.h"
 #include "text.h"
+#include "titlebar.h"
 #include "view.h"
 #include <QAction>
 #include <QActionGroup>
@@ -41,7 +42,7 @@ protected:
         else if (e->type() == QEvent::Show && o->objectName() == QLatin1String("page_mode_cbx_")) addButton(static_cast<QWidget *>(o));
         else if (e->type() == QEvent::LanguageChange && o == m_button) m_button->setText(T("SD card recordings"));
         if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
-        return g_layouts && view_event(o, e);
+        return titlebar_event(o, e) || (g_layouts && view_event(o, e));
     }
 
 private:

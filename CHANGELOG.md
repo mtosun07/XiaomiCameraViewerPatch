@@ -9,11 +9,17 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - An add-on module, `libmiss.rec`, with these features:
   - Downloads of recordings from the cameras' SD cards: single ones, a selection or all, by hand, as soon as they are recorded, or every day at a set time.
   - Joined videos for each hour, day, month or time slot, of about 60 minutes, or of the whole selection.
+  - Joined videos of recordings that are already downloaded, saved where you choose.
   - Import of recordings from an SD card in a card reader.
   - A folder for each day or one for each camera.
   - Camera layouts: any number of cameras of the same size, ready-made and own layouts, and moving cameras with the mouse.
   - Turkish as a language of the app.
 - `Build-Addon.ps1`, which builds the module from source, and tests for it.
+
+### Fixed
+
+- A double click on the title bar could maximize the window on another monitor, and move a restored window a little.
+- A maximized window could not be dragged by its title bar.
 
 ### Changed
 

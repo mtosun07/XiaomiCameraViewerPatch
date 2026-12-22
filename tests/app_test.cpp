@@ -394,7 +394,13 @@ int main(int argc, char **argv)
         pick(59); pick(61, Qt::ShiftModifier); CHECK(plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1"));    /* the other two are in a video already */
         /* a clip that is in a video and a file of its own too: nothing is offered that would not be done */
         { QFile v(file(60)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(60)); } w->hide(); w->show(); views->setCurrentRow(6);
-        pick(59); pick(60, Qt::ShiftModifier); CHECK(text(60, 3) == saved_text && plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1") && !go->isEnabled());
+        /* all are here: a joined video can be made again, where the user wants it. The one that is no video stays alone */
+        pick(59); pick(60, Qt::ShiftModifier); CHECK(text(60, 3) == saved_text && plan->text() == QString::fromUtf8("2 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 2 dk") && go->isEnabled() && go->text() == QString::fromUtf8("Birle\xC5\x9Ftir (2)"));
+        { QFile v(file(61)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(61)); } w->hide(); w->show(); views->setCurrentRow(6); pick(60); pick(61, Qt::ShiftModifier);
+        QString begin, offered; const QString chosen = dir + "/chosen.mp4";
+        QTimer::singleShot(100, [&] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { begin = f->directory().path(); QLineEdit *n = f->findChild<QLineEdit *>("fileNameEdit"); offered = n->text(); n->setText(chosen); QMetaObject::invokeMethod(f, "accept"); } });
+        go->click(); CHECK(begin == folder && offered.endsWith("-123456789.mp4") && offered.contains(" - "));
+        CHECK(wait([&] { return QFile::exists(chosen) && now->text().contains(QString::fromUtf8("Yaz\xC4\xB1lan birle\xC5\x9Fik video: 1")); }) && text(60, 3) == saved_text && text(61, 3) == saved_text);
         pick(61); w->grab().save(dir + "/window-joined.png");
         join->setCurrentIndex(0); emit join->activated(0);
         for (int row : { 59, 60, 61 }) QFile::remove(file(row)); for (const QString &v : QDir(camera_folder).entryList({ "*.mp4", "joined.txt" }, QDir::Files)) QFile::remove(camera_folder + '/' + v);

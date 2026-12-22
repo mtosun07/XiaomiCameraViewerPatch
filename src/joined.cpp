@@ -19,7 +19,6 @@ static const int REMOVE_MS = 50;                                /* in one step *
 
 qint64 Library::largestFile = 0xFFFFFFFF;                       /* on drives with the FAT file system */
 
-struct JoinClip { QString file; dl_clip clip; };
 struct JoinedVideo { QString part; QVector<dl_clip> clips; QString name; };
 
 /* Writes the videos next to their final place. What does not fit to the ones before, for example
@@ -28,6 +27,7 @@ class JoinThread : public QThread {
 public:
     QVector<JoinClip> clips;
     QString folder;
+    int minutes = 0;                                            /* at most in one video, if not 0 */
     bool small_files = false;                                   /* the drive has no room for larger ones: several videos */
     bool too_large = false;                                     /* that is what has just been found out */
     QVector<JoinedVideo> done;
@@ -63,6 +63,7 @@ private:
 
         Mp4File before;
         int last = -1;                                          /* the clip of that file */
+        double seconds = 0;                                     /* of the video so far */
         for (int i = 0; i < clips.size() && !stop; i++) {
             percent = i * 100 / clips.size();
             Mp4File f;
@@ -71,7 +72,10 @@ private:
                 fail(f.error);
                 return;
             }
-            const bool room = !w || w->room(f, Library::largestFile), fits = last >= 0 && mp4_alike(before, f) && !(w && w->full()) && (room || !small_files);
+            const double length = double(f.tracks[0].length()) / f.tracks[0].scale;
+            if (!clips[i].clip.seconds) clips[i].clip.seconds = DWORD(length + 0.5);
+            const bool room = !w || w->room(f, Library::largestFile), fits = last >= 0 && mp4_alike(before, f) && !(w && w->full()) && (room || !small_files) && (!minutes || seconds + length <= minutes * 60);
+            seconds = fits ? seconds + length : length;
             if (w && !fits && !finish()) return;
             if (!w && fits) {
                 w.reset(new Mp4Writer);
@@ -268,9 +272,14 @@ void Library::stopJoin()
 
 Library::JoinState Library::joinState() const
 {
-    JoinState s = { m_groups.size(), -1, QByteArray(), 0, 0, 0 };
+    JoinState s = { m_groups.size(), -1, QByteArray(), 0, 0, 0, m_exports.size() };
     for (const Group &g : m_groups) if (!s.error) s.error = g.error;
-    if (m_thread) for (const Group &g : m_groups) if (g.id == m_threadGroup) {
+    if (m_thread && !m_threadGroup) {
+        s.percent = m_percent;
+        s.did = m_exports.first().did;
+        s.first = m_exports.first().clips.first().clip.start;
+        s.last = m_exports.first().clips.last().clip.start + m_exports.first().clips.last().clip.seconds;
+    } else if (m_thread) for (const Group &g : m_groups) if (g.id == m_threadGroup) {
         s.waiting--;
         s.percent = m_percent;
         s.did = g.did;
@@ -373,8 +382,9 @@ void Library::joinStep(const QDateTime &now)
             if (m_percent != m_thread->percent) { m_percent = m_thread->percent; m_version++; }
             return;
         }
-        if (!collect(now)) return;
+        if (!(m_threadGroup ? collect(now) : collectExport())) return;
     }
+    if (!m_exports.isEmpty()) { startExport(); return; }
     if (m_groups.isEmpty()) return;
     refreshJobs();
     const int before = m_joining.size();
@@ -402,15 +412,119 @@ QString nativePath(const QString &path)
     return p.size() < 248 ? p : p.startsWith("\\\\") ? "\\\\?\\UNC" + p.mid(1) : "\\\\?\\" + p;
 }
 
+/* ---- videos in a place that the user chose ---- */
+
+JoinPlan Library::exportPlan(QVector<dl_clip> clips, const JoinChoice &how, bool *known)
+{
+    JoinPlan p = {};
+    Offsets offsets = { -1, false, 0 };
+    std::sort(clips.begin(), clips.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
+    *known = std::all_of(clips.cbegin(), clips.cend(), [](const dl_clip &k) { return k.seconds > 0; });
+    for (int i = 0, end; i < clips.size(); i = end) {
+        end = groupEnd(clips, i, how, offsets);
+        if (end - i < 2) { p.alone++; continue; }
+        qint64 seconds = 0;
+        for (int k = i; k < end; k++) seconds += clips[k].seconds;
+        p.clips += end - i;
+        p.videos++;
+        p.seconds = qMax(p.seconds, seconds);
+    }
+    return p;
+}
+
+static QString stamp(qint64 t) { const QDateTime d = QDateTime::fromSecsSinceEpoch(t); return d.toString("yyyy-MM-dd_HH-mm-ss") + offsetText(d); }
+static QString videoName(const dl_clip &first, const dl_clip &last, const QString &id) { return stamp(first.start) + " - " + stamp(qint64(last.start) + last.seconds) + '-' + id; }
+QString Library::exportName(const dl_camera &c, const dl_clip &first, const dl_clip &last) { return videoName(first, last, fileId(c.did)) + ".mp4"; }
+
+QString Library::exportFolder(const dl_camera &c, const dl_clip &first)
+{
+    const QString place = QFileInfo(path(c, first)).path(), top = QFileInfo(place).path();
+    int n = QFileInfo(place).fileName().toInt();
+    if (!m_fat || n < 1 || n > 9999 || top != folder() + '/' + cameraFolder(c)) return place;
+    const QVector<int> used = m_entries.value(c.did);
+    while (n <= used.size() && used[n - 1] + fatEntries(exportName(c, first, first)) > folderEntries) n++;
+    const QString d = top + '/' + QString::number(n);
+    return QDir().mkpath(d) ? d : place;
+}
+
+bool Library::exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder)
+{
+    Offsets offsets = { -1, false, 0 };
+    std::sort(clips.begin(), clips.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
+    if (!folder) for (const dl_clip &k : clips) if (!QDir::cleanPath(path(c, k)).compare(QDir::cleanPath(target), Qt::CaseInsensitive)) return false;
+    forgetExport();
+    for (int i = 0, end; i < clips.size(); i = end) {
+        end = how.period == JoinLength ? clips.size() : groupEnd(clips, i, how, offsets);     /* the thread knows the real lengths */
+        if (end - i < 2) { m_exportState.alone++; continue; }
+        Export x = { c.did, {}, how.period == JoinLength ? int(LENGTH_MINUTES) : 0, folder ? target : QFileInfo(target).path(), folder ? QString() : target, fileId(c.did), false };
+        for (int k = i; k < end; k++) x.clips << JoinClip{ path(c, clips[k]), clips[k] };
+        m_exports << x;
+    }
+    m_version++;
+    return true;
+}
+
+void Library::startExport()
+{
+    const Export &x = m_exports.first();
+    m_thread = new JoinThread;
+    m_thread->folder = x.folder;
+    m_thread->clips = x.clips;
+    m_thread->minutes = x.minutes;
+    m_thread->small_files = x.small_files;
+    m_threadGroup = 0;
+    m_percent = 0;
+    m_thread->start(QThread::LowPriority);
+    m_version++;
+}
+
+bool Library::collectExport()
+{
+    Export &x = m_exports.first();
+    if (m_thread->too_large && !x.small_files) {                /* at once again, as several */
+        for (const JoinedVideo &v : m_thread->done) QFile::remove(v.part);
+        x.small_files = true;
+        delete m_thread;
+        m_thread = nullptr;
+        return true;
+    }
+    while (!m_thread->done.isEmpty()) {
+        JoinedVideo &v = m_thread->done.first();
+        const QString base = videoName(v.clips.first(), v.clips.last(), x.id);
+        QString name = x.file;
+        if (name.isEmpty()) {
+            name = x.folder + '/' + base + ".mp4";
+            for (int i = 2; QFile::exists(name); i++) name = x.folder + '/' + base + " (" + QString::number(i) + ").mp4";
+        }
+        if (!MoveFileExW(LPCWSTR(nativePath(v.part).utf16()), LPCWSTR(nativePath(name).utf16()), x.file.isEmpty() ? 0 : MOVEFILE_REPLACE_EXISTING)) {
+            const DWORD e = GetLastError();
+            if ((e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION || e == ERROR_ACCESS_DENIED) && ++m_thread->moves < MOVES) return false;
+            m_thread->error = int(e);
+            QFile::remove(v.part);
+        } else {
+            m_exportState.videos++;
+            for (const dl_clip &k : v.clips) m_thread->joined.insert(k.start);
+        }
+        x.file.clear();                                         /* it was for the first one; the others get names of their own */
+        m_thread->done.removeFirst();
+    }
+    if (m_thread->error) m_exportState.error = m_thread->error;
+    m_exportState.alone += x.clips.size() - m_thread->joined.size();
+    m_exports.removeFirst();
+    delete m_thread;
+    m_thread = nullptr;
+    m_version++;
+    return true;
+}
+
 /* First the list, then the name: a list without its file is ignored, and clips are only removed when both are there. */
 bool Library::collect(const QDateTime &now)
 {
-    const auto stamp = [](DWORD t) { const QDateTime d = QDateTime::fromSecsSinceEpoch(t); return d.toString("yyyy-MM-dd_HH-mm-ss") + offsetText(d); };
     QString id;
     for (const Group &g : m_groups) if (g.id == m_threadGroup) id = fileId(g.did);
     while (!m_thread->done.isEmpty()) {
         JoinedVideo &v = m_thread->done.first();
-        const QString base = stamp(v.clips.first().start) + " - " + stamp(v.clips.last().start + v.clips.last().seconds) + '-' + id;
+        const QString base = videoName(v.clips.first(), v.clips.last(), id);
         int error = 0;
         if (v.name.isEmpty()) {
             v.name = base + ".mp4";

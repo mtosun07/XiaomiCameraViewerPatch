@@ -697,6 +697,45 @@ static void joinsAlone(const QString &dir)                      /* the automatic
     l.setAuto(AutoOff, QTime(3, 0), false); l.setJoinChoice(true, { JoinNone, 0 }); restart();
 }
 
+/* Joined videos in a place that the user chose, of recordings that are here. */
+static void exports(const QString &dir)
+{
+    const DWORD h = 1790002800; const QDateTime t = at(h + 86400); const QString d = dir + "/export", out = dir + "/export-out";
+    const auto clip = [&](int minute, DWORD seconds = 60) { return dl_clip{ h + DWORD(minute) * 60, seconds }; };
+    const auto list = [&](const QString &f) { return QDir(f).entryList(QDir::Files); };
+    const auto pictures = [](const QString &file) { Mp4File f; const std::atomic<bool> go{ false }; return f.open(file, go) ? f.tracks[0].samples.size() : -1; };
+    const auto all = [&](Library &l) { for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); } return !l.joinState().exports; };
+    restart(); cams = { camera("x1", L"Export") }; const dl_camera c = cams[0]; Library l; l.setFolder(d); QDir().mkpath(out);
+    for (int i : { 0, 1, 2, 70, 200 }) put(l.path(c, clip(i)), i % 100); l.lookAgain();
+    const QStringList before = videos(d); const JoinChoice hour = { JoinHour, 0 }, whole_one = { JoinAll, 0 }, length = { JoinLength, 0 };
+    bool known; JoinPlan p = Library::exportPlan({ clip(2), clip(0), clip(1), clip(70), clip(200) }, hour, &known); CHECK(known && p.clips == 3 && p.videos == 1 && p.alone == 2 && p.seconds == 180);
+    Library::exportPlan({ clip(0), clip(1, 0) }, hour, &known); CHECK(!known);
+    /* one file, over another one that the user agreed to replace; the recordings stay, and nothing says that they are in a video */
+    { QFile f(out + "/mine.mp4"); f.open(QIODevice::WriteOnly); f.write("old"); }
+    CHECK(l.exportJoined(c, { clip(2), clip(0), clip(1) }, whole_one, out + "/mine.mp4", false) && l.joinState().exports == 1 && all(l) && pictures(out + "/mine.mp4") == 120 && list(out).size() == 1);
+    CHECK(videos(d) == before && l.exportState().videos == 1 && !l.exportState().alone && !l.exportState().error && !QFile::exists(QFileInfo(l.path(c, clip(0))).path() + "/../joined.txt") && l.joined(c).isEmpty());
+    /* never over one of the recordings, however it is written */
+    CHECK(!l.exportJoined(c, { clip(0), clip(1) }, whole_one, l.path(c, clip(1)).toUpper(), false) && !l.joinState().exports && pictures(l.path(c, clip(1))) == 40);
+    /* again, by the hour, into a folder: names of their own, also when they are taken; a length that is not known comes from the file */
+    for (int i = 1; i <= 2; i++) CHECK(l.exportJoined(c, { clip(0, 0), clip(1, 0), clip(2, 0), clip(200, 0) }, hour, out, true) && all(l) && list(out).size() == 1 + i && l.exportState().videos == 1 && l.exportState().alone == 1);
+    CHECK(list(out).filter(Library::exportName(c, clip(0), clip(2, 2))).size() == 1 && list(out).filter(" (2).mp4").size() == 1);
+    /* about 60 minutes, by the real lengths: these recordings last 2 seconds */
+    CHECK(l.exportJoined(c, { clip(0, 0), clip(1, 0), clip(2, 0), clip(70, 0), clip(200, 0) }, length, out + "/hour.mp4", false) && all(l) && l.exportState().videos == 1 && pictures(out + "/hour.mp4") == 200);
+    /* a drive with a limit: the first one gets the name, the others go beside it */
+    { const qint64 was = Library::largestFile; Library::largestFile = QFileInfo(l.path(c, clip(0))).size() * 5 / 2; const int n = list(out).size();
+      Library m; m.setFolder(d); CHECK(m.exportJoined(c, { clip(0), clip(1), clip(2), clip(70) }, whole_one, out + "/part.mp4", false) && all(m)); Library::largestFile = was;
+      CHECK(QFile::exists(out + "/part.mp4") && list(out).filter(".part").isEmpty() && (list(out).size() == n + 1 || m.exportState().videos == list(out).size() - n)); }
+    /* what cannot be written is said, and not tried for ever; cancelled ones leave nothing */
+    CHECK(l.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/away/x.mp4", false) && all(l) && l.exportState().error == ERROR_PATH_NOT_FOUND && !l.exportState().videos);
+    l.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/stop.mp4", false); l.joinStep(t); CHECK(l.joinState().percent >= 0 && l.joinState().did == "x1"); l.cancelAll(); CHECK(!l.joinState().exports && l.joinState().percent < 0 && !QFile::exists(out + "/stop.mp4") && list(out).filter(".part").isEmpty() && videos(d) == before);
+    /* where the window begins: the folder of the recording; a full one of a FAT drive is followed by the next */
+    CHECK(l.exportFolder(c, clip(0)) == QFileInfo(l.path(c, clip(0))).path());
+    { const auto was = Library::fileSystem; const int entries = Library::folderEntries; Library::fileSystem = [](const QString &) { return QString("FAT32"); }; Library m; m.setFolder(dir + "/export-fat"); m.setOneFolder(true);
+      put(m.path(c, clip(0)), 0); put(m.path(c, clip(1)), 1); m.lookAgain(); m.saved(c); const QString one = QFileInfo(m.path(c, clip(0))).path(); CHECK(one.endsWith("/1") && m.exportFolder(c, clip(0)) == one);
+      Library::folderEntries = 8; CHECK(m.exportFolder(c, clip(0)) == one.left(one.size() - 1) + "2" && QDir(one.left(one.size() - 1) + "2").exists()); Library::folderEntries = entries; m.setOneFolder(false); Library::fileSystem = was; }
+    restart();
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -704,7 +743,7 @@ int main(int argc, char **argv)
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
-    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); joinsAlone(dir);
+    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); joinsAlone(dir); exports(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

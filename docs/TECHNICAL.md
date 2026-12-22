@@ -122,6 +122,18 @@ For the layouts, five functions of the main window are redirected in memory. The
 | `0x4900D0` | Called: marks the chosen entry of the view button |
 | `0x45FC30` | Called: fills the page |
 
+### Title bar
+
+The app draws its title bar itself. Its class has the same code twice, at `0x4873D0` for the main window and at `0x448510`:
+
+| Address | Role | Problem |
+|---|---|---|
+| `0x487620` | Maximizes on `availableGeometry(pos())` | That is the screen of the window's top left corner, even if it is only one pixel over the edge |
+| `0x4873D0` | Double click. Ends in `QWidget::mouseDoubleClickEvent`, which calls `mousePressEvent` | After restoring, the window follows the mouse until the button is released |
+| `0x487420` | Mouse button pressed | Does not begin to drag a maximized window |
+
+The module handles these mouse events before the app does, and presses the app's own buttons, `max_btn_` and `restore_btn_`. Nothing is changed in the EXE for this.
+
 ### Files
 
 | Place | Content |
@@ -129,7 +141,7 @@ For the layouts, five functions of the main window are redirected in memory. The
 | `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini`, `queue.txt` (waiting downloads), `joins.txt` (videos to be joined) |
 | `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
-| `joined.txt` in a camera's folder | Which recordings are in which joined video. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
+| `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
 | `*.part`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
 | `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved |
 

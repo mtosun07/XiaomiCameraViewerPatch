@@ -148,6 +148,15 @@
     "the disk is full": "磁盘已满",
     "not enough memory": "内存不足",
     "Windows error %1": "Windows 错误 %1",
-    "Windows Explorer did not open it. It is here: %1": "Windows 资源管理器未能打开。位置：%1"
+    "Windows Explorer did not open it. It is here: %1": "Windows 资源管理器未能打开。位置：%1",
+    "%1 recordings will make one video": "%1 个录像将合并为 1 个视频",
+    "%1 recordings will make %2 videos": "%1 个录像将合并为 %2 个视频",
+    "The recordings will make videos of about 60 minutes": "这些录像将合并为约 60 分钟的视频",
+    "Videos": "视频",
+    "That is one of the recordings themselves. Choose another name.": "这是所选录像之一，请选择其他名称。",
+    "Folder for the joined videos": "合并视频的文件夹",
+    "Videos that are still to be written: %1": "待写入的视频：%1",
+    "Joined videos written: %1": "已写入的合并视频：%1",
+    "A joined video could not be written: %1": "无法写入合并的视频：%1"
   }
 }
