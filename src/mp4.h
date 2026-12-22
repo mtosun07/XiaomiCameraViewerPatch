@@ -5,6 +5,7 @@
 #define MP4_H
 #include <QByteArray>
 #include <QFile>
+#include <QHash>
 #include <QString>
 #include <QTemporaryFile>
 #include <QVector>
@@ -34,12 +35,39 @@ int file_error(const QFileDevice &f);                           /* the error of 
 bool mp4_whole(const QString &path);                            /* begins like a video, has an index, and does not end inside one of its parts */
 bool mp4_alike(const Mp4File &a, const Mp4File &b);             /* they can go into the same file */
 
+/* A joined video says at its end where each of its recordings is, in a box that players skip: 32 bytes for each. So
+ * a recording can be taken out again exactly as it was: the same pictures and sounds, with the same times. */
+struct Mp4Part {
+    quint32 start = 0, bytes = 0;                               /* Unix time; the size of the samples */
+    struct { quint32 samples = 0, padding = 0, last = 0; } track[2];    /* padding: samples of silence that were added behind; last: the length that its last sample had */
+};
+
+class Mp4Parts {
+public:
+    Mp4Parts();
+    ~Mp4Parts();
+    bool open(const QString &path);                             /* false: no video that says it, or error */
+    bool has(quint32 start) const { return find(start) >= 0; }
+    quint32 bytes(quint32 start) const { const int i = find(start); return i < 0 ? 0 : m_parts[i].bytes; }
+    bool read(quint32 start, Mp4File *out, const std::atomic<bool> &stop);      /* fastest in the order of the video */
+    int error = 0;                                              /* of Windows: the file could not be read */
+
+private:
+    struct Track;
+    int find(quint32 start) const { return m_index.value(start, -1); }
+    bool readTrack(Track &t, quint64 first, const Mp4Part &p, int number, Mp4File *out, const std::atomic<bool> &stop);
+    QFile m_file;
+    QVector<Mp4Part> m_parts;
+    QHash<quint32, int> m_index;                                /* by start */
+    std::vector<std::unique_ptr<Track>> m_tracks;
+};
+
 class Mp4Writer {
 public:
     bool open(const QString &path);
     bool full() const;                                          /* no room for another one */
     bool room(const Mp4File &f, qint64 largest) const;          /* with it, the file does not get larger than that */
-    bool add(const Mp4File &f, const std::atomic<bool> &stop);
+    bool add(const Mp4File &f, const std::atomic<bool> &stop, quint32 start = 0);    /* start: Unix time, for Mp4Parts */
     bool finish(quint32 created, const std::atomic<bool> &stop);    /* Unix time; the file is on the disk afterwards */
     void close() { m_file.close(); }
     int error() const { return m_error; }
@@ -67,6 +95,7 @@ private:
     QFile m_file;
     int m_error = 0;
     std::vector<std::unique_ptr<Track>> m_tracks;
+    QVector<Mp4Part> m_parts;
     double m_time = 0;                                          /* seconds: where the next recording begins */
 };
 #endif

@@ -398,8 +398,11 @@ int main(int argc, char **argv)
         const QString in_video = QString::fromUtf8("Birle\xC5\x9Fik videoda");
         for (int row : { 60, 61 }) CHECK(QFile::remove(file(row)));
         w->hide(); w->show(); views->setCurrentRow(6); CHECK(text(59, 3) == saved_text && text(60, 3) == in_video && text(61, 3) == in_video);
+        /* they can be joined again all the same: they are taken out of the video */
+        pick(60); pick(61, Qt::ShiftModifier); CHECK(go->isEnabled() && go->text() == QString::fromUtf8("Birle\xC5\x9Ftir (2)"));
+        { const QString out = dir + "/inside.mp4"; soon([&] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { f->findChild<QLineEdit *>("fileNameEdit")->setText(out); QMetaObject::invokeMethod(f, "accept"); return !f->isVisible(); } return false; }); go->click(); CHECK(wait([&] { return QFile::exists(out) && now->text().contains(QString::fromUtf8("Yaz\xC4\xB1lan birle\xC5\x9Fik video: 1")); }) && text(60, 3) == in_video && !error->isVisible()); }
         pick(61); CHECK(!del->isEnabled() && !go->isEnabled() && !play->isEnabled() && picture->text().contains(QString::fromUtf8("\xC3\x87ift t\xC4\xB1klama")));
-        pick(59); pick(61, Qt::ShiftModifier); CHECK(plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1"));    /* the other two are in a video already */
+        pick(59); pick(61, Qt::ShiftModifier); CHECK(plan->text() == QString::fromUtf8("3 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 3 dk"));
         /* a clip that is in a video and a file of its own too: nothing is offered that would not be done */
         { QFile v(file(60)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(60)); } w->hide(); w->show(); views->setCurrentRow(6);
         /* all are here: a joined video can be made again, where the user wants it. The one that is no video stays alone */

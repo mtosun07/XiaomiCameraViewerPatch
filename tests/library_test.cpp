@@ -731,6 +731,19 @@ static void exports(const QString &dir)
     { const qint64 was = Library::largestFile; Library::largestFile = QFileInfo(l.path(c, clip(0))).size() * 5 / 2; const int n = list(out).size();
       Library m; m.setFolder(d); CHECK(m.exportJoined(c, { clip(0), clip(1), clip(2), clip(70) }, whole_one, out + "/part.mp4", false) && all(m)); Library::largestFile = was;
       CHECK(QFile::exists(out + "/part.mp4") && list(out).filter(".part").isEmpty() && (list(out).size() == n + 1 || m.exportState().videos == list(out).size() - n)); }
+    /* clips that are only in a joined video, with one that is a file: taken out of it, and the video stays as it is */
+    {
+        restart(); const QString e = dir + "/export-in"; Library m; m.setFolder(e); m.join(c, { clip(0), clip(1), clip(2) }, whole_one); arrive(); CHECK(step(m, t) && m.joined(c).size() == 3); put(m.path(c, clip(3)), 3); m.lookAgain(); const QString video = m.joinedFile(c, h); QFile v(video); CHECK(v.open(QIODevice::ReadOnly)); const QByteArray was = v.readAll(); v.close();
+        CHECK(!m.notInside(c, { clip(0), clip(2), clip(3) }) && m.exportJoined(c, { clip(3), clip(2), clip(0) }, whole_one, out + "/inside.mp4", false) && all(m) && m.exportState().videos == 1 && !m.exportState().error && !m.exportState().alone);
+        Mp4File f; const std::atomic<bool> go{ false }; CHECK(f.open(out + "/inside.mp4", go) && f.tracks[0].samples.size() == 120); for (int i = 0; i < 3; i++) { const Mp4Sample &s = f.tracks[0].samples[i * 40]; CHECK(f.data.mid(int(s.offset), int(s.size)) == one('V', int((h + DWORD(i < 1 ? 0 : i + 1) * 60) / 60 % 100) * (i < 2) + 3 * (i == 2), 0)); }
+        CHECK(v.open(QIODevice::ReadOnly) && v.readAll() == was); v.close(); CHECK(!m.exportJoined(c, { clip(0), clip(1) }, whole_one, video, false));
+        /* from the video that was just made, too: nothing is lost on the way */
+        { Mp4Parts p; CHECK(p.open(out + "/inside.mp4") && p.has(h) && !p.has(h + 60) && p.has(h + 120) && p.has(h + 180)); }
+        /* a video without that knowledge is said to be one; if it is damaged meanwhile, that is an error and no video */
+        { QByteArray old = was; old.replace("uuid", "free"); CHECK(v.open(QIODevice::WriteOnly)); v.write(old); v.close(); } CHECK(m.notInside(c, { clip(0), clip(1), clip(3) }) == 2);
+        CHECK(m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/none.mp4", false) && all(m) && m.exportState().error == ERROR_FILE_CORRUPT && !m.exportState().videos && !QFile::exists(out + "/none.mp4"));
+        QFile::remove(out + "/inside.mp4"); restart(); l.setFolder(d);
+    }
     /* what cannot be written is said, and not tried for ever; cancelled ones leave nothing */
     CHECK(l.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/away/x.mp4", false) && all(l) && l.exportState().error == ERROR_PATH_NOT_FOUND && !l.exportState().videos);
     l.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/stop.mp4", false); l.joinStep(t); CHECK(l.joinState().percent >= 0 && l.joinState().did == "x1"); l.cancelAll(); CHECK(!l.joinState().exports && l.joinState().percent < 0 && !QFile::exists(out + "/stop.mp4") && list(out).filter(".part").isEmpty() && videos(d) == before);

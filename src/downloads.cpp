@@ -687,7 +687,7 @@ private:
         if (m_views->currentRow() == QueueView || g_library->joinChoice(false).period == JoinNone) return v;
         for (const Row &r : rows) {
             if (coming(r) || !have(r) || (g_library->inJoin(ClipKey(r.did, r.clip.start)))) return QVector<dl_clip>();
-            if (!m_inVideo.contains(r.clip.start)) v << r.clip;
+            v << r.clip;                                    /* one that is only in a joined video is taken out of that */
         }
         return v;
     }
@@ -771,6 +771,13 @@ private:
 
     void exportJoined(const dl_camera &c, const QVector<dl_clip> &clips, const JoinChoice &how)
     {
+        if (const int n = g_library->notInside(c, clips)) {
+            QMessageBox m(QMessageBox::Warning, T("Save as"), T("%1 of the recordings are only in a joined video that does not say where they are in it. It was made by an earlier version, or changed by another program. Leave them out of the selection.").arg(n), QMessageBox::NoButton, this);
+            m.setObjectName("ask_outside");
+            m.addButton(T("Close"), QMessageBox::RejectRole);
+            m.exec();
+            return;
+        }
         const SameFolder same;
         bool known;
         const JoinPlan plan = Library::exportPlan(clips, how, &known);
@@ -788,7 +795,7 @@ private:
             d.selectFile(Library::freeName(folder, Library::exportName(c, v.first(), v.last())));
             while (d.exec() == QDialog::Accepted) {
                 if (g_library->exportJoined(c, clips, how, d.selectedFiles().value(0), false)) { m_table->clearSelection(); break; }
-                QMessageBox m(QMessageBox::Warning, T("Save as"), T("That is one of the recordings themselves. Choose another name."), QMessageBox::NoButton, this);
+                QMessageBox m(QMessageBox::Warning, T("Save as"), T("The recordings are read from that file. Choose another name."), QMessageBox::NoButton, this);
                 m.setObjectName("ask_other");
                 m.addButton(T("Close"), QMessageBox::RejectRole);
                 m.exec();
@@ -1027,6 +1034,7 @@ private:
         case ERROR_DISK_FULL:
         case ERROR_HANDLE_DISK_FULL:
         case ERROR_DISK_QUOTA_EXCEEDED: return T("the disk is full");
+        case ERROR_FILE_CORRUPT:        return T("the file is damaged");
         case ERROR_NOT_ENOUGH_MEMORY:
         case ERROR_OUTOFMEMORY:         return T("not enough memory");
         default:                        return T("Windows error %1").arg(error);

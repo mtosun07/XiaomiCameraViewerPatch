@@ -223,6 +223,223 @@ bool Mp4File::parse()
     return !tracks[0].samples.isEmpty() && tracks[0].length();
 }
 
+/* ---- a recording in a joined video ---- */
+
+static const char PARTS_ID[] = "\x9d\x3e\x51\x0c\x7a\x26\x4b\x8f\xa1\x64\xe2\x17\x5b\xc0\x38\xd4";  /* of the box, 16 bytes */
+static const quint32 PARTS_VERSION = 1;
+
+struct Range { qint64 at = 0, size = 0; };                      /* of the file */
+
+static bool readAt(QFile &f, qint64 at, qint64 n, char *to) { return f.seek(at) && f.read(to, n) == n; }
+
+/* The content of the box of that type, the nth one. */
+static bool findBox(QFile &f, const Range &in, const char *type, Range *out, int nth = 0)
+{
+    qint64 at = in.at;
+    const qint64 end = in.at + in.size;
+    for (int boxes = 0; end - at >= 8 && boxes < MAX_BOXES; boxes++) {
+        uchar b[16];
+        qint64 head = 8;
+        if (!readAt(f, at, 8, reinterpret_cast<char *>(b))) return false;
+        quint64 size = qFromBigEndian<quint32>(b);
+        if (size == 1) {
+            if (end - at < 16 || !readAt(f, at + 8, 8, reinterpret_cast<char *>(b + 8))) return false;
+            size = qFromBigEndian<quint64>(b + 8);
+            head = 16;
+        } else if (!size) size = quint64(end - at);
+        if (size < quint64(head) || size > quint64(end - at)) return false;
+        if (!memcmp(b + 4, type, 4) && !nth--) { out->at = at + head; out->size = qint64(size) - head; return true; }
+        at += qint64(size);
+    }
+    return false;
+}
+
+/* A table of the index, of which only a piece is held in memory. Reading behind its end gives 0. */
+struct Words {
+    QFile *file = nullptr;
+    Range place;
+    QByteArray piece;
+    qint64 from = -1;
+    quint32 at(quint64 i)
+    {
+        const qint64 b = qint64(i) * 4;
+        if (i > 0xFFFFFFFFFull || b + 4 > place.size) return 0;
+        const qint64 begin = b & ~qint64(0xFFFF);
+        if (begin != from) {
+            const qint64 n = qMin(qint64(0x10000), place.size - begin);
+            piece.resize(int(n));
+            from = readAt(*file, place.at + begin, n, piece.data()) ? begin : -1;
+            if (from < 0) return 0;
+        }
+        return qFromBigEndian<quint32>(piece.constData() + (b - begin));
+    }
+};
+
+struct Mp4Parts::Track {
+    bool video = false;
+    quint32 scale = 0, size = 0, times_n = 0, runs = 0, chunks = 0, keys_n = 0, samples = 0;
+    bool all_keys = false;
+    QByteArray entry;
+    QVector<quint64> first;                                     /* sample of each recording */
+    Words times, chunk, sizes, places, keys;
+    /* where the last reading ended: the sample, its chunk and the run of that, and the same for the times and key pictures */
+    quint64 sample = 0, time_sample = 0;
+    quint32 c = 0, run = 0, time = 0, key = 0;
+};
+
+Mp4Parts::Mp4Parts() = default;
+Mp4Parts::~Mp4Parts() = default;
+
+bool Mp4Parts::open(const QString &path)
+{
+    error = 0;
+    m_parts.clear();
+    m_index.clear();
+    m_tracks.clear();
+    m_file.close();
+    m_file.setFileName(path);
+    if (!m_file.open(QIODevice::ReadOnly)) { error = file_error(m_file); return false; }
+    Range all, moov, box;
+    all.size = m_file.size();
+    for (int n = 0; ; n++) {
+        char id[24];
+        if (!findBox(m_file, all, "uuid", &box, n)) return false;
+        if (box.size >= 24 && readAt(m_file, box.at, 24, id) && !memcmp(id, PARTS_ID, 16) && qFromBigEndian<quint32>(id + 16) == PARTS_VERSION) {
+            const quint32 parts = qFromBigEndian<quint32>(id + 20);
+            if (!parts || quint64(parts) * 32 != quint64(box.size - 24) || box.size > MAX_FILE) return false;
+            break;
+        }
+    }
+    QByteArray list(int(box.size - 24), 0);
+    if (!readAt(m_file, box.at + 24, list.size(), list.data()) || !findBox(m_file, all, "moov", &moov)) return false;
+    QVector<Mp4Part> found(list.size() / 32);
+    for (int i = 0; i < found.size(); i++) {
+        const auto word = [&](int n) { return qFromBigEndian<quint32>(list.constData() + i * 32 + n * 4); };
+        found[i].start = word(0);
+        found[i].bytes = word(1);
+        for (int k = 0; k < 2; k++) { found[i].track[k].samples = word(2 + 3 * k); found[i].track[k].padding = word(3 + 3 * k); found[i].track[k].last = word(4 + 3 * k); }
+    }
+    Range trak;
+    for (int n = 0; findBox(m_file, moov, "trak", &trak, n); n++) {
+        std::unique_ptr<Track> t(new Track);
+        Range mdia, minf, stbl, r;
+        Words w;
+        w.file = &m_file;
+        const auto table = [&](const char *type) { w.from = -1; w.place = Range(); return findBox(m_file, stbl, type, &w.place); };
+        if (n == 2 || !findBox(m_file, trak, "mdia", &mdia) || !findBox(m_file, mdia, "minf", &minf) || !findBox(m_file, minf, "stbl", &stbl)) return false;
+        if (!findBox(m_file, mdia, "hdlr", &w.place)) return false;
+        t->video = w.at(2) == 0x76696465;                       /* vide */
+        w.from = -1;
+        if (!findBox(m_file, mdia, "mdhd", &w.place)) return false;
+        t->scale = w.at(w.at(0) >> 24 ? 5 : 3);
+        if (!findBox(m_file, stbl, "stsd", &r) || r.size < 8 + 36 || r.size > (1 << 20)) return false;
+        t->entry.resize(int(r.size - 8));
+        if (!readAt(m_file, r.at + 8, t->entry.size(), t->entry.data()) || !t->scale || t->video != !n) return false;
+        if (!table("stts")) return false;
+        t->times_n = w.at(1);
+        t->times = w;
+        if (!table("stsc")) return false;
+        t->runs = w.at(1);
+        t->chunk = w;
+        if (!table("stsz")) return false;
+        t->size = w.at(1);
+        t->samples = w.at(2);
+        t->sizes = w;
+        if (!table("co64")) return false;
+        t->chunks = w.at(1);
+        t->places = w;
+        t->all_keys = !table("stss");
+        t->keys_n = t->all_keys ? 0 : w.at(1);
+        t->keys = w;
+        const auto holds = [](const Words &x, qint64 head, qint64 each, quint32 n) { return x.place.size >= head + each * n; };
+        if (!holds(t->times, 8, 8, t->times_n) || !holds(t->chunk, 8, 12, t->runs) || !holds(t->sizes, 12, t->size ? 0 : 4, t->samples) || !holds(t->places, 8, 8, t->chunks) || !holds(t->keys, t->all_keys ? 0 : 8, 4, t->keys_n)) return false;
+        quint64 sum = 0;
+        for (const Mp4Part &p : found) { t->first << sum; sum += quint64(p.track[n].samples) + p.track[n].padding; }
+        if (sum != t->samples) return false;                    /* another program has changed the video */
+        m_tracks.push_back(std::move(t));
+    }
+    if (m_tracks.empty()) return false;
+    m_parts = found;
+    for (int i = 0; i < found.size(); i++) m_index.insert(found[i].start, i);
+    return true;
+}
+
+bool Mp4Parts::readTrack(Track &t, quint64 first, const Mp4Part &p, int number, Mp4File *out, const std::atomic<bool> &stop)
+{
+    const quint32 n = p.track[number].samples;
+    Mp4Track &to = out->tracks[number];
+    if (n > MAX_SAMPLES) return false;
+    if (first < t.sample) { t.sample = t.time_sample = 0; t.c = t.run = t.time = t.key = 0; }
+    /* every recording begins with a chunk of its own */
+    const auto inChunk = [&t] { while (t.run + 1 < t.runs && t.chunk.at(2 + 3 * quint64(t.run + 1)) <= t.c + 1) t.run++; return t.chunk.at(3 + 3 * quint64(t.run)); };
+    for (; t.sample < first; t.c++) {
+        if (stop || t.c >= t.chunks) return false;
+        t.sample += inChunk();
+    }
+    if (t.sample != first) return false;
+    to.samples.reserve(int(n));
+    for (quint32 i = 0; i < n; t.c++) {
+        const quint32 count = inChunk();
+        const quint64 place = quint64(t.places.at(2 + 2 * quint64(t.c))) << 32 | t.places.at(3 + 2 * quint64(t.c));
+        quint64 size = 0;
+        if (stop || t.c >= t.chunks || !count || count > n - i) return false;
+        for (quint32 k = 0; k < count; k++, i++) {
+            Mp4Sample s;
+            s.size = t.size ? t.size : t.sizes.at(3 + first + i);
+            s.offset = quint32(out->data.size() + size);
+            s.duration = 0;
+            s.key = t.all_keys;
+            size += s.size;
+            if (size > MAX_FILE) return false;
+            to.samples << s;
+        }
+        const int before = out->data.size();
+        if (quint64(before) + size > p.bytes || place > quint64(m_file.size()) || size > quint64(m_file.size()) - place) return false;
+        out->data.resize(before + int(size));
+        if (!readAt(m_file, qint64(place), qint64(size), out->data.data() + before)) { error = file_error(m_file); return false; }
+        t.sample += count;
+    }
+    for (; t.time < t.times_n && t.time_sample + t.times.at(2 + 2 * quint64(t.time)) <= first; t.time++) { if (stop) return false; t.time_sample += t.times.at(2 + 2 * quint64(t.time)); }
+    quint64 end = t.time_sample;
+    quint32 e = t.time;
+    for (quint32 i = 0; i < n; e++) {
+        if (e >= t.times_n) return false;
+        end += t.times.at(2 + 2 * quint64(e));
+        for (const quint32 d = t.times.at(3 + 2 * quint64(e)); i < n && first + i < end; i++) to.samples[int(i)].duration = d;
+    }
+    for (; t.key < t.keys_n && t.keys.at(2 + quint64(t.key)) <= first; t.key++) if (stop) return false;
+    for (quint32 k = t.key; k < t.keys_n; k++) {
+        const quint64 s = t.keys.at(2 + quint64(k));
+        if (s <= first || s > first + n) break;
+        to.samples[int(s - first - 1)].key = true;
+    }
+    if (n) {
+        if (to.samples.last().duration < p.track[number].last) return false;
+        to.samples.last().duration = p.track[number].last;
+    }
+    return to.length() <= quint64(to.scale) * MAX_SECONDS;
+}
+
+bool Mp4Parts::read(quint32 start, Mp4File *out, const std::atomic<bool> &stop)
+{
+    const int i = find(start);
+    out->error = error = 0;
+    out->data.clear();
+    out->tracks.clear();
+    if (i < 0 || m_parts[i].bytes > MAX_FILE) return false;
+    out->data.reserve(int(m_parts[i].bytes));
+    for (int k = 0; k < int(m_tracks.size()); k++) {
+        Track &t = *m_tracks[size_t(k)];
+        Mp4Track to;
+        to.video = t.video;
+        to.scale = t.scale;
+        to.entry = t.entry;
+        out->tracks << to;
+        if (!readTrack(t, t.first[i], m_parts[i], k, out, stop)) { out->error = error; return false; }
+    }
+    return quint32(out->data.size()) == m_parts[i].bytes && !out->tracks[0].samples.isEmpty() && out->tracks[0].length();
+}
+
 /* ---- writing ---- */
 
 static QByteArray be(std::initializer_list<quint32> values)
@@ -304,7 +521,7 @@ bool Mp4Writer::full() const
 
 bool Mp4Writer::room(const Mp4File &f, qint64 largest) const
 {
-    qint64 size = m_file.pos() + f.data.size() + (1 << 16);
+    qint64 size = m_file.pos() + f.data.size() + (1 << 16) + (m_parts.size() + 1) * 32;
     for (const std::unique_ptr<Track> &t : m_tracks) for (const Table *x : { &t->sizes, &t->times, &t->chunks, &t->places, &t->keys }) size += qint64(x->bytes);
     for (const Mp4Track &t : f.tracks) size += qint64(t.samples.size()) * 40;    /* at most, in the index */
     return size <= largest;
@@ -358,8 +575,10 @@ bool Mp4Writer::padTo(Track &t, quint64 time, const std::atomic<bool> &stop)
     return true;
 }
 
-bool Mp4Writer::add(const Mp4File &f, const std::atomic<bool> &stop)
+bool Mp4Writer::add(const Mp4File &f, const std::atomic<bool> &stop, quint32 start)
 {
+    Mp4Part part;
+    part.start = start;
     if (m_tracks.empty()) for (const Mp4Track &t : f.tracks) {
         m_tracks.emplace_back(new Track);
         Mp4Track &m = m_tracks.back()->format;
@@ -389,7 +608,16 @@ bool Mp4Writer::add(const Mp4File &f, const std::atomic<bool> &stop)
         if (!more) break;
     }
     m_time += end;
-    for (const std::unique_ptr<Track> &t : m_tracks) if (!padTo(*t, quint64(m_time * t->format.scale + 0.5), stop)) return false;
+    for (int i = 0; i < f.tracks.size(); i++) {
+        Track &t = *m_tracks[size_t(i)];
+        const quint32 before = t.samples;
+        if (!padTo(t, quint64(m_time * t.format.scale + 0.5), stop)) return false;
+        part.track[i].samples = quint32(f.tracks[i].samples.size());
+        part.track[i].padding = t.samples - before;
+        part.track[i].last = f.tracks[i].samples.isEmpty() ? 0 : f.tracks[i].samples.last().duration;
+        for (const Mp4Sample &s : f.tracks[i].samples) part.bytes += s.size;
+    }
+    m_parts << part;
     return true;
 }
 
@@ -432,7 +660,9 @@ bool Mp4Writer::finish(quint32 created, const std::atomic<bool> &stop)
     /* the recordings are removed soon, so the index has to be complete: the drive of the temporary folder can be full */
     for (const std::unique_ptr<Track> &t : m_tracks) for (Table *x : { &t->sizes, &t->times, &t->chunks, &t->places, &t->keys }) if (x->file.isOpen() && !x->file.flush()) return failed(x->file);
     const QByteArray data = be64(quint64(end - 28));
-    if (!moov.write(m_file, stop) || !m_file.seek(36) || m_file.write(data) != data.size() || !m_file.flush()) return failed(m_file);
+    QByteArray parts = be({ quint32(32 + 32 * m_parts.size()) }) + "uuid" + QByteArray(PARTS_ID, 16) + be({ PARTS_VERSION, quint32(m_parts.size()) });
+    for (const Mp4Part &p : m_parts) parts += be({ p.start, p.bytes, p.track[0].samples, p.track[0].padding, p.track[0].last, p.track[1].samples, p.track[1].padding, p.track[1].last });
+    if (!moov.write(m_file, stop) || m_file.write(parts) != parts.size() || !m_file.seek(36) || m_file.write(data) != data.size() || !m_file.flush()) return failed(m_file);
     if (_commit(m_file.handle())) { m_error = file_error(m_file); return false; }     /* the recordings are removed soon */
     m_file.close();
     return m_file.error() == QFileDevice::NoError || failed(m_file);

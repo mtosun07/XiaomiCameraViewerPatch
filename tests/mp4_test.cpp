@@ -107,6 +107,37 @@ int main(int argc, char **argv)
         Mp4Writer w; QElapsedTimer time; time.start();
         CHECK(w.open(out) && w.add(odd, go_on) && w.finish(1, go_on) && time.elapsed() < 3000 && QFileInfo(out).size() < 100000 && r.open(out, go_on) && r.tracks[1].length() == 8000000 && r.tracks[1].samples.size() == 1);
     }
+    /* each recording can be taken out again exactly as it was, in any order, whatever was added behind it */
+    {
+        const std::atomic<bool> halt{ true }; const auto same = [](const Mp4File &a, const Mp4File &b) {
+            if (a.tracks.size() != b.tracks.size()) return false;
+            for (int k = 0; k < a.tracks.size(); k++) { const Mp4Track &x = a.tracks[k], &y = b.tracks[k]; if (x.video != y.video || x.scale != y.scale || x.entry != y.entry || x.samples.size() != y.samples.size()) return false;
+                for (int i = 0; i < x.samples.size(); i++) if (x.samples[i].duration != y.samples[i].duration || (x.video && x.samples[i].key != y.samples[i].key) || a.data.mid(int(x.samples[i].offset), int(x.samples[i].size)) != b.data.mid(int(y.samples[i].offset), int(y.samples[i].size))) return false; }
+            return true; };
+        Kind shorter; shorter.pictures = 7; shorter.sounds = 48; Kind longer; longer.pictures = 61; longer.sounds = 11; Kind opus = shorter; opus.sound = "Opus"; Kind quiet; quiet.sounds = 0;
+        QVector<QVector<Mp4File>> sets(3); const auto put = [](QVector<Mp4File> &s, const QByteArray &d) { Mp4File f; CHECK(read(&f, d)); s << f; };
+        put(sets[0], plainMp4(1)); put(sets[0], fragmentMp4(2, longer)); put(sets[0], plainMp4(3, shorter)); put(sets[0], plainMp4(4, longer)); put(sets[0], fragmentMp4(5, Kind()));     /* silence is added */
+        put(sets[1], fragmentMp4(1)); put(sets[1], fragmentMp4(2, opus)); put(sets[1], fragmentMp4(3));      /* the last sound lasts longer */
+        put(sets[2], plainMp4(1, quiet)); { Kind q = quiet; q.pictures = 3; put(sets[2], plainMp4(2, q)); } put(sets[2], plainMp4(3, quiet));
+        for (const QVector<Mp4File> &s : sets) {
+            { Mp4Writer w; bool ok = w.open(out); for (int i = 0; i < s.size(); i++) ok = ok && w.add(s[i], go_on, 1000 + quint32(i)); CHECK(ok && w.finish(1, go_on)); }
+            Mp4Parts p; Mp4File f; CHECK(p.open(out) && !p.has(999) && !p.read(999, &f, go_on) && !p.read(1000, &f, halt));
+            for (int round = 0; round < 2; round++) for (int i = 0; i < s.size(); i++) CHECK(p.read(1000 + quint32(i), &f, go_on) && same(f, s[i]));
+            for (int i = s.size() - 1; i >= 0; i--) CHECK(p.read(1000 + quint32(i), &f, go_on) && same(f, s[i]) && p.bytes(1000 + quint32(i)) == quint32(f.data.size()));
+            /* and joined again, the result is the same as from the recordings; so it can be repeated without an end */
+            const QString again = out + ".2"; { Mp4Writer w; bool ok = w.open(again); for (int i = 1; i < s.size(); i++) ok = ok && p.read(1000 + quint32(i), &f, go_on) && w.add(f, go_on, 1000 + quint32(i)); CHECK(ok && w.finish(7, go_on)); }
+            const QString direct = out + ".3"; { Mp4Writer w; bool ok = w.open(direct); for (int i = 1; i < s.size(); i++) ok = ok && w.add(s[i], go_on, 1000 + quint32(i)); CHECK(ok && w.finish(7, go_on)); }
+            QFile a(again), b(direct); CHECK(a.open(QIODevice::ReadOnly) && b.open(QIODevice::ReadOnly) && a.readAll() == b.readAll()); a.close(); b.close();
+            /* damaged: refused, or something of the same size, but never read beyond the file; a recording is not a joined video */
+            QFile o(out); CHECK(o.open(QIODevice::ReadOnly)); const QByteArray good = o.readAll(); o.close(); quint32 seed = 7; int opened = 0;
+            for (int i = 0; i < 400; i++) { QByteArray bad = good; const int from = i % 2 ? bad.lastIndexOf("uuid") : bad.indexOf("moov"); for (int n = 0; n < 2; n++) { seed = seed * 1103515245 + 12345; const int at = from + int((seed >> 8) % quint32(bad.size() - from - 4)); seed = seed * 1103515245 + 12345; const quint32 v = seed & 1 ? 0xFFFFFFFFu >> (seed >> 27) : seed >> 8; memcpy(bad.data() + at, &v, 4); }
+                QFile x(out + ".4"); if (x.open(QIODevice::WriteOnly | QIODevice::Truncate)) x.write(bad); x.close(); Mp4Parts q; if (!q.open(out + ".4")) continue; opened++;
+                for (int k = 0; k < s.size(); k++) if (q.read(1000 + quint32(k), &f, go_on)) for (const Mp4Track &t : f.tracks) for (const Mp4Sample &m : t.samples) if (quint64(m.offset) + m.size > quint64(f.data.size())) { CHECK(!"inside the data"); i = 400; } }
+            CHECK(opened > 20);
+        }
+        { QFile x(out); CHECK(x.open(QIODevice::WriteOnly)); x.write(plainMp4(1)); x.close(); Mp4Parts q; CHECK(!q.open(out) && !q.error && !q.open(out + ".none") && q.error); }
+        for (const char *e : { ".2", ".3", ".4" }) QFile::remove(out + e);
+    }
     /* whole or not */
     {
         const auto whole = [&](const QByteArray &d) { QFile f(out); if (f.open(QIODevice::WriteOnly)) f.write(d); f.close(); return mp4_whole(out); };

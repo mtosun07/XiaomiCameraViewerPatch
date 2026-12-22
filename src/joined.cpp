@@ -45,18 +45,39 @@ protected:
     }
 
 private:
+    std::unique_ptr<Mp4Parts> parts;                            /* the joined video that the last clip was taken out of */
+    QString parts_file;
     std::unique_ptr<Mp4Writer> w;                               /* writes the last one of "done" */
 
-    static bool read(Mp4File &f, const QString &file, const std::atomic<bool> &stop)
+    bool openParts(const QString &file)
     {
-        try { return f.open(file, stop); }
-        catch (const std::bad_alloc &) { return false; }
+        if (parts && parts_file == file) return true;
+        parts.reset(new Mp4Parts);
+        parts_file = file;
+        if (parts->open(file)) return true;
+        const int e = parts->error;
+        parts.reset();
+        error = e ? e : ERROR_FILE_CORRUPT;
+        return false;
+    }
+
+    bool read(Mp4File &f, const JoinClip &c)
+    {
+        try {
+            if (!c.inside) return f.open(c.file, stop);
+            if (openParts(c.file) && parts->read(c.clip.start, &f, stop)) return true;
+            if (!f.error) f.error = error ? error : ERROR_FILE_CORRUPT;     /* there is no other file of it */
+        } catch (const std::bad_alloc &) { if (c.inside) f.error = ERROR_NOT_ENOUGH_MEMORY; }
+        return false;
     }
 
     void write()
     {
         qint64 size = 0;
-        for (const JoinClip &c : clips) size += QFileInfo(c.file).size();
+        for (const JoinClip &c : clips) {
+            if (c.inside && !openParts(c.file)) return;
+            size += c.inside ? qint64(parts->bytes(c.clip.start)) : QFileInfo(c.file).size();
+        }
         const QStorageInfo disk(folder);
         if (disk.isValid() && disk.bytesAvailable() < size + (qint64(100) << 20)) { error = ERROR_DISK_FULL; return; }
         for (const QString &f : QDir(folder).entryList(QStringList("joining-*.part"), QDir::Files)) QFile::remove(folder + '/' + f);     /* the app was closed meanwhile */
@@ -67,7 +88,7 @@ private:
         for (int i = 0; i < clips.size() && !stop; i++) {
             percent = i * 100 / clips.size();
             Mp4File f;
-            if (!read(f, clips[i].file, stop)) {
+            if (!read(f, clips[i])) {
                 if (!f.error) continue;                         /* it stays a file of its own */
                 fail(f.error);
                 return;
@@ -80,10 +101,10 @@ private:
             if (!w && fits) {
                 w.reset(new Mp4Writer);
                 done << JoinedVideo{ folder + "/joining-" + QString::number(uint(clips[last].clip.start)) + ".part", { clips[last].clip }, QString() };
-                if (!w->open(done.last().part) || !w->add(before, stop)) { fail(w->error()); return; }
+                if (!w->open(done.last().part) || !w->add(before, stop, clips[last].clip.start)) { fail(w->error()); return; }
             }
             if (w) {
-                if (!w->add(f, stop)) { too_large = !room; fail(w->error()); return; }
+                if (!w->add(f, stop, clips[i].clip.start)) { too_large = !room; fail(w->error()); return; }
                 done.last().clips << clips[i].clip;
             }
             before = f;
@@ -397,7 +418,7 @@ void Library::joinStep(const QDateTime &now)
         m_thread = new JoinThread;
         m_thread->folder = folder() + '/' + cameraFolder(c);
         m_thread->small_files = m_smallFiles;
-        for (const Member &m : g.clips) m_thread->clips << JoinClip{ path(c, m.clip), m.clip };
+        for (const Member &m : g.clips) m_thread->clips << JoinClip{ path(c, m.clip), m.clip, false };
         m_threadGroup = g.id;
         m_percent = 0;
         m_thread->start(QThread::LowPriority);
@@ -455,17 +476,39 @@ QString Library::exportFolder(const dl_camera &c, const dl_clip &first)
     return QDir().mkpath(d) ? d : place;
 }
 
+/* A file of its own, or the joined video. */
+JoinClip Library::source(const dl_camera &c, const dl_clip &clip)
+{
+    const bool inside = joined(c).contains(clip.start);
+    return JoinClip{ inside ? joinedFile(c, clip.start) : path(c, clip), clip, inside };
+}
+
+int Library::notInside(const dl_camera &c, const QVector<dl_clip> &clips)
+{
+    QHash<QString, std::shared_ptr<Mp4Parts>> videos;
+    const QSet<DWORD> inside = joined(c);
+    int n = 0;
+    for (const dl_clip &k : clips) {
+        if (!inside.contains(k.start)) continue;
+        const QString file = joinedFile(c, k.start);
+        std::shared_ptr<Mp4Parts> &p = videos[file];
+        if (!p) { p = std::make_shared<Mp4Parts>(); p->open(file); }
+        if (!p->has(k.start)) n++;
+    }
+    return n;
+}
+
 bool Library::exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder)
 {
     Offsets offsets = { -1, false, 0 };
     std::sort(clips.begin(), clips.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
-    if (!folder) for (const dl_clip &k : clips) if (!QDir::cleanPath(path(c, k)).compare(QDir::cleanPath(target), Qt::CaseInsensitive)) return false;
+    if (!folder) for (const dl_clip &k : clips) if (!QDir::cleanPath(source(c, k).file).compare(QDir::cleanPath(target), Qt::CaseInsensitive)) return false;
     forgetExport();
     for (int i = 0, end; i < clips.size(); i = end) {
         end = how.period == JoinLength ? clips.size() : groupEnd(clips, i, how, offsets);     /* the thread knows the real lengths */
         if (end - i < 2) { m_exportState.alone++; continue; }
         Export x = { c.did, {}, how.period == JoinLength ? int(LENGTH_MINUTES) : 0, folder ? target : QFileInfo(target).path(), folder ? QString() : target, fileId(c.did), false };
-        for (int k = i; k < end; k++) x.clips << JoinClip{ path(c, clips[k]), clips[k] };
+        for (int k = i; k < end; k++) x.clips << source(c, clips[k]);
         m_exports << x;
     }
     m_version++;

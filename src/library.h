@@ -37,7 +37,7 @@ struct CardClip { DWORD start; qint64 size; QString file; };
 struct Card { QString folder; QVector<CardClip> clips; int others; };   /* others: videos with names of another kind */
 enum CardOwner { CardUnknown, CardMatches, CardDiffers };
 
-struct JoinClip { QString file; dl_clip clip; };
+struct JoinClip { QString file; dl_clip clip; bool inside; };   /* inside: the file is a joined video that has the clip */
 class ImportThread;
 class JoinThread;
 
@@ -110,6 +110,7 @@ public:
     static JoinPlan exportPlan(QVector<dl_clip> clips, const JoinChoice &how, bool *known);     /* known: the lengths are, and so is the rest of the plan */
     QString exportFolder(const dl_camera &c, const dl_clip &first);     /* to begin with: that of the clip, or the next one if a numbered folder is full */
     static QString exportName(const dl_camera &c, const dl_clip &first, const dl_clip &last);
+    int notInside(const dl_camera &c, const QVector<dl_clip> &clips);   /* how many are only in a joined video that does not say where they are in it */
     static QString freeName(const QString &folder, const QString &name);     /* the same with a number, if there is such a video already */
     bool exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder);     /* target: a folder, or one file, which is replaced. false: it is one of the clips */
     struct ExportState { int videos = 0, alone = 0, error = 0; };   /* what came of it; error: of Windows */
@@ -164,6 +165,7 @@ private:
     QVector<Export> m_exports;                              /* the first one is being written; m_threadGroup is 0 meanwhile */
     ExportState m_exportState;
     void startExport();
+    JoinClip source(const dl_camera &c, const dl_clip &clip);
     bool collectExport();                                   /* false: not yet */
     QVector<Group> m_groups;
     QSet<ClipKey> m_joining;                                /* the clips of all groups */

@@ -151,6 +151,18 @@ Videos and folders are opened through the Windows Explorer of the desktop, so th
 
 The folder of a camera is `Name [model ID]` and is found by the ID, so a new name does not matter. A recording is named after its start in local time with the UTC offset, then the camera ID: `2026-12-05_07-00-00+0300-<ID>.mp4`.
 
+### Joined videos
+
+A joined video is a normal MP4 file with one index. At its end is a box of the type `uuid`, which players skip. It says where each recording is, so that a recording can be taken out again exactly as it was. All numbers are 32-bit big-endian.
+
+| Content | Size |
+|---|---|
+| ID of the box: `9d3e510c7a264b8fa164e2175bc038d4` | 16 bytes |
+| Version (1), number of recordings | 8 bytes |
+| For each recording: start (Unix time), size of its samples; then for the video and for the sound: number of samples, number of samples of silence added behind them, original length of the last sample | 32 bytes |
+
+A video that another program has changed usually loses this box. Its recordings can then only be joined again from files of their own.
+
 On the SD card of `chuangmi.camera.ipc019`, the only one examined, the recordings are in `MIJIA_RECORD_VIDEO\2026120507\00M00S_<Unix time>.mp4`. They have the same start and size as in the list and in a download.
 
 ### Building
