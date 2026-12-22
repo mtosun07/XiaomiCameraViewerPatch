@@ -240,7 +240,7 @@ struct Mp4Writer::Box {
     Table *table = nullptr;
     quint64 size() const
     {
-        quint64 n = 4 + quint64(content.size()) + (table ? quint64(table->file.size()) : 0);
+        quint64 n = 4 + quint64(content.size()) + (table ? table->bytes : 0);
         for (const Box &b : boxes) n += b.size();
         return n;
     }
@@ -250,7 +250,9 @@ struct Mp4Writer::Box {
         if (n > 0xFFFFFFFFu || f.write(be({ quint32(n) })) != 4 || f.write(content) != content.size()) return false;
         if (table) {
             if (!table->file.seek(0)) return false;
-            for (QByteArray a; !(a = table->file.read(1 << 20)).isEmpty(); ) if (stop || f.write(a) != a.size()) return false;
+            quint64 copied = 0;
+            for (QByteArray a; !(a = table->file.read(1 << 20)).isEmpty(); copied += quint64(a.size())) if (stop || f.write(a) != a.size()) return false;
+            if (copied != table->bytes) return false;
         }
         for (const Box &b : boxes) if (!b.write(f, stop)) return false;
         return true;
@@ -271,6 +273,7 @@ bool Mp4Writer::Table::put(std::initializer_list<quint32> values)
     }
     entries++;
     const QByteArray a = be(values);
+    bytes += quint64(a.size());
     return file.write(a) == a.size();
 }
 
@@ -302,7 +305,7 @@ bool Mp4Writer::full() const
 bool Mp4Writer::room(const Mp4File &f, qint64 largest) const
 {
     qint64 size = m_file.pos() + f.data.size() + (1 << 16);
-    for (const std::unique_ptr<Track> &t : m_tracks) for (const Table *x : { &t->sizes, &t->times, &t->chunks, &t->places, &t->keys }) size += x->file.size();
+    for (const std::unique_ptr<Track> &t : m_tracks) for (const Table *x : { &t->sizes, &t->times, &t->chunks, &t->places, &t->keys }) size += qint64(x->bytes);
     for (const Mp4Track &t : f.tracks) size += qint64(t.samples.size()) * 40;    /* at most, in the index */
     return size <= largest;
 }
@@ -426,6 +429,8 @@ bool Mp4Writer::finish(quint32 created, const std::atomic<bool> &stop)
         trak.boxes.push_back(std::move(mdia));
         moov.boxes.push_back(std::move(trak));
     }
+    /* the recordings are removed soon, so the index has to be complete: the drive of the temporary folder can be full */
+    for (const std::unique_ptr<Track> &t : m_tracks) for (Table *x : { &t->sizes, &t->times, &t->chunks, &t->places, &t->keys }) if (x->file.isOpen() && !x->file.flush()) return failed(x->file);
     const QByteArray data = be64(quint64(end - 28));
     if (!moov.write(m_file, stop) || !m_file.seek(36) || m_file.write(data) != data.size() || !m_file.flush()) return failed(m_file);
     if (_commit(m_file.handle())) { m_error = file_error(m_file); return false; }     /* the recordings are removed soon */

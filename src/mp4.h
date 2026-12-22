@@ -48,6 +48,7 @@ private:
     struct Table {                                              /* can get large, so it is not kept in memory */
         QTemporaryFile file;
         quint32 entries = 0;
+        quint64 bytes = 0;                                      /* that were given to the file; the last ones can fail to get there */
         bool put(std::initializer_list<quint32> values);
     };
     struct Track {

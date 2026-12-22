@@ -51,6 +51,7 @@
     "Failed: the camera did not answer": "失败：摄像机没有响应",
     "Failed: the camera did not send a video": "失败：摄像机未发送视频",
     "Failed: the file could not be written (%1)": "失败：无法写入文件（%1）",
+    "Failed: the recording is damaged on the card": "失败：存储卡上的录像已损坏",
     "Failed: the recording is too large": "失败：录像过大",
     "Failed: the transfer was interrupted": "失败：传输中断",
     "Folder": "文件夹",

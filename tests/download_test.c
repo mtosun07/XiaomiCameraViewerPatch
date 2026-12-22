@@ -60,11 +60,12 @@ static unsigned make_reply(unsigned size, BYTE seed)
 }
 
 /* ---- the disk ---- */
-static volatile LONG disk_full, disk_gone, disk_writes; static volatile LONGLONG disk_free = 1000000000;
+static volatile LONG disk_full, disk_gone, disk_hold, disk_writes; static volatile LONGLONG disk_free = 1000000000;
 static WCHAR disk_asked[MAX_PATH];
 BOOL dl_test_write(HANDLE f, const void *p, DWORD n, DWORD *done)
 {
     InterlockedIncrement(&disk_writes);
+    while (disk_hold) Sleep(5);
     if (disk_gone) { *done = 0; SetLastError(ERROR_DEV_NOT_EXIST); return FALSE; }
     if (disk_full) { *done = 0; SetLastError(ERROR_DISK_FULL); return FALSE; }
     return WriteFile(f, p, n, done, NULL);
@@ -322,6 +323,20 @@ static void test_full_disk(void)
     dl_move(a, in_dir(L"late.mp4")); CHECK(exists(L"moved.mp4"));
 }
 
+/* The folder is changed while a file is being written: it comes to the new place too, and is not said to be there before. */
+static void test_move_while_saving(void)
+{
+    LONG n = sent_n, w = disk_writes; unsigned a = add("four", BASE, L"before.mp4");
+    WAIT(sent_n == n + 1); disk_hold = 1; serve(n); WAIT(disk_writes == w + 1);
+    dl_move(a, in_dir(L"kept.mp4")); disk_hold = 0;
+    WAIT(sent_n == n + 2); CHECK(job(a).state == DL_ACTIVE && !exists(L"kept.mp4")); serve(n + 1);
+    WAIT(job(a).state == DL_DONE); CHECK(exists(L"kept.mp4"));
+    /* the old drive was full: the new one does not wait for it */
+    a = add("four", BASE + 60, L"full1.mp4"); WAIT(sent_n == n + 3); disk_hold = disk_full = 1; w = disk_writes; serve(n + 2); WAIT(disk_writes == w + 1);
+    dl_move(a, in_dir(L"full2.mp4")); disk_hold = 0; WAIT(job(a).state == DL_QUEUED || sent_n > n + 3); disk_full = 0; CHECK(!dl_paused());
+    WAIT(sent_n == n + 4); serve(n + 3); WAIT(job(a).state == DL_DONE); CHECK(exists(L"full2.mp4") && !exists(L"full1.mp4"));
+}
+
 /* The reply to a request that was given up must not be taken for the next clip. */
 static void test_late_reply(void)
 {
@@ -371,7 +386,7 @@ static void test_cut_short(void)
 {
     LONG n = sent_n; unsigned a = add("four", BASE, L"cut.mp4");
     WAIT(sent_n == n + 1); make_reply(5000, 24); put(reply + 4, 3000); push(sent[n].s, reply, 3012, 2048);
-    WAIT(job(a).state == DL_QUEUED && job(a).error == DL_E_INCOMPLETE); CHECK(!exists(L"cut.mp4"));
+    WAIT(job(a).state == DL_QUEUED && job(a).error == DL_E_DAMAGED); CHECK(!exists(L"cut.mp4"));
     WAIT(sent_n == n + 2); serve(n + 1); WAIT(job(a).state == DL_DONE);
 }
 
@@ -396,7 +411,7 @@ int main(int argc, char **argv)
     if (!dl_start(fake_send)) return 2;
     make_list();
     test_list(); test_download(); test_no_length(); test_first_word(); test_existing(); test_failures();
-    test_cancel(); test_connections(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_late_reply(); test_no_drive(); test_drops(); test_cut_short(); test_bad_lists();
+    test_cancel(); test_connections(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_move_while_saving(); test_late_reply(); test_no_drive(); test_drops(); test_cut_short(); test_bad_lists();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -22,7 +22,7 @@ qint64 Library::spareRoom = qint64(100) << 20;                  /* stays free on
 struct ImportFile { DWORD start; qint64 size; QString from, to; };
 
 /* Onto the disk, before the file gets its name. A file that cannot be opened for it, for example a read-only one, stays as it is. */
-static DWORD flushed(const QString &path)
+DWORD flushFile(const QString &path)
 {
     const HANDLE f = CreateFileW(LPCWSTR(nativePath(path).utf16()), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return 0;
@@ -47,7 +47,7 @@ protected:
         for (const ImportFile &f : files) {
             if (stop) return;
             const bool ok = copy(f);
-            if (stop) return;
+            if (stop && !ok) return;
             QMutexLocker l(&lock);
             if (error) return;
             done << qMakePair(f.start, ok);
@@ -60,7 +60,7 @@ private:
 
     bool copy(const ImportFile &f)
     {
-        const QString part = f.to + ".part";
+        const QString part = f.to + ".import";
         if (!mp4_whole(f.from)) {                               /* cut off by a power failure, for example */
             if (!QFile::exists(card)) end(-1);
             return false;
@@ -71,7 +71,7 @@ private:
         DWORD e = 0;
         if (!CopyFileExW(LPCWSTR(nativePath(f.from).utf16()), LPCWSTR(nativePath(part).utf16()), nullptr, nullptr, &stop, 0)) e = GetLastError();
         else if (QFileInfo(part).size() != f.size) e = ERROR_HANDLE_EOF;
-        else if ((e = flushed(part)) != 0) {}
+        else if ((e = flushFile(part)) != 0) {}
         else if (!MoveFileExW(LPCWSTR(nativePath(part).utf16()), LPCWSTR(nativePath(f.to).utf16()), 0)) e = GetLastError();
         if (!e) return true;
         QFile::remove(part);

@@ -46,7 +46,7 @@ static ULONGLONG free_space(const WCHAR *path)
 static int root_gone(const WCHAR *path)
 {
     WCHAR root[MAX_PATH];
-    unsigned n = 0, slashes = 0, want = path[0] == L'\\' ? 4 : 1;
+    unsigned n = 0, slashes = 0, want = !_wcsnicmp(path, L"\\\\?\\UNC\\", 8) ? 6 : path[0] == L'\\' ? 4 : 1;
     while (path[n] && n < MAX_PATH - 1 && slashes < want) { root[n] = path[n]; if (path[n++] == L'\\') slashes++; }
     root[n] = 0;
     return slashes == want && GetFileAttributesW(root) == INVALID_FILE_ATTRIBUTES && GetLastError() != ERROR_ACCESS_DENIED;
@@ -497,7 +497,7 @@ static void step(session_t *s)
         else if (s->too_large == 1) end_job(k, DL_FAILED, DL_E_TOO_LARGE, 0);
         else if (!whole || s->too_large) retry_job(k, DL_E_INCOMPLETE);
         else if (s->data.n < s->lead + 12 || memcmp(s->data.p + s->lead + 4, "ftyp", 4)) end_job(k, DL_FAILED, DL_E_REFUSED, 0);
-        else if (cut_short(s->data.p + s->lead, s->data.n - s->lead)) retry_job(k, DL_E_INCOMPLETE);
+        else if (cut_short(s->data.p + s->lead, s->data.n - s->lead)) retry_job(k, s->want ? DL_E_DAMAGED : DL_E_INCOMPLETE);
         else if ((path = _wcsdup(k->path)) == NULL) end_job(k, DL_FAILED, DL_E_DISK, ERROR_NOT_ENOUGH_MEMORY);
         else { saved = s->job; lead = s->lead; data = s->data; memset(&s->data, 0, sizeof s->data); }
         end_file(s);
@@ -529,7 +529,10 @@ out:
         EnterCriticalSection(&g_cs);
         k = find_job(saved);
         if (k && k->j.first == PREVIEW) pause = 0;
-        if (k) {
+        if (k && k->j.state == DL_ACTIVE && wcscmp(k->path, path)) {      /* it got another target meanwhile, see dl_move */
+            k->j.state = DL_QUEUED; k->j.received = 0; k->tries--; k->checked = 0; pause = 0;
+            changed();
+        } else if (k) {
             if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS) end_job(k, DL_SKIPPED, DL_OK, 0);
             else if (pause) {
                 if (k->j.state == DL_ACTIVE) { k->j.state = DL_QUEUED; k->j.received = 0; k->tries--; k->checked = 0; }

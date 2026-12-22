@@ -51,6 +51,7 @@
     "Failed: the camera did not answer": "Başarısız: kamera yanıt vermedi",
     "Failed: the camera did not send a video": "Başarısız: kamera video göndermedi",
     "Failed: the file could not be written (%1)": "Başarısız: dosya yazılamadı (%1)",
+    "Failed: the recording is damaged on the card": "Başarısız: kayıt karttaki hâliyle bozuk",
     "Failed: the recording is too large": "Başarısız: kayıt çok büyük",
     "Failed: the transfer was interrupted": "Başarısız: aktarım yarıda kesildi",
     "Folder": "Klasör",

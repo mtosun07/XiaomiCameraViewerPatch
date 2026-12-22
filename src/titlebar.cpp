@@ -42,7 +42,7 @@ bool titlebar_event(QObject *o, QEvent *e)
     if (e->type() == QEvent::MouseButtonRelease) {
         pressed.clear();
         QWidget *w = static_cast<QWidget *>(o);
-        if (m->button() == Qt::LeftButton && o->objectName() == QLatin1String("max_btn_") && w->parentWidget() && w->parentWidget()->parentWidget()) toScreen(w->parentWidget()->parentWidget(), m->globalPos());
+        if (m->button() == Qt::LeftButton && o->objectName() == QLatin1String("max_btn_") && w->parentWidget() && w->parentWidget()->parentWidget() && w->rect().contains(m->pos())) toScreen(w->parentWidget()->parentWidget(), m->globalPos());
         return false;
     }
     if (e->type() == QEvent::MouseMove && o != pressed) return false;

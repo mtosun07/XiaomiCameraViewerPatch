@@ -142,7 +142,7 @@ The module handles these mouse events before the app does, and presses the app's
 | `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
 | `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
-| `*.part`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
+| `*.part`, `*.import`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
 | `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved |
 
 The app runs as administrator, but the temporary folder and usually the folder of the recordings can be written to without these rights. The preview folder has a random name, and links in its place are not followed. In the folder of the recordings links are followed, because some people keep their videos on another drive that way.

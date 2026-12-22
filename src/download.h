@@ -31,6 +31,7 @@ typedef enum {
     DL_E_REFUSED,               /* the answer was not a video, e.g. the clip was overwritten */
     DL_E_INCOMPLETE,            /* the transfer stopped before the end */
     DL_E_TOO_LARGE,
+    DL_E_DAMAGED,               /* all of it came, but it ends inside one of its parts: the camera has no more of it */
     DL_E_DISK                   /* os_error has the Windows error code */
 } dl_error;
 
@@ -66,6 +67,9 @@ int      dl_paused(void);                                           /* 1: the di
 void     dl_cancel(unsigned id);                                    /* 0: all jobs */
 void     dl_forget(const char *did, DWORD start, unsigned before);  /* drops what is done up to that clip, with a smaller ID */
 LONG     dl_version(void);                                          /* changes when any of the above changes */
+
+/* There is nothing to be gained from asking again. */
+static __inline int dl_hopeless(dl_error e) { return e == DL_E_REFUSED || e == DL_E_TOO_LARGE || e == DL_E_DAMAGED; }
 
 /* What was written is on the disk afterwards. Drives that do not know the call are taken as they are. */
 static __inline DWORD dl_flush(HANDLE f)

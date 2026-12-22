@@ -70,7 +70,7 @@ void Library::retarget(bool active)
     for (const dl_job &j : m_jobs) if ((j.state == DL_QUEUED || (active && j.state == DL_ACTIVE)) && by_id.contains(j.did)) { jobs << j; m_targets.remove(ClipKey(j.did, j.clip.start)); }
     std::sort(jobs.begin(), jobs.end(), [](const dl_job &a, const dl_job &b) { return a.id < b.id; });
     m_saved.clear();
-    for (const dl_job &j : jobs) dl_move(j.id, reinterpret_cast<const WCHAR *>(QDir::toNativeSeparators(target(by_id[j.did], j.clip)).utf16()));
+    for (const dl_job &j : jobs) dl_move(j.id, reinterpret_cast<const WCHAR *>(nativePath(target(by_id[j.did], j.clip)).utf16()));
 }
 
 QString Library::cameraName(const dl_camera &c)
@@ -387,7 +387,7 @@ static bool fromPreview(const dl_camera &c, const dl_clip &clip, const QString &
     const QString have = previewPath(c, clip), part = file + ".copy";
     if (!QFile::exists(have) || QFile::exists(file) || !QDir().mkpath(QFileInfo(file).path())) return false;
     QFile::remove(part);
-    if (QFile::copy(have, part) && QFile::rename(part, file)) return true;
+    if (QFile::copy(have, part) && !flushFile(part) && QFile::rename(part, file)) return true;
     QFile::remove(part);
     return false;
 }
@@ -397,8 +397,8 @@ bool Library::add(const dl_camera &c, const dl_clip &clip, bool first)
     const ClipKey k(c.did, clip.start);
     QHash<ClipKey, dl_job>::const_iterator i = m_jobs.constFind(k);
     if (i != m_jobs.constEnd() && (i->state == DL_QUEUED || i->state == DL_ACTIVE)) return false;
-    const QString file = QDir::toNativeSeparators(target(c, clip));
-    if (fromPreview(c, clip, file)) { m_saved[c.did].insert(clip.start); m_alone[c.did].insert(clip.start, m_targets.take(k)); return false; }
+    const QString place = target(c, clip), file = nativePath(place);
+    if (fromPreview(c, clip, place)) { m_saved[c.did].insert(clip.start); m_alone[c.did].insert(clip.start, m_targets.take(k)); return false; }
     dl_job j = {};
     j.id = dl_add(c.did, clip, reinterpret_cast<const WCHAR *>(file.utf16()), first);
     if (!j.id) return false;
@@ -607,7 +607,7 @@ DWORD Library::handled(const dl_camera &c, const QVector<dl_clip> &clips)
         if (clip.start <= t) continue;
         const dl_job j = m_jobs.value(ClipKey(c.did, clip.start), dl_job());
         const bool over = leftOut(c.did).contains(clip.start) || m_joined.value(c.did).contains(clip.start) || (j.id && (j.state == DL_DONE || j.state == DL_SKIPPED || j.state == DL_CANCELLED
-                                   || (j.state == DL_FAILED && (j.error == DL_E_REFUSED || j.error == DL_E_TOO_LARGE))));
+                                   || (j.state == DL_FAILED && dl_hopeless(j.error))));
         if (!over) break;
         t = clip.start;
     }
@@ -655,7 +655,7 @@ int Library::autoStep(const QDateTime &now)
             if (leftOut(c.did).contains(clip.start)) continue;
             const dl_job j = m_jobs.value(k, dl_job());
             if (j.id) {                                        /* only what failed for now is added again, after a while */
-                if (j.state != DL_FAILED || j.error == DL_E_REFUSED || j.error == DL_E_TOO_LARGE) continue;
+                if (j.state != DL_FAILED || dl_hopeless(j.error)) continue;
                 QDateTime &t = m_retry[k];
                 if (!t.isValid()) t = now.addSecs(RETRY_SECONDS);
                 if (now < t) continue;

@@ -400,7 +400,8 @@ int main(int argc, char **argv)
         const QStringList taken = QDir(camera_folder).entryList({ "*.mp4" }, QDir::Files); CHECK(taken.size() == 1 && QFile::copy(camera_folder + '/' + taken.value(0), folder + '/' + taken.value(0)));      /* a video of these recordings, with the name that would be offered */
         QString begin, offered; const QString chosen = dir + "/chosen.mp4";
         QTimer::singleShot(100, [&] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { begin = f->directory().path(); QLineEdit *n = f->findChild<QLineEdit *>("fileNameEdit"); offered = n->text(); n->setText(chosen); QMetaObject::invokeMethod(f, "accept"); } });
-        go->click(); CHECK(begin == folder && offered == QString(taken.value(0)).replace(".mp4", " (2).mp4") && QFile::remove(folder + '/' + taken.value(0)));
+        const QString current = QDir::currentPath(); go->click(); w->hide(); CHECK(QDir::currentPath() == current && begin == folder && offered == QString(taken.value(0)).replace(".mp4", " (2).mp4") && QFile::remove(folder + '/' + taken.value(0)));
+        CHECK(wait([&] { return QFile::exists(chosen); })); wait([] { return false; }, 2500); w->show(); views->setCurrentRow(6);     /* what came of it is said when the window is open again */
         CHECK(wait([&] { return QFile::exists(chosen) && now->text().contains(QString::fromUtf8("Yaz\xC4\xB1lan birle\xC5\x9Fik video: 1")); }) && text(60, 3) == saved_text && text(61, 3) == saved_text);
         pick(61); w->grab().save(dir + "/window-joined.png");
         join->setCurrentIndex(0); emit join->activated(0);

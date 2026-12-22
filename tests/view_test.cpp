@@ -173,6 +173,8 @@ static void titleBar()
     /* the corner is off the screen that has the pointer: it goes there first, for the button too */
     w.move(-30, -5); twice({ 200, 10 }); up({ 200, 10 }); CHECK(b->restore->isVisible() && b->normal == QRect(0, 0, 400, 300)); b->restore->click();
     w.move(-30, 50); { const QPoint p = b->max->mapToGlobal(QPoint(10, 10)); send(b->max, QEvent::MouseButtonPress, p); send(b->max, QEvent::MouseButtonRelease, p); } CHECK(b->restore->isVisible() && b->normal == QRect(0, 50, 400, 300));
+    b->restore->click(); w.move(-30, 50); send(b->max, QEvent::MouseButtonPress, b->max->mapToGlobal(QPoint(10, 10))); send(b->max, QEvent::MouseButtonRelease, { 600, 400 }); CHECK(b->max->isVisible() && w.pos() == QPoint(-30, 50));     /* the click was given up */
+    b->max->click();
     /* a maximized window is dragged by its title: a click does nothing; then it is below the pointer at the same part of its width, and follows */
     send(b->title, QEvent::MouseButtonPress, { 80, 10 }); send(b->title, QEvent::MouseMove, { 81, 11 }); CHECK(b->restore->isVisible() && w.width() == 800); send(b->title, QEvent::MouseButtonRelease, { 81, 11 });
     send(b, QEvent::MouseMove, { 200, 200 }); CHECK(b->restore->isVisible());

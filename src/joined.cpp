@@ -320,6 +320,7 @@ bool Library::lookAtGroup(Group &g, const dl_camera &c, const QDateTime &now)
     if (!std::is_sorted(g.clips.cbegin(), g.clips.cend(), earlier)) std::sort(g.clips.begin(), g.clips.end(), earlier);
     for (Member &m : g.clips) {
         const dl_job j = m_jobs.value(ClipKey(g.did, m.clip.start), dl_job());
+        if (j.id && j.state == DL_SKIPPED) m.own = false;       /* the file was there already, although nobody knew: the drive was away, for example */
         if (joined.contains(m.clip.start)) {                    /* done: only what was downloaded for it goes */
             const QString file = path(c, m.clip), video = joined[m.clip.start];
             if (m.own && !videos.contains(video)) videos[video] = QFile::exists(joinedFile(c, m.clip.start));
@@ -343,7 +344,7 @@ bool Library::lookAtGroup(Group &g, const dl_camera &c, const QDateTime &now)
                 m_version++;
                 return false;
             }
-            if (j.id && j.state != DL_QUEUED && j.state != DL_ACTIVE && (j.state != DL_FAILED || j.error == DL_E_REFUSED || j.error == DL_E_TOO_LARGE)) continue;
+            if (j.id && j.state != DL_QUEUED && j.state != DL_ACTIVE && (j.state != DL_FAILED || dl_hopeless(j.error))) continue;
             if (!j.id || j.state == DL_FAILED) {
                 if (j.id && !m.again.isValid()) m.again = now.addSecs(AGAIN_SECONDS);
                 else if (!j.id || now >= m.again) {
@@ -500,7 +501,17 @@ bool Library::collectExport()
         const QString base = videoName(v.clips.first(), v.clips.last(), x.id);
         QString name = x.file;
         if (name.isEmpty()) name = x.folder + '/' + freeName(x.folder, base + ".mp4");
-        if (!MoveFileExW(LPCWSTR(nativePath(v.part).utf16()), LPCWSTR(nativePath(name).utf16()), x.file.isEmpty() ? 0 : MOVEFILE_REPLACE_EXISTING)) {
+        /* A video of that name can have been here before. What the list says of it is not true for this one. */
+        int unlisted = 0;
+        QFile list(x.folder + "/joined.txt");
+        if (list.exists() && !m_thread->moves) {
+            const QByteArray line = '\n' + QFileInfo(name).fileName().toUtf8() + "|\n";
+            if (!list.open(QIODevice::Append) || list.write(line) != line.size() || !list.flush()) unlisted = file_error(list);
+            list.close();
+            m_saved.remove(x.did);
+        }
+        if (unlisted) { m_thread->error = unlisted; QFile::remove(v.part); }
+        else if (!MoveFileExW(LPCWSTR(nativePath(v.part).utf16()), LPCWSTR(nativePath(name).utf16()), x.file.isEmpty() ? 0 : MOVEFILE_REPLACE_EXISTING)) {
             const DWORD e = GetLastError();
             if ((e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION || e == ERROR_ACCESS_DENIED) && ++m_thread->moves < MOVES) return false;
             m_thread->error = int(e);

@@ -15,6 +15,7 @@
 QSettings &settings();
 QString offsetText(const QDateTime &t);                     /* from UTC: "+0300" */
 QString fileId(const QByteArray &did);                      /* the camera ID at the end of file names */
+DWORD flushFile(const QString &path);                       /* onto the disk; an error of Windows, or 0 */
 int fatEntries(const QString &name);                        /* that a file takes in a folder of a FAT drive */
 QString nativePath(const QString &path);                    /* for functions of Windows, also when it is long */
 

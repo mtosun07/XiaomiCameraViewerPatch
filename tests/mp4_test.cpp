@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <cstdio>
+#include <windows.h>
+#undef small
 
 static int fails, checks;
 #define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
@@ -110,6 +112,14 @@ int main(int argc, char **argv)
         const auto whole = [&](const QByteArray &d) { QFile f(out); if (f.open(QIODevice::WriteOnly)) f.write(d); f.close(); return mp4_whole(out); };
         QByteArray cut = plainMp4(1); cut.chop(1); QByteArray many = plainMp4(1); for (int i = 0; i < 200000; i++) many += n4({ 8 }) + "free";
         CHECK(whole(plainMp4(1)) && whole(fragmentMp4(1)) && !whole(cut) && !whole(QByteArray()) && !whole(box("ftyp", "mp42")) && !whole("x" + plainMp4(1)) && !whole(many));
+    }
+
+    /* the index cannot be written, as when the drive of the temporary folder is full: that is an error, and no video */
+    {
+        Mp4Writer w; CHECK(w.open(out) && w.add(p, go_on) && w.add(two, go_on)); QVector<HANDLE> locks; const QDir temp(QDir::tempPath());
+        for (const QString &n : temp.entryList({ "XiaomiCameraViewerPatch-*.tmp" })) { const HANDLE h = CreateFileW(LPCWSTR(QDir::toNativeSeparators(temp.filePath(n)).utf16()), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h != INVALID_HANDLE_VALUE && LockFile(h, 0, 0, 0, 1)) locks << h; }
+        CHECK(!locks.isEmpty()); w.room(p, 1 << 30); const bool done = w.finish(1, go_on); CHECK(!done && w.error());
+        for (HANDLE h : locks) CloseHandle(h);
     }
 
     /* stopped, or not writable */

@@ -102,6 +102,7 @@ static void queueing()
     const dl_clip k = { 1790000000, 60 };
     CHECK(l.add(c, k) && !l.add(c, k) && queue.size() == 1);
     CHECK(paths[0].endsWith(".mp4") && !paths[0].contains('/'));
+    { const QString was = l.folder(); restart(); Library m; m.setFolder("C:/" + QString(200, 'd')); m.add(c, k); CHECK(paths[0].startsWith("\\\\?\\C:\\")); m.cancelAll(); restart(); m.setFolder(was); l.refreshJobs(); l.add(c, k); }     /* longer than Windows allows otherwise */
     finish(DL_FAILED, DL_E_NO_REPLY); l.refreshJobs();
     CHECK(l.add(c, k) && queue.size() == 2);               /* a failed one can be asked for again */
     CHECK(!l.inBatch(queue[0]) && l.inBatch(queue[1]));    /* ... and counts from there */
@@ -163,7 +164,7 @@ static void automatic()
     CHECK(forgotten.size() == 1 && forgotten[0] == qMakePair(QByteArray("a1"), DWORD(now + 10)) && forgot_before == queue[0].id);   /* of a2 nothing is known */
     CHECK(l.autoStep(at(now + 2069)) == 0 && l.autoStep(at(now + 2070)) == 1 && queue.last().clip.start == now + 70 && l.autoStep(at(now + 2080)) == 0);   /* tried again after half an hour */
     restart(); CHECK(l.autoStep(at(now + 280)) == 1);      /* tried again after a restart */
-    finish(DL_FAILED, DL_E_REFUSED); l.autoStep(at(now + 290));
+    finish(DL_FAILED, DL_E_DAMAGED); l.autoStep(at(now + 290));
     restart(); CHECK(l.autoStep(at(now + 300)) == 0);      /* but not if the camera does not have it */
 
     l.setAuto(AutoAlways, QTime(3, 0), true);              /* now the older ones too */
@@ -409,6 +410,8 @@ static void joinsInTrouble(const QString &dir)
     restart(); l.join(c, { clip(10), clip(11), clip(12) }, day); l.keepAlone({ ClipKey("j2", h + 660) }); arrive(); step(l, t);
     CHECK(l.joinState().waiting == 0 && videos(d).contains(stamp(h + 660)) && !videos(d).contains(stamp(h + 600)) && pictures(l.joinedFile(c, h + 660)) == 120);
 
+    /* one was there all the time, but the drive was away when the library looked: it is not removed */
+    restart(); l.join(c, { clip(15), clip(16) }, day); put(l.path(c, clip(15)), 15); queue[0].state = DL_SKIPPED; arrive(); CHECK(step(l, t) && videos(d).contains(stamp(h + 900)) && !videos(d).contains(stamp(h + 960)));
     /* a clip that is in use: not left out, but later */
     restart(); l.join(c, { clip(20), clip(21), clip(22) }, day); arrive(); HANDLE x = open(paths[1], 0); CHECK(x != INVALID_HANDLE_VALUE && step(l, t)); CloseHandle(x);
     CHECK(l.joinState().waiting == 1 && l.joinState().error && videos(d).filter(".part").isEmpty() && videos(d).contains(stamp(h + 1200)));
@@ -714,6 +717,9 @@ static void exports(const QString &dir)
     { QFile f(out + "/mine.mp4"); f.open(QIODevice::WriteOnly); f.write("old"); }
     CHECK(l.exportJoined(c, { clip(2), clip(0), clip(1) }, whole_one, out + "/mine.mp4", false) && l.joinState().exports == 1 && all(l) && pictures(out + "/mine.mp4") == 120 && list(out).size() == 1);
     CHECK(videos(d) == before && l.exportState().videos == 1 && !l.exportState().alone && !l.exportState().error && !QFile::exists(QFileInfo(l.path(c, clip(0))).path() + "/../joined.txt") && l.joined(c).isEmpty());
+    /* a video of the same name was here before, with other recordings: they are not in the new one */
+    { const QString in = QFileInfo(l.path(c, clip(0))).path() + "/..", name = Library::exportName(c, clip(0), clip(2)); { QFile f(in + "/joined.txt"); f.open(QIODevice::WriteOnly); f.write(name.toUtf8() + "|" + QByteArray::number(uint(h)) + " " + QByteArray::number(uint(h + 999)) + "\n"); }
+      CHECK(l.exportJoined(c, { clip(0), clip(2) }, whole_one, QDir::cleanPath(in + "/" + name), false) && all(l) && l.exportState().videos == 1); l.lookAgain(); CHECK(QFile::exists(in + "/" + name) && !l.saved(c).contains(h + 999) && l.joined(c).isEmpty()); QFile::remove(in + "/" + name); QFile::remove(in + "/joined.txt"); l.lookAgain(); }
     /* never over one of the recordings, however it is written */
     CHECK(!l.exportJoined(c, { clip(0), clip(1) }, whole_one, l.path(c, clip(1)).toUpper(), false) && !l.joinState().exports && pictures(l.path(c, clip(1))) == 40);
     /* again, by the hour, into a folder: names of their own, also when they are taken; a length that is not known comes from the file */

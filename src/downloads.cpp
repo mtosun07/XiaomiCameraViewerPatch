@@ -122,6 +122,9 @@ private:
 
 /* ---- the window ---- */
 
+/* The app looks for files of its own in the current folder, which a file dialog of Windows can change. */
+struct SameFolder { const QString was = QDir::currentPath(); ~SameFolder() { QDir::setCurrent(was); } };
+
 class Window : public QDialog {
 public:
     Window() : QDialog(nullptr, Qt::Window | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint)
@@ -270,6 +273,7 @@ public:
         connect(m_download, &QPushButton::clicked, this, [this] { download(); });
         connect(m_cancel, &QPushButton::clicked, this, [this] { g_library->cancelAll(); refresh(); });
         connect(m_change, &QPushButton::clicked, this, [this] {
+            const SameFolder same;
             const QString d = QFileDialog::getExistingDirectory(this, T("Folder"), g_library->folder());
             if (d.isEmpty()) return;
             g_library->setFolder(d);
@@ -303,7 +307,7 @@ public:
 protected:
     void changeEvent(QEvent *e) override
     {
-        if (e->type() == QEvent::LanguageChange) { texts(); rebuild(); }
+        if (e->type() == QEvent::LanguageChange) { texts(); if (isVisible()) rebuild(); }
         QDialog::changeEvent(e);
     }
     bool eventFilter(QObject *o, QEvent *e) override
@@ -316,7 +320,19 @@ protected:
         if (e->spontaneous()) m_preview->pause(); else closePreview();
         QDialog::hideEvent(e);
     }
-    void showEvent(QShowEvent *e) override { g_library->lookAgain(); m_notDeleted = false; if (m_importSeen) g_library->forgetImport(); g_library->forgetExport(); m_did.clear(); m_list = 0; refresh(); QDialog::showEvent(e); }
+    void showEvent(QShowEvent *e) override
+    {
+        if (!e->spontaneous()) {                            /* not when it was only minimized */
+            g_library->lookAgain();
+            m_notDeleted = false;
+            if (m_importSeen) g_library->forgetImport();
+            if (m_exportSeen) g_library->forgetExport();
+            m_did.clear();
+            m_list = 0;
+            refresh();
+        }
+        QDialog::showEvent(e);
+    }
 
 private:
     /* The entries on the left: the queue, all recordings, and one for each day. */
@@ -422,6 +438,7 @@ private:
         const QVector<dl_camera> cams = cameras();
         const dl_camera *c = current(cams);
         if (!c || g_library->importState().running) return;
+        const SameFolder same;
         const QStringList drives = Library::cardDrives();
         const QString from = drives.size() == 1 ? drives[0] : QFileDialog::getExistingDirectory(this, T("Import from card..."), drives.value(0));
         if (from.isEmpty()) return;
@@ -754,6 +771,7 @@ private:
 
     void exportJoined(const dl_camera &c, const QVector<dl_clip> &clips, const JoinChoice &how)
     {
+        const SameFolder same;
         bool known;
         const JoinPlan plan = Library::exportPlan(clips, how, &known);
         const auto range = std::minmax_element(clips.cbegin(), clips.cend(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
@@ -812,7 +830,7 @@ private:
         m.exec();
     }
 
-    void activate(const Row &r)
+    void activate(const Row r)                              /* a copy: the rows can be replaced meanwhile */
     {
         for (const dl_camera &c : cameras()) {
             if (r.did != c.did) continue;
@@ -821,6 +839,7 @@ private:
             if (!file.isEmpty() && QFile::exists(file)) { m_preview->pause(); show(file); }
             else if (have(r)) { g_library->lookAgain(); rebuild(); }    /* moved or deleted since */
             else if (!coming(r)) download(QVector<Row>() << r);
+            return;
         }
     }
 
@@ -1020,6 +1039,7 @@ private:
         case DL_E_NO_REPLY:   return T("Failed: the camera did not answer");
         case DL_E_REFUSED:    return T("Failed: the camera did not send a video");
         case DL_E_INCOMPLETE: return T("Failed: the transfer was interrupted");
+        case DL_E_DAMAGED:    return T("Failed: the recording is damaged on the card");
         case DL_E_TOO_LARGE:  return T("Failed: the recording is too large");
         default:              return T("Failed: the file could not be written (%1)").arg(reason(int(j.os_error)));
         }
@@ -1085,6 +1105,7 @@ private:
         if (join.percent >= 0) lines << T("Joining: %1").arg(QString("%1, %2 - %3  -  %4%").arg(m_names.value(join.did), at(join.first).toString("yyyy-MM-dd HH:mm"), at(join.last).toString(at(join.first).date() == at(join.last).date() ? "HH:mm" : "yyyy-MM-dd HH:mm")).arg(join.percent));
         if (join.waiting) lines << T("Videos to be joined once their clips are here: %1").arg(join.waiting);
         const Library::ExportState &written = g_library->exportState();
+        m_exportSeen = isVisible() && !join.exports;
         if (join.exports > 1) lines << T("Videos that are still to be written: %1").arg(join.exports - 1);
         if (written.videos && !join.exports) lines << T("Joined videos written: %1").arg(written.videos) + (written.alone ? "  -  " + T("Kept as separate clips: %1").arg(written.alone) : QString());
         const Library::ImportState &import = g_library->importState();
@@ -1163,6 +1184,7 @@ private:
     LONG m_version = -1;
     int m_imported = 0;
     bool m_importSeen = false;                              /* what came of the import has been shown */
+    bool m_exportSeen = false;                              /* the same for the joined videos in a chosen place */
     bool m_building = false;
     QStringList m_ids;
     QHash<QByteArray, QString> m_names;
