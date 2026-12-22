@@ -34,8 +34,10 @@ int dl_test_gone(const WCHAR *path);
 #define write_file(f, p, n, done) dl_test_write(f, p, n, done)
 #define free_space dl_test_free
 #define root_gone dl_test_gone
+#define flush_file(f) 0                     /* a slow disk would take longer than the short times of the tests */
 #else
 #define write_file(f, p, n, done) WriteFile(f, p, n, done, NULL)
+#define flush_file(f) dl_flush(f)
 static ULONGLONG free_space(const WCHAR *path)
 {
     WCHAR root[MAX_PATH];
@@ -356,7 +358,7 @@ static DWORD save(WCHAR *path, const BYTE *p, unsigned n)
     if (f == INVALID_HANDLE_VALUE) { e = GetLastError(); free(part); return e; }
     if (!write_file(f, p, n, &done)) e = GetLastError();
     else if (done != n) e = ERROR_DISK_FULL;
-    else e = dl_flush(f);
+    else e = flush_file(f);
     CloseHandle(f);
     if (!e && !MoveFileExW(part, path, 0)) e = GetLastError();
     if (e) DeleteFileW(part);

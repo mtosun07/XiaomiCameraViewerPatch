@@ -44,7 +44,7 @@ $env:PATH = "$QtDir\bin;$env:PATH"
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QT_QPA_FONTDIR = "$env:windir\Fonts"
 $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$QtDir\plugins\platforms"
-$results = 'core', 'mp4', 'library', 'connect', 'view', 'app' | ForEach-Object -Parallel {
+$run = {
     $d = "$using:WorkDir\$_"
     Set-Location $d
     $out = @(& cmd.exe /c '.\b.cmd' 2>&1)
@@ -54,5 +54,8 @@ $results = 'core', 'mp4', 'library', 'connect', 'view', 'app' | ForEach-Object -
     if (-not $p.WaitForExit(240000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
     [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
 }
+$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app'
+$results = @($groups | Where-Object { $_ -ne 'core' } | ForEach-Object -Parallel $run)
+$results += @($groups | Where-Object { $_ -eq 'core' } | ForEach-Object -Parallel $run)      # alone: its times are very short
 $results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }
 if ($results.Code -ne 0) { exit 1 }
