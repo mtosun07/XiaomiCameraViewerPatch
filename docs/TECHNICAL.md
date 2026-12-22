@@ -112,6 +112,8 @@ According to measurements by other projects, `isa.camera.hlc8a` sends no video f
 
 At startup the app looks for unexpected `.exe` and `.dll` files in its folder. The patch does not change this check. The check does not verify the hash or signature of the main EXE, but an extra `.exe` file would trigger a warning. That is why the backup ends in `.orig`.
 
+The app also compares the MD5 of the files it ships with against a table in the EXE. The table starts at `0xC60E00` and has 487 entries of 24 bytes: pointers to the relative path, the file name and the MD5 string, then three more values. The MD5 of the main EXE is empty in this table, which is why the patched EXE passes. Other files in the table, such as `libmiss.dll`, cannot be replaced without a warning.
+
 ## SHA-256 hashes
 
 | File | SHA-256 |
