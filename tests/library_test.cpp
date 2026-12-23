@@ -771,6 +771,33 @@ static void exports(const QString &dir)
     restart();
 }
 
+/* Which recordings belong to a range of hours. In a time zone where the clocks are changed, whatever that of this computer is. */
+static void hours()
+{
+    const QByteArray zone = qgetenv("TZ"); qputenv("TZ", "EST5EDT"); _tzset();
+    const auto local = [](int month, int day, int h, int m, int s) { return DWORD(QDateTime(QDate(2026, month, day), QTime(h, m, s)).toSecsSinceEpoch()); };
+    const auto in = [](DWORD start, DWORD seconds, const QTime &a, const QTime &b) { Library::Offsets o = { -1, false, 0 }; return Library::inHours({ start, seconds }, a, b, o); };
+    const QTime a(14, 10), b(14, 40), late(23, 50), early(0, 10);
+    /* what is still being recorded at the beginning belongs to it; what only touches it does not */
+    CHECK(in(local(12, 5, 14, 9, 30), 60, a, b) && in(local(12, 5, 14, 9, 1), 60, a, b) && !in(local(12, 5, 14, 9, 0), 60, a, b));
+    CHECK(in(local(12, 5, 14, 10, 0), 60, a, b) && in(local(12, 5, 14, 39, 59), 60, a, b) && !in(local(12, 5, 14, 40, 0), 60, a, b) && !in(local(12, 5, 2, 20, 0), 60, a, b));
+    CHECK(in(local(7, 5, 14, 20, 0), 60, a, b) && !in(local(7, 5, 13, 20, 0), 60, a, b) && !in(local(7, 5, 15, 20, 0), 60, a, b));      /* in summer too */
+    /* longer than the range */
+    CHECK(in(local(12, 5, 14, 9, 0), 250, a, QTime(14, 11)) && in(local(12, 5, 14, 9, 0), 61, a, a) && in(local(12, 5, 14, 10, 0), 60, a, a) && !in(local(12, 5, 14, 11, 0), 60, a, a));
+    /* of unknown length: only the start counts */
+    CHECK(in(local(12, 5, 14, 10, 0), 0, a, b) && !in(local(12, 5, 14, 9, 59), 0, a, b) && !in(local(12, 5, 14, 40, 0), 0, a, b));
+    /* over midnight */
+    CHECK(in(local(12, 5, 23, 49, 30), 60, late, early) && in(local(12, 5, 23, 59, 30), 60, late, early) && in(local(12, 5, 0, 9, 59), 60, late, early) && !in(local(12, 5, 0, 10, 0), 60, late, early) && !in(local(12, 5, 12, 0, 0), 60, late, early));
+    CHECK(in(local(12, 5, 23, 55, 0), 60, late, QTime(0, 0)) && !in(local(12, 5, 0, 0, 0), 60, late, QTime(0, 0)) && in(local(12, 5, 23, 59, 30), 60, QTime(0, 0), early));
+    /* 8 March: 01:59:59 is followed by 03:00:00. 1 November: 01:00 to 02:00 comes twice, and both belong to the range */
+    const DWORD spring = local(3, 8, 1, 59, 59) + 1, autumn = local(11, 1, 2, 0, 0); CHECK(at(spring).time() == QTime(3, 0) && at(autumn - 7200).time() == QTime(1, 0) && at(autumn - 3600).time() == QTime(1, 0));
+    CHECK(in(spring + 600, 60, QTime(3, 5), QTime(3, 20)) && !in(spring + 600, 60, QTime(2, 5), QTime(2, 20)) && !in(spring - 3000, 60, QTime(3, 5), QTime(3, 20)) && in(spring - 30, 60, QTime(3, 0), QTime(3, 20)));
+    CHECK(in(autumn - 7200 + 600, 60, QTime(1, 5), QTime(1, 20)) && in(autumn - 3600 + 600, 60, QTime(1, 5), QTime(1, 20)) && !in(autumn + 600, 60, QTime(1, 5), QTime(1, 20)) && in(autumn + 600, 60, QTime(2, 5), QTime(2, 20)));
+    /* a list of many: the days in between do not disturb each other */
+    { Library::Offsets o = { -1, false, 0 }; int n = 0; QElapsedTimer time; time.start(); for (int i = 15000; i > 0; i--) n += Library::inHours({ autumn + 86400 * 3 - DWORD(i) * 60, 60 }, a, b, o); CHECK(n == 10 * 30 && time.elapsed() < 500); }
+    if (zone.isEmpty()) qunsetenv("TZ"); else qputenv("TZ", zone); _tzset();
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -778,6 +805,7 @@ int main(int argc, char **argv)
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
+    hours();                                                    /* first: the C library keeps the difference of the summer time that it has found before */
     names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); joinsAlone(dir); exports(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

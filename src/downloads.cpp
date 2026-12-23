@@ -179,6 +179,12 @@ public:
         row->addWidget(m_all = new QPushButton);
         row->addWidget(m_new = new QPushButton);
         row->addWidget(m_none = new QPushButton);
+        row->addSpacing(16);
+        row->addWidget(m_rangeLabel = new QLabel);
+        row->addWidget(m_from = new QTimeEdit(QTime(12, 0)));
+        row->addWidget(new QLabel(QString(QChar(0x2013))));
+        row->addWidget(m_to = new QTimeEdit(QTime(13, 0)));
+        row->addWidget(m_range = new QPushButton);
         row->addStretch();
         row->addWidget(m_delete = new QPushButton);
         row->addSpacing(16);
@@ -251,7 +257,10 @@ public:
         for (QComboBox *b : { m_join, m_autoJoin, m_folders }) b->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         m_mode->addItems(QStringList() << "" << "" << "");
         m_mode->setCurrentIndex(g_library->autoMode());
-        m_time->setDisplayFormat("HH:mm");
+        m_from->setObjectName("range_from");
+        m_to->setObjectName("range_to");
+        m_range->setObjectName("range");
+        for (QTimeEdit *t : { m_time, m_from, m_to }) t->setDisplayFormat("HH:mm");
         m_time->setTime(g_library->autoTime());
         m_older->setChecked(g_library->autoOlder());
         m_autoOpen->setChecked(g_library->autoOpen());
@@ -269,6 +278,11 @@ public:
         connect(m_awake, &QCheckBox::clicked, this, [](bool on) { g_library->setKeepAwake(on); });
         connect(m_all, &QPushButton::clicked, this, [this] { m_table->setFocus(); m_table->selectAll(); });
         connect(m_new, &QPushButton::clicked, this, [this] { m_table->setFocus(); select([this](const Row &r) { return !have(r); }); });
+        connect(m_range, &QPushButton::clicked, this, [this] {
+            Library::Offsets offsets = { -1, false, 0 };
+            m_table->setFocus();
+            select([&](const Row &r) { return Library::inHours(r.clip, m_from->time(), m_to->time(), offsets); });
+        });
         connect(m_none, &QPushButton::clicked, this, [this] { m_table->clearSelection(); });
         connect(m_download, &QPushButton::clicked, this, [this] { download(); });
         connect(m_cancel, &QPushButton::clicked, this, [this] { g_library->cancelAll(); refresh(); });
@@ -348,6 +362,8 @@ private:
         m_all->setText(T("Select all"));
         m_new->setText(T("Select not downloaded"));
         m_none->setText(T("Clear selection"));
+        m_rangeLabel->setText(T("Time range"));
+        m_range->setText(T("Select"));
         m_cancel->setText(T("Cancel all"));
         m_cancelSome->setText(T("Cancel selected"));
         m_retry->setText(T("Retry failed"));
@@ -721,7 +737,7 @@ private:
         m_download->setText(only_join ? T("Join (%1)").arg(plan.clips) : n ? T("Download (%1)").arg(n) : T("Download"));
         m_download->setEnabled(n || only_join);
         m_join->setEnabled(!queue);
-        for (QPushButton *b : { m_all, m_new }) b->setEnabled(!queue && !m_model->rows().isEmpty());
+        for (QWidget *w : { static_cast<QWidget *>(m_all), static_cast<QWidget *>(m_new), static_cast<QWidget *>(m_from), static_cast<QWidget *>(m_to), static_cast<QWidget *>(m_range) }) w->setEnabled(!queue && !m_model->rows().isEmpty());
         m_none->setEnabled(m_table->selectionModel()->hasSelection());
     }
 
@@ -1195,16 +1211,16 @@ private:
 
     static QString count(int n, int of) { return T("%1 of %2 downloaded").arg(n).arg(of); }
 
-    QLabel *m_cameraLabel, *m_selectHint, *m_folderLabel, *m_autoLabel, *m_hint, *m_now, *m_error, *m_joinLabel, *m_autoJoinLabel, *m_plan;
+    QLabel *m_cameraLabel, *m_selectHint, *m_folderLabel, *m_autoLabel, *m_hint, *m_now, *m_error, *m_joinLabel, *m_autoJoinLabel, *m_plan, *m_rangeLabel;
     QLineEdit *m_folder;
     QComboBox *m_mode, *m_join, *m_autoJoin, *m_folders;
     QListWidget *m_camera, *m_views;
     QTreeView *m_table;
     Clips *m_model;
     Preview *m_preview;
-    QPushButton *m_all, *m_new, *m_none, *m_download, *m_delete, *m_retry, *m_cancelSome, *m_cancel, *m_change, *m_open, *m_connect, *m_remove, *m_import;
+    QPushButton *m_all, *m_new, *m_none, *m_range, *m_download, *m_delete, *m_retry, *m_cancelSome, *m_cancel, *m_change, *m_open, *m_connect, *m_remove, *m_import;
     QProgressBar *m_progress;
-    QTimeEdit *m_time;
+    QTimeEdit *m_time, *m_from, *m_to;
     QCheckBox *m_older, *m_include, *m_autoOpen, *m_awake;
     QString m_badFolder, m_previewText;
     bool m_deleting = false, m_notDeleted = false, m_play = false;              /* play: as soon as the preview is there */

@@ -291,6 +291,18 @@ QVector<dl_clip> Library::clips(const QByteArray &did) const
     return v;
 }
 
+/* By the clock on the wall, also on a day when it is changed. The end does not belong to the range. A clip of unknown
+ * length counts with its start only. */
+bool Library::inHours(const dl_clip &clip, const QTime &from, const QTime &to, Offsets &offsets)
+{
+    const int day = 86400, a = from.msecsSinceStartOfDay() / 1000, b = to.msecsSinceStartOfDay() / 1000;
+    const auto wall = [&](DWORD t) { return int((qint64(t) + offsets.at(t)) % day); };
+    const auto in = [&](int t) { return a < b ? t >= a && t < b : a > b ? t >= a || t < b : t == a; };
+    const int first = wall(clip.start);
+    if (in(first)) return true;
+    return clip.seconds && (in(wall(clip.start + clip.seconds - 1)) || (a - first + day) % day < qint64(clip.seconds));    /* the range can be shorter than the clip */
+}
+
 void Library::refreshJobs()
 {
     QVector<dl_job> v(int(dl_jobs(nullptr, 0)));

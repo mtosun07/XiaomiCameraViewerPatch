@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QProgressBar>
+#include <QTimeEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QTimer>
@@ -301,6 +302,14 @@ int main(int argc, char **argv)
     /* a range with Shift, single ones with Ctrl */
     pick(60); pick(65, Qt::ShiftModifier); CHECK(go->isEnabled() && go->text().contains("(6)"));
     pick(62, Qt::ControlModifier); CHECK(go->text().contains("(5)"));
+    /* a range of hours takes the place of the selection: on the day that is shown, or on every day */
+    QTimeEdit *from = w->findChild<QTimeEdit *>("range_from"), *to = w->findChild<QTimeEdit *>("range_to"); QAbstractButton *range = w->findChild<QAbstractButton *>("range"); CHECK(from && to && range && range->text() == QString::fromUtf8("Se\xC3\xA7")); if (!from || !to || !range) return 1;
+    const auto chosen_rows = [&] { QStringList l; for (const QModelIndex &i : table->selectionModel()->selectedRows(1)) l << i.data().toString().right(8); l.sort(); return l; };
+    from->setTime(QTime(3, 0)); to->setTime(QTime(3, 50)); CHECK(go->text().contains("(5)")); range->click(); CHECK(chosen_rows() == QStringList({ "03:10:00", "03:30:00" }) && go->text().contains("(2)"));
+    from->setTime(QTime(23, 45)); to->setTime(QTime(0, 11)); range->click(); CHECK(chosen_rows() == QStringList({ "00:10:00", "23:50:00" }));
+    from->setTime(QTime(3, 11)); to->setTime(QTime(3, 30)); range->click(); CHECK(chosen_rows().isEmpty() && !go->isEnabled());
+    views->setCurrentRow(1); from->setTime(QTime(3, 0)); to->setTime(QTime(4, 0)); range->click(); CHECK(chosen_rows().size() == 15 && chosen_rows().first() == "03:10:00" && chosen_rows().last() == "03:50:00" && go->text().contains("(15)"));
+    views->setCurrentRow(0); CHECK(!range->isEnabled() && !from->isEnabled() && !to->isEnabled()); views->setCurrentRow(6); CHECK(range->isEnabled() && from->isEnabled() && to->isEnabled());
     pick(71); pick(70, Qt::ControlModifier); CHECK(go->text().contains("(2)"));
     QLabel *error = w->findChild<QLabel *>("error"), *now = w->findChild<QLabel *>("now"); QProgressBar *bar = w->findChild<QProgressBar *>();
     go->click();
@@ -483,6 +492,7 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents(); QCoreApplication::processEvents();
         CHECK(join->currentText() == way && join->itemText(6) == length && plan->text() == said);
         const QComboBox *folders = w->findChild<QComboBox *>("folders"); CHECK(folders && folders->width() >= folders->sizeHint().width());
+        for (QWidget *x : w->findChildren<QWidget *>()) if (x->isVisible() && x->parentWidget() == w && (qobject_cast<QAbstractButton *>(x) || qobject_cast<QTimeEdit *>(x))) CHECK(x->width() >= x->sizeHint().width());
         CHECK(join->width() >= join->sizeHint().width() && plan->width() >= plan->sizeHint().width() && w->width() == width && w->minimumSizeHint().width() <= width);
     };
     set.setValue("join/manual", 4); set.setValue("join/manual_minutes", 30); { QEvent e(QEvent::LanguageChange); QCoreApplication::sendEvent(w, &e); }

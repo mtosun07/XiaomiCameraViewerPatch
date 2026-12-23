@@ -41,6 +41,7 @@ Full screen was tested with four monitors: the primary one, one above it, one to
 Click **SD card recordings** in the title bar of the app, or in the user menu.
 
 - **Download** single recordings, a selection or whole days. A double click downloads a recording, or plays it when it is there.
+- **Time range:** select the recordings between two times, for example 14:10 to 14:40. In the list of all recordings, that means these hours of every day.
 - **Automatic download:** as soon as something is recorded, or every day at a set time. The app must be running. Cameras that are not playing are left out unless you turn on **Open cameras that are not playing**.
 - **Join** recordings into one video for each hour, day, month or time slot, into videos of about 60 minutes, or into a single one. The window shows how many videos this makes before you start. Recordings are never split or re-encoded. Once a joined video is ready, the clips that were downloaded only for it are deleted.
 - **Join what is already here:** select downloaded recordings and choose where the video goes. It is a copy; the recordings stay, and can be joined again. That also works for recordings that are only in a joined video by now: they are taken out of it without any loss, and the video stays as it is. If that is not possible, they are downloaded again from the SD card for it, and removed afterwards.

@@ -151,6 +151,10 @@ Videos and folders are opened through the Windows Explorer of the desktop, so th
 
 The folder of a camera is `Name [model ID]` and is found by the ID, so a new name does not matter. A recording is named after its start in local time with the UTC offset, then the camera ID: `2026-12-05_07-00-00+0300-<ID>.mp4`.
 
+### Time range
+
+A recording is in the range if any part of it is: one that is still running at the beginning belongs to it, one that begins exactly at the end does not. An end before the beginning means a range over midnight. The times are those of the clock on the wall, also on the days when it is changed: an hour that comes twice counts both times. If the length of a recording is not known, only its start counts.
+
 ### Joined videos
 
 A joined video is a normal MP4 file with one index. At its end is a box of the type `uuid`, which players skip. It says where each recording is, so that a recording can be taken out again exactly as it was. All numbers are 32-bit big-endian.
