@@ -135,7 +135,8 @@ The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_` and
 | 3 | Asleep | Left out | Nothing to do |
 | 4 | Failed | Play, once | Nothing to do |
 | 5 | Wants the PIN code | Left out | Nothing to do |
-| 6, 7, 9 | Signs in, connects, waits for the video | Waits | Stop Play |
+| 6 | Signs in | Waits | Waits |
+| 7, 9 | Connects, waits for the video | Waits | Stop Play |
 | 8 | Disconnects | Waits, then Play | Waits |
 | 10 | Plays | Counts as connected | Stop Play |
 | 11 | Offline | Left out | Nothing to do |
@@ -143,7 +144,9 @@ The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_` and
 | 14 | Not supported | Left out | Nothing to do |
 
 - Play (`0x406FF0`) sets state 1 or 6 and Stop Play (`0x407E00`) state 8 before they return. After an error the app tries again up to ten times by itself, and sets state 4 only when it gives up (`0x4073F0`). So a camera that is in state 4 or 2 after Play has not connected.
-- At most two cameras are on their way at a time, because each one makes a request to the cloud and a handshake. A camera has 90 seconds to connect and 20 to stop. There is no limit for the number of connected cameras.
+- At most two cameras are on their way at a time, because each one makes a request to the cloud and a handshake. A camera has 90 seconds to connect and 75 to stop. There is no limit for the number of connected cameras.
+- The app can lose a stop. Stop Play only leaves a message for the thread of the camera, and the function that connects (`0x4A1AA0`) never looks for one. While that function waits for an answer of the cloud, it runs an event loop of its own (`0x4D2383`). A stop that arrives then finds no connection to end, the cell shows state 2, and the camera connects all the same. That is certain for states 1 and 6, so Stop Play is not pressed in these. It is possible at the beginning of state 7.
+- That is why a camera is watched for 90 seconds after it was stopped. If it goes on to state 7, 9 or 10, Stop Play is pressed again, at most six times. The watch ends when the user clicks on the camera or has it connected in another way. The same is done for a camera that was opened for a download and did not connect in time.
 - A camera records if `record_btn_off_` is not hidden. Stop Play is disabled during a recording, so the recording is ended first (`0x4159B0`) and Stop Play is pressed half a second later. The app counts its recordings in the handlers of these buttons, which is why they are never bypassed.
 
 For downloads, a camera that was connected this way counts as opened by the user and is not closed after the last download. One that was stopped this way counts as stopped by the user and is not opened again for the queue. A camera that was not connected at that moment is not affected.

@@ -4,6 +4,7 @@
 #include <QShowEvent>
 
 static const int OPEN_SECONDS = 90;                             /* the app itself tries several times */
+static const int LATE_SECONDS = 90;                             /* a camera that was given up can still connect: Stop Play is lost while the app waits for the cloud */
 static const int LINGER_SECONDS = 60;                           /* time for a new list, and for a next download */
 static const int RETRY_SECONDS = 30 * 60;                       /* between two automatic openings of a camera */
 static const int QUEUE_SECONDS = 5 * 60;                        /* the same while clips of it wait, and it did connect last time */
@@ -173,7 +174,12 @@ void Connector::step(const QDateTime &now)
         else if (i.state == Opening && i.since.secsTo(now) >= OPEN_SECONDS) {
             const bool ours = i.ours;
             fail(i, NoAnswer);
-            if (ours) close(did);
+            if (ours) { close(did); i.ours = true; }
+        } else if (i.state == Failed && i.ours) {
+            QWidget *cell = cell_find(did);
+            const int state = cell ? cell_state(cell) : 0;
+            if (i.since.secsTo(now) >= OPEN_SECONDS + LATE_SECONDS) i.ours = false;
+            else if (state == CellConnecting || state == CellWaiting || state == CellPlaying) close(did);
         } else if (i.state == Idle && i.ours) {
             if (!c.connected) i.ours = false;                   /* stopped by the user or by the app */
             else if (busy.contains(did)) i.since = now;

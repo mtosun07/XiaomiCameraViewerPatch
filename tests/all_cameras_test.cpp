@@ -127,6 +127,9 @@ int main(int argc, char **argv)
     stop(QString::fromUtf8("\xC4\xB0ptal")); CHECK(asked == 1 && question == QString::fromUtf8("Kay\xC4\xB1t yapan kamera: 2. T\xC3\xBCm\xC3\xBC durdurulursa kay\xC4\xB1tlar\xC4\xB1 da biter.") && c[1]->stops == 1 && c[0]->ends + c[2]->ends == 0);
     stop(stop_tr); CHECK(asked == 2 && c[1]->stops == 2 && c[0]->ends == 1 && c[2]->ends == 1);
     CHECK(wait([&] { return c[0]->stops == 1 && c[2]->stops == 1; })); for (FakeCell *f : c) f->con.state = 2; CHECK(wait([] { return said() == "3 durduruldu"; }) && c[0]->ends == 1);
+    /* one that connects all the same is stopped again, without a word, until the user clicks on it */
+    CHECK(wait([] { return said().isEmpty(); }, 10000)); const int before = c[1]->stops; c[1]->con.state = 10; CHECK(wait([&] { return c[1]->stops == before + 1; }) && said().isEmpty()); c[1]->con.state = 2;
+    { const QPoint p(5, 5); QMouseEvent e(QEvent::MouseButtonPress, p, c[1]->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(c[1]->play, &e); } c[1]->con.state = 10; CHECK(!wait([&] { return c[1]->stops > before + 1; }, 1500));
 
     /* the texts have room in each language, the longest result also in a narrow window */
     const auto fits = [&](const QString &name, const QString &play, const QString &result, const char *picture) {

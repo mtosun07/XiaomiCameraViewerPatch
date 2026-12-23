@@ -78,18 +78,42 @@ static void allCameras()
         CHECK(AllCameras::recording(ids) == 0); y.record->click(); CHECK(AllCameras::recording(ids) == 1 && AllCameras::recording({ "p0" }) == 0);
         all.stopAll(ids, t); CHECK(v.stops == 1 && w.stops == 1 && x.stops == 0 && z.stops == 0 && u.stops == 0 && y.stops == 0 && y.ends == 1 && all.text() == "Stopping: 0 of 4");
         all.step(t.addSecs(1)); CHECK(y.stops == 1 && y.ends == 1 && v.stops == 1);         /* its file is closed first */
-        v.con.state = w.con.state = y.con.state = 2; x.con.state = 6; all.step(t.addSecs(2)); CHECK(x.stops == 1 && all.text() == "Stopping: 3 of 4");
+        v.con.state = w.con.state = y.con.state = 2; x.con.state = 6; all.step(t.addSecs(2)); CHECK(x.stops == 0); x.con.state = 7; all.step(t.addSecs(2)); CHECK(x.stops == 1 && all.text() == "Stopping: 3 of 4");
         x.con.state = 4; all.step(t.addSecs(3)); CHECK(!all.busy() && all.text() == "4 stopped" && !AllCameras::recording(ids));
         all.stopAll(ids, t.addSecs(4)); CHECK(!all.busy() && all.text() == "No camera was connected" && v.stops == 1);
         /* one that does not stop */
-        v.con.state = 10; all.stopAll({ "p0" }, t); all.step(t.addSecs(19)); CHECK(all.busy() && v.stops == 2); all.step(t.addSecs(20)); CHECK(!all.busy() && all.text() == "1 could not be stopped");
+        v.con.state = 10; all.stopAll({ "p0" }, t); all.step(t.addSecs(74)); CHECK(all.busy() && v.stops == 2); all.step(t.addSecs(75)); CHECK(!all.busy() && all.text() == "1 could not be stopped");
         /* a recording whose camera has failed meanwhile is ended too */
         z.setRecording(true); all.stopAll({ "p4" }, t); CHECK(z.ends == 1); all.step(t.addSecs(1)); CHECK(!all.busy() && z.stops == 0 && all.text() == "1 stopped");
+    }
+    /* the app forgets a stop while it waits for the cloud: the cell says stopped, and the camera connects all the same */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("w0", "n", 2), w("w1", "n", 2); const auto lost = [&](FakeCell &f, const QDateTime &n) { all.connectAll({ f.cam.did }, n); f.con.state = 7; f.asking = true; const int before = f.stops; all.stopAll({ f.cam.did }, n.addSecs(1)); all.step(n.addSecs(2)); f.asking = false; CHECK(f.stops == before + 1 && !all.busy() && all.text() == "1 stopped"); };
+        cams.clear(); connected("w0", false); QDateTime n = t.addSecs(200000); c.step(n); lost(v, n);
+        v.con.state = 9; all.step(n.addSecs(9)); CHECK(v.stops == 2 && !all.busy() && all.text() == "1 stopped"); all.step(n.addSecs(10)); CHECK(v.stops == 2);
+        /* it was connected for a moment, and its downloads wait: it stays stopped */
+        v.con.state = 10; connected("w0", true); job("w0", DL_QUEUED); c.step(n.addSecs(41)); all.step(n.addSecs(41)); CHECK(v.stops == 3); connected("w0", false); const int plays = v.plays; for (int s = 42; s < 4000; s += 60) { c.step(n.addSecs(s)); all.step(n.addSecs(s)); } CHECK(v.plays == plays); queue.clear();
+        /* nothing is pressed while it is lost anyway, nor when it disconnects */
+        n = n.addSecs(10000); lost(v, n); const int stops = v.stops; for (int state : { 1, 6, 8 }) { v.con.state = state; all.step(n.addSecs(3)); } CHECK(v.stops == stops); v.con.state = 7; all.step(n.addSecs(4)); CHECK(v.stops == stops + 1);
+        /* until the user plays it, here or in the window with the recordings */
+        n = n.addSecs(10000); lost(v, n); lost(w, n); all.touched(v.play); v.con.state = 10; all.step(n.addSecs(5)); CHECK(v.stops == stops + 2); { const int other = w.stops; w.con.state = 9; all.step(n.addSecs(5)); CHECK(w.stops == other + 1); }
+        CHECK(c.open("w1", n.addSecs(6))); w.con.state = 10; const int stops_w = w.stops; all.step(n.addSecs(6)); CHECK(w.stops == stops_w && c.state("w1") == Connector::Opening); connected("w1", true); c.step(n.addSecs(7)); all.step(n.addSecs(8)); CHECK(w.stops == stops_w); connected("w1", false); c.step(n.addSecs(9));
+        n = n.addSecs(10000); v.con.state = 2; lost(v, n); all.connectAll({ "w0" }, n.addSecs(3)); v.con.state = 10; all.step(n.addSecs(4)); all.step(n.addSecs(5)); CHECK(v.stops == stops + 3 && all.text() == "1 connected");
+        /* a second stop, or one for others, does not end that; it is not counted with them */
+        n = n.addSecs(10000); v.con.state = w.con.state = 2; lost(v, n); all.stopAll({ "w0" }, n.addSecs(3)); CHECK(all.text() == "No camera was connected"); all.stopAll({ "w1" }, n.addSecs(4)); v.con.state = 9; all.step(n.addSecs(5)); CHECK(v.stops == stops + 5 && all.text() == "No camera was connected");
+        /* not for ever */
+        n = n.addSecs(10000); lost(v, n); v.con.state = 10; all.step(n.addSecs(92)); CHECK(v.stops == stops + 6);
+        n = n.addSecs(10000); v.con.state = 2; lost(v, n); for (int k = 0; k < 20; k++) { v.con.state = 10; all.step(n.addSecs(3 + k)); } CHECK(v.stops == stops + 7 + 6 && all.text() == "1 could not be stopped");
+        /* the same for a camera that was opened for a download and given up: it does not stay open */
+        FakeCell x("w2", "n", 2); cams.clear(); n = n.addSecs(10000); connected("w2", false); c.step(n); CHECK(c.open("w2", n)); x.con.state = 6; x.asking = true; c.step(n.addSecs(90)); CHECK(x.stops == 1 && c.state("w2") == Connector::Failed);
+        x.asking = false; x.con.state = 6; c.step(n.addSecs(92)); CHECK(x.stops == 1); x.con.state = 9; c.step(n.addSecs(94)); CHECK(x.stops == 2); x.con.state = 10; connected("w2", true); c.step(n.addSecs(96)); c.step(n.addSecs(200)); CHECK(x.stops == 3); connected("w2", false); c.step(n.addSecs(202));
+        n = n.addSecs(10000); CHECK(c.open("w2", n)); x.con.state = 6; x.asking = true; c.step(n.addSecs(90)); x.con.state = 9; c.touched(x.play, n.addSecs(91)); c.step(n.addSecs(92)); CHECK(x.stops == 4);       /* the user plays it */
+        x.con.state = 2; n = n.addSecs(10000); c.step(n); CHECK(c.open("w2", n)); c.step(n.addSecs(90)); c.step(n.addSecs(180)); x.con.state = 9; c.step(n.addSecs(182)); CHECK(x.stops == 5);        /* not for ever either */
     }
     /* the last wish counts, and what runs for other cameras goes on */
     {
         AllCameras all(&c, nullptr); FakeCell v("p0", "n", 2), w("p1", "n", 2), x("p2", "n", 2), y("p3", "n", 2);
-        all.connectAll({ "p0", "p1", "p2", "p3" }, t); all.stopAll({ "p0", "p2" }, t.addSecs(1)); CHECK(v.stops == 1 && x.stops == 0 && w.stops == 0 && y.plays == 1);
+        all.connectAll({ "p0", "p1", "p2", "p3" }, t); v.con.state = 7; all.stopAll({ "p0", "p2" }, t.addSecs(1)); CHECK(v.stops == 1 && x.stops == 0 && w.stops == 0 && y.plays == 1);
         w.con.state = y.con.state = 10; all.step(t.addSecs(2)); CHECK(!all.busy() && x.plays == 0 && all.text() == "2 connected, 1 stopped");
         all.connectAll({ "p1" }, t.addSecs(3)); CHECK(all.text() == "1 connected");           /* a new count */
     }
@@ -120,7 +144,7 @@ static void allCameras()
         w.con.state = 2; c.step(n.addSecs(20100)); CHECK(w.plays == 1);          /* it was offline, not stopped: its downloads go on */
         CHECK(c.open("s0", n.addSecs(20101)) && v.plays == 1);
         /* stopped while it connects for the queue: given up without a complaint */
-        all.stopAll({ "s0" }, n.addSecs(20102)); v.con.state = 2; all.step(n.addSecs(20103)); CHECK(c.state("s0") == Connector::Idle && v.stops == 2);
+        v.con.state = 7; all.stopAll({ "s0" }, n.addSecs(20102)); v.con.state = 2; all.step(n.addSecs(20103)); CHECK(c.state("s0") == Connector::Idle && v.stops == 2);
         for (int s = 20110; s < 30000; s += 60) c.step(n.addSecs(s)); CHECK(v.plays == 1 && !c.blocked().contains("s0"));
         /* connected again by the user: lost connections are taken up again as before */
         all.connectAll({ "s0" }, n.addSecs(30000)); v.con.state = 10; connected("s0", true); all.step(n.addSecs(30002)); c.step(n.addSecs(30002));

@@ -85,6 +85,8 @@ Click **All cameras** in the title bar.
 - **Connect all** plays the cameras of the selected room, or all of them if **All Rooms** is selected, also those on other pages. Two connect at a time. Cameras that are offline, asleep or waiting for their PIN code are left out.
 - **Stop all** stops them. If any of them is recording, you are asked first, because the recording ends too.
 
+If you stop a camera while it is still connecting, it can appear for a moment before it stops.
+
 A note below the button tells how many cameras were connected or stopped, and why others were not.
 
 A camera that you connect this way stays connected after downloads from it. One that you stop is not opened again for downloads that wait, until you play it or download something from it. Cameras that were not connected when you stopped the others can still be opened for downloads.

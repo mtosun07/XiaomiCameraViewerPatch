@@ -9,12 +9,19 @@
 
 static const int AT_ONCE = 2;                                   /* cameras on their way; each one asks the cloud and shakes hands */
 static const int OPEN_SECONDS = 90;                             /* the app itself tries several times */
-static const int STOP_SECONDS = 20;
+static const int STOP_SECONDS = 75;                             /* the app waits up to 10 s for the cloud and 60 s for the camera before it looks at the request */
+static const int WATCH_SECONDS = 90;                            /* the same, and the time until the video plays */
+static const int WATCH_PRESSES = 6;
 static const int NOTICE_MS = 8000;
 
 /* Play and Stop Play change the state of the cell before click() returns. The app begins again by itself after an
- * error, without a stop in between: PlayFailed means that it has given up. */
+ * error, without a stop in between: PlayFailed means that it has given up.
+ * Stop Play is lost while the camera's thread waits for an answer of the cloud. The cell shows CellStopped then, but
+ * the thread goes on, and the camera connects. That is so in the first two states, and perhaps at the beginning of
+ * CellConnecting. So a camera is watched for a while after it was stopped. */
 static bool onItsWay(int state) { return state == CellReading || state == CellAuthing || state == CellConnecting || state == CellWaiting; }
+
+static bool asksCloud(int state) { return state == CellReading || state == CellAuthing; }
 
 static bool isRecording(QWidget *cell)
 {
@@ -49,11 +56,18 @@ bool AllCameras::busy() const
 /* What still runs for other cameras goes on, and all of it is counted together. The last wish for a camera is the one that counts. */
 void AllCameras::begin(const QStringList &ids, bool play, const QDateTime &now)
 {
-    if (!busy()) m_items.clear();
+    if (!busy()) for (int i = m_items.size() - 1; i >= 0; i--) {
+        if (m_items[i].watch.isValid()) m_items[i].outcome = Nothing;       /* not counted any more */
+        else m_items.remove(i);
+    }
     for (const QString &id : ids) {
         const QByteArray did = id.toUtf8();
-        for (int i = m_items.size() - 1; i >= 0; i--) if (m_items[i].did == did) m_items.remove(i);
-        m_items << Item{ did, play, Pending, false, QDateTime() };
+        Item item{ did, play, Pending, false, QDateTime(), QDateTime(), 0 };
+        for (int i = m_items.size() - 1; i >= 0; i--) if (m_items[i].did == did) {
+            if (!play) item.watch = m_items[i].watch;           /* stopped a second time */
+            m_items.remove(i);
+        }
+        m_items << item;
     }
     step(now);
 }
@@ -68,18 +82,40 @@ void AllCameras::stepStop(Item &i, const QDateTime &now)
     const bool recording = cell && isRecording(cell);
     if (!recording && !onItsWay(state) && state != CellPlaying && state != CellStopping) {
         i.outcome = i.since.isValid() ? Stopped : Nothing;
-        if (i.since.isValid()) m_connector->stopped(i.did, now);
+        if (i.since.isValid()) {
+            m_connector->stopped(i.did, now);
+            i.watch = now.addSecs(WATCH_SECONDS);
+        }
         return;
     }
     if (!i.since.isValid()) i.since = now;
-    else if (i.since.secsTo(now) >= STOP_SECONDS) { i.outcome = NotStopped; return; }
+    else if (i.since.secsTo(now) >= STOP_SECONDS) { i.outcome = NotStopped; i.watch = now.addSecs(WATCH_SECONDS); return; }
     m_connector->stopped(i.did, now);
     /* Stop Play is off during a recording. It is pressed the next time, so that the camera's thread closes the file first. */
     if (recording) {
         if (!i.pressed) { i.pressed = true; cell_button(cell, "record_btn_off_")->click(); }
-    } else if (state != CellReading && state != CellStopping) {     /* the first becomes another state soon, whether it was played or not */
+    } else if (!asksCloud(state) && state != CellStopping) {
         if (QAbstractButton *stop = cell_button(cell, "stop_play_btn_")) stop->click();
     }
+}
+
+void AllCameras::stepWatch(Item &i, const QDateTime &now)
+{
+    QWidget *cell = cell_find(i.did);
+    /* The last one: the user wants it connected in the window with the recordings. */
+    if (!cell || now >= i.watch || m_connector->state(i.did) == Connector::Opening) { i.watch = QDateTime(); return; }
+    const int state = cell_state(cell);
+    if (!onItsWay(state) && state != CellPlaying && state != CellStopping) return;
+    m_connector->stopped(i.did, now);
+    if (asksCloud(state) || state == CellStopping) return;
+    if (i.again++ == WATCH_PRESSES) { i.outcome = NotStopped; i.watch = QDateTime(); return; }
+    if (QAbstractButton *stop = cell_button(cell, "stop_play_btn_")) stop->click();
+}
+
+void AllCameras::touched(QWidget *w)
+{
+    while (w && !cell_id_of(w)) w = w->parentWidget();
+    if (w) for (Item &i : m_items) if (i.did == cell_id(w).toUtf8()) i.watch = QDateTime();
 }
 
 void AllCameras::stepPlay(const QDateTime &now)
@@ -121,11 +157,19 @@ void AllCameras::stepPlay(const QDateTime &now)
 
 void AllCameras::step(const QDateTime &now)
 {
-    for (Item &i : m_items) if (!i.play && i.outcome == Pending) stepStop(i, now);
+    const bool was = busy();
+    bool watching = false, news = false;
+    for (Item &i : m_items) {
+        const Outcome before = i.outcome;
+        if (!i.play && i.outcome == Pending) stepStop(i, now);
+        else if (i.watch.isValid()) stepWatch(i, now);
+        watching |= i.watch.isValid();
+        news |= i.outcome != before;
+    }
     stepPlay(now);
-    if (!busy()) m_timer.stop();
+    if (!busy() && !watching) m_timer.stop();
     else if (!m_timer.isActive()) m_timer.start();
-    tell();
+    if (was || news) tell();                                    /* watching alone says nothing */
 }
 
 QString AllCameras::text() const

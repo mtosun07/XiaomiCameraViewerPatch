@@ -14,8 +14,9 @@ public:
 
     void connectAll(const QStringList &ids, const QDateTime &now);
     void stopAll(const QStringList &ids, const QDateTime &now);         /* ends what they record, too */
+    void touched(QWidget *w);                                   /* the user clicked there: a camera in it is theirs again */
     static int recording(const QStringList &ids);               /* how many of them do */
-    void step(const QDateTime &now);                            /* twice a second until all is done */
+    void step(const QDateTime &now);                            /* twice a second until all is done, and a while longer after a stop */
     bool busy() const;
     QString text() const;                                       /* how far it is, or what came of it */
 
@@ -30,9 +31,12 @@ private:
         Outcome outcome;
         bool pressed;                                           /* the button of the app: Play, or the end of a recording */
         QDateTime since;                                        /* of the wait for the app */
+        QDateTime watch;                                        /* until then it is stopped again if the app goes on connecting */
+        int again;                                              /* how often that was done */
     };
     void begin(const QStringList &ids, bool play, const QDateTime &now);
     void stepStop(Item &i, const QDateTime &now);
+    void stepWatch(Item &i, const QDateTime &now);
     void stepPlay(const QDateTime &now);
     void menu();
     void askStop(const QStringList &ids);

@@ -47,7 +47,10 @@ protected:
             addButton(static_cast<QWidget *>(o));
         }
         else if (e->type() == QEvent::LanguageChange && o == m_button) { m_button->setText(T("SD card recordings")); showTrouble(); }
-        if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
+        if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) {
+            g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
+            g_all->touched(static_cast<QWidget *>(o));
+        }
         return titlebar_event(o, e) || (g_layouts && view_event(o, e));
     }
 
