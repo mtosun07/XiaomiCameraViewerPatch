@@ -34,9 +34,9 @@ try {
     $common = '/nologo /c /W3 /O2 /MD /GS /DUNICODE /D_UNICODE /DNDEBUG /Fo.\'
     $files = @{
         'c.rsp'    = "$common `"$src\download.c`" `"$src\forward.c`""
-        'cpp.rsp'  = "$common /MP /EHsc /utf-8 /DQT_NO_DEBUG /D_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING $inc `"$src\text.cpp`" `"$src\library.cpp`" `"$src\joined.cpp`" `"$src\imported.cpp`" `"$src\mp4.cpp`" `"$src\connect.cpp`" `"$src\all_cameras.cpp`" `"$src\downloads.cpp`" `"$src\open_file.cpp`" `"$src\video.cpp`" `"$src\preview.cpp`" `"$src\layout.cpp`" `"$src\layout_editor.cpp`" `"$src\view.cpp`" `"$src\titlebar.cpp`" `"$src\window.cpp`""
+        'cpp.rsp'  = "$common /MP /EHsc /utf-8 /DQT_NO_DEBUG /D_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING $inc `"$src\text.cpp`" `"$src\library.cpp`" `"$src\joined.cpp`" `"$src\imported.cpp`" `"$src\mp4.cpp`" `"$src\connect.cpp`" `"$src\all_cameras.cpp`" `"$src\frame.cpp`" `"$src\downloads.cpp`" `"$src\open_file.cpp`" `"$src\video.cpp`" `"$src\preview.cpp`" `"$src\layout.cpp`" `"$src\layout_editor.cpp`" `"$src\view.cpp`" `"$src\titlebar.cpp`" `"$src\window.cpp`""
         'link.rsp' = "/nologo /DLL /MACHINE:X86 /DYNAMICBASE /NXCOMPAT /SAFESEH /OPT:REF /OPT:ICF /Brepro /DEF:`"$src\forward.def`" /IMPLIB:out.lib " +
-                     "/OUT:`"$OutDir\libmiss.rec`" download.obj forward.obj text.obj library.obj joined.obj imported.obj mp4.obj connect.obj all_cameras.obj downloads.obj open_file.obj video.obj preview.obj layout.obj layout_editor.obj view.obj titlebar.obj window.obj libmiss.res real.lib " +
+                     "/OUT:`"$OutDir\libmiss.rec`" download.obj forward.obj text.obj library.obj joined.obj imported.obj mp4.obj connect.obj all_cameras.obj frame.obj downloads.obj open_file.obj video.obj preview.obj layout.obj layout_editor.obj view.obj titlebar.obj window.obj libmiss.res real.lib " +
                      "`"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib"
         'build.cmd' = @"
 @echo off

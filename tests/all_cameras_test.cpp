@@ -36,6 +36,51 @@ static QWidget *top(const char *name) { for (QWidget *w : QApplication::topLevel
 static QLabel *notice() { return static_cast<QLabel *>(top("all_cameras_notice")); }
 static QString said() { return notice() && notice()->isVisible() ? notice()->text() : QString(); }
 
+/* The size and the place of the main window. The screen of this test has 800 x 800 pixels. */
+struct Frame {
+    QWidget window; QWidget *bar = new QWidget(&window), *corner = new QWidget(&window); QPushButton *max = new QPushButton(bar), *restore = new QPushButton(bar), *close = new QPushButton(bar);
+    QRect normal;
+    Frame()
+    {
+        window.setWindowFlags(Qt::FramelessWindowHint); window.setMinimumSize(200, 150); window.setGeometry(100, 100, 400, 300);
+        max->setObjectName("max_btn_"); restore->setObjectName("restore_btn_"); close->setObjectName("close_btn_"); restore->hide();
+        QLabel *views = new QLabel(bar); views->setObjectName("page_mode_cbx_"); views->setGeometry(100, 10, 20, 20); layout();
+        QObject::connect(max, &QPushButton::clicked, [this] { normal = window.geometry(); max->hide(); restore->show(); window.setGeometry(0, 0, 800, 800); });
+        QObject::connect(restore, &QPushButton::clicked, [this] { restore->hide(); max->show(); window.setGeometry(normal); });
+    }
+    void layout() { bar->setGeometry(0, 0, window.width(), 40); max->setGeometry(300, 0, 30, 40); restore->setGeometry(300, 0, 30, 40); close->setGeometry(330, 0, 30, 40); corner->setGeometry(window.width() - 30, window.height() - 30, 30, 30); }
+    void open() { window.show(); wait([] { return false; }, 100); }
+    /* From a place in the window, by some pixels. */
+    QRect pull(QWidget *on, const QPoint &at, const QPoint &by)
+    {
+        layout(); const QPoint a = window.mapToGlobal(at), b = a + by;
+        const auto send = [&](QEvent::Type t, const QPoint &p) { QMouseEvent e(t, on->mapFromGlobal(p), p, t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(on, &e); };
+        send(QEvent::MouseButtonPress, a); send(QEvent::MouseMove, a + by / 2); send(QEvent::MouseMove, b); send(QEvent::MouseButtonRelease, b); const QRect r = window.geometry();
+        send(QEvent::MouseMove, b + QPoint(50, 50)); CHECK(window.geometry() == r); window.setGeometry(100, 100, 400, 300); return r;       /* over with the release */
+    }
+};
+static void frame(QSettings &set)
+{
+    const auto place = [&] { set.sync(); return set.value("window/place").toRect(); }; const auto maximized = [&] { set.sync(); return set.value("window/maximized").toBool(); };
+    const auto settle = [] { wait([] { return false; }, 800); };
+    set.remove("window/place"); set.remove("window/maximized"); set.sync();
+    {
+        Frame f; f.open(); CHECK(f.window.geometry() == QRect(100, 100, 400, 300));      /* nothing is known yet */
+        CHECK(f.pull(f.bar, { 200, 2 }, { 30, -40 }) == QRect(100, 60, 400, 340)); CHECK(f.pull(f.bar, { 200, 2 }, { 0, 400 }) == QRect(100, 250, 400, 150));       /* not smaller than the app allows, and the lower edge stays */
+        CHECK(f.pull(f.bar, { 2, 2 }, { -20, -30 }) == QRect(80, 70, 420, 330)); CHECK(f.pull(f.bar, { 2, 2 }, { 300, 0 }) == QRect(300, 100, 200, 300)); CHECK(f.pull(f.bar, { 398, 2 }, { 25, -10 }) == QRect(100, 90, 425, 310)); CHECK(f.pull(f.corner, { 398, 298 }, { 40, 20 }) == QRect(100, 100, 440, 320)); CHECK(f.pull(f.corner, { 398, 298 }, { -390, -290 }) == QRect(100, 100, 200, 150));
+        const QRect same(100, 100, 400, 300); CHECK(f.pull(f.bar, { 200, 20 }, { 30, 30 }) == same); CHECK(f.pull(&f.window, { 2, 150 }, { -30, 0 }) == same); CHECK(f.pull(&f.window, { 200, 298 }, { 0, 30 }) == same); CHECK(f.pull(f.close, { 340, 2 }, { 0, -30 }) == same);      /* the title, the edges of the app, and a button */
+        /* the place is kept, and the one from before while it is maximized */
+        f.window.setGeometry(150, 200, 500, 400); settle(); CHECK(place() == QRect(150, 200, 500, 400) && !maximized());
+        f.layout(); f.max->click(); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized()); { QMouseEvent e(QEvent::MouseButtonPress, QPoint(200, 2), f.window.mapToGlobal(QPoint(200, 2)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier), n(QEvent::MouseMove, QPoint(200, 60), f.window.mapToGlobal(QPoint(200, 60)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(f.corner, &e); QCoreApplication::sendEvent(f.corner, &n); CHECK(f.window.geometry() == QRect(0, 0, 800, 800)); }
+        /* full screen, or closed to the tray: nothing new */
+        f.bar->hide(); f.window.setGeometry(0, -1, 800, 801); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized()); f.bar->show(); f.window.hide(); f.window.setGeometry(1, 1, 300, 300); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized());
+    }
+    { Frame f; f.open(); CHECK(f.restore->isVisible() && f.normal == QRect(150, 200, 500, 400)); f.restore->click(); settle(); CHECK(!maximized()); }
+    { Frame f; f.open(); CHECK(f.max->isVisible() && f.window.geometry() == QRect(150, 200, 500, 400)); f.window.move(160, 210); f.window.hide(); f.window.show(); wait([] { return false; }, 100); CHECK(f.window.pos() == QPoint(160, 210)); }       /* only once for a window */
+    for (const QRect &r : { QRect(5000, 100, 400, 300), QRect(100, -200, 400, 300), QRect(-350, 100, 400, 300) }) { set.setValue("window/place", r); set.sync(); Frame f; f.open(); CHECK(f.window.geometry() == QRect(100, 100, 400, 300)); }       /* its monitor is gone */
+    set.setValue("window/place", QRect(10, 20, 120, 60)); set.sync(); { Frame f; f.open(); CHECK(f.window.geometry() == QRect(10, 20, 200, 150)); }
+}
+
 struct Seen { QStringList entries; QList<bool> enabled; bool fits = false; };
 /* Opens the menu below the button and chooses an entry; -1: none. */
 static Seen choose(QToolButton *button, int entry)
@@ -155,6 +200,7 @@ int main(int argc, char **argv)
     /* the main window goes away while cameras connect, for example when the user logs out */
     c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; wait([] { return false; }, 1200);
     { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false })); }
+    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); frame(s); }
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);
     return fails != 0;
