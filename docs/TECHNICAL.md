@@ -167,7 +167,7 @@ The folder of a camera is `Name [model ID]` and is found by the ID, so a new nam
 
 ### Time range
 
-A recording is in the range if any part of it is: one that is still running at the beginning belongs to it, one that begins exactly at the end does not. An end before the beginning means a range over midnight. The times are those of the clock on the wall, also on the days when it is changed: an hour that comes twice counts both times. If the length of a recording is not known, only its start counts.
+A recording is in the range if any part of it is: one that is still running at the beginning belongs to it, one that begins exactly at the end does not. On a single day, an end before the beginning means a range over midnight. In the list of all recordings, the range goes from one date and time to another; if one date is moved past the other, the other follows. The times are those of the clock on the wall, also on the days when it is changed: an hour that comes twice counts both times. If the length of a recording is not known, only its start counts.
 
 ### Joined videos
 

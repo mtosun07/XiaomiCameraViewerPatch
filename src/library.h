@@ -69,6 +69,7 @@ public:
     QVector<dl_clip> recordings(const dl_camera &c, QSet<DWORD> *unlisted);     /* the same with those that are here but not in the camera's list; their length is 0 */
     struct Offsets { qint64 day; bool same; int offset; int at(DWORD start); };     /* from UTC, for many clips in order; begins with day -1 */
     static bool inHours(const dl_clip &clip, const QTime &from, const QTime &to, Offsets &offsets);     /* some of it was recorded then, on any day; over midnight if to is earlier */
+    static bool inPeriod(const dl_clip &clip, const QDateTime &from, const QDateTime &to, Offsets &offsets);    /* some of it was recorded between the two; they are what the clock shows, given as UTC */
     static QString cameraName(const dl_camera &c);
     QString path(const dl_camera &c, const dl_clip &clip);  /* of the clip alone: where it is, or where it will be */
     QSet<DWORD> saved(const dl_camera &c);                  /* start times of the clips that are here, alone or in a joined video; looked for once */

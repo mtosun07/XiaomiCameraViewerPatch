@@ -27,6 +27,8 @@
 #include <QStorageInfo>
 #include <QThread>
 #include <QTimeEdit>
+#include <QDateEdit>
+#include <QCalendarWidget>
 #include <QTimer>
 #include <QTreeView>
 #include <algorithm>
@@ -43,8 +45,10 @@ static const char STYLE[] =
     "QPushButton:disabled{color:#7f7f7f;background:#f2f2f2}"
     "QPushButton#primary{background:#00bc9c;border-color:#00bc9c;color:#ffffff}"
     "QPushButton#primary:disabled{background:#cccccc;border-color:#cccccc}"
-    "QComboBox,QTimeEdit{background:#ffffff;border:1px solid #cccccc;border-radius:4px;padding:4px 6px}"
+    "QComboBox,QTimeEdit,QDateEdit{background:#ffffff;border:1px solid #cccccc;border-radius:4px;padding:4px 6px}"
     "QComboBox QAbstractItemView{background:#ffffff;selection-background-color:#00bc9c}"
+    "QCalendarWidget QWidget#qt_calendar_navigationbar{background:#f2f2f2}"
+    "QCalendarWidget QAbstractItemView{selection-background-color:#00bc9c;selection-color:#ffffff}"
     "QTreeView,QListWidget{background:#ffffff;border:1px solid #cccccc;outline:0}"
     "QTreeView::item{height:24px;border:0}"
     "QTreeView::item:hover{background:#f5f5f5}"
@@ -182,12 +186,6 @@ public:
         row->addWidget(m_all = new QPushButton);
         row->addWidget(m_new = new QPushButton);
         row->addWidget(m_none = new QPushButton);
-        row->addSpacing(16);
-        row->addWidget(m_rangeLabel = new QLabel);
-        row->addWidget(m_from = new QTimeEdit(QTime(12, 0)));
-        row->addWidget(new QLabel(QString(QChar(0x2013))));
-        row->addWidget(m_to = new QTimeEdit(QTime(13, 0)));
-        row->addWidget(m_range = new QPushButton);
         row->addStretch();
         row->addWidget(m_delete = new QPushButton);
         row->addSpacing(16);
@@ -197,7 +195,17 @@ public:
         m_download->setObjectName("primary");
         m_download->setMinimumWidth(120);                   /* room for a count */
         g->addLayout(row, 3, 0, 1, 4);
-        g->addWidget(m_plan = new QLabel, 4, 0, 1, 4, Qt::AlignRight);
+        row = new QHBoxLayout;
+        row->addWidget(m_rangeLabel = new QLabel);
+        row->addWidget(m_fromDay = new QDateEdit);
+        row->addWidget(m_from = new QTimeEdit(QTime(12, 0)));
+        row->addWidget(new QLabel(QString(QChar(0x2013))));
+        row->addWidget(m_toDay = new QDateEdit);
+        row->addWidget(m_to = new QTimeEdit(QTime(13, 0)));
+        row->addWidget(m_range = new QPushButton);
+        row->addStretch();
+        row->addWidget(m_plan = new QLabel);
+        g->addLayout(row, 4, 0, 1, 4);
         m_plan->setObjectName("plan");
 
         row = new QHBoxLayout;
@@ -262,7 +270,14 @@ public:
         m_mode->setCurrentIndex(g_library->autoMode());
         m_from->setObjectName("range_from");
         m_to->setObjectName("range_to");
+        m_fromDay->setObjectName("range_from_day");
+        m_toDay->setObjectName("range_to_day");
         m_range->setObjectName("range");
+        for (QDateEdit *d : { m_fromDay, m_toDay }) {
+            d->setDisplayFormat("yyyy-MM-dd");              /* as in the list */
+            d->setCalendarPopup(true);
+            d->setKeyboardTracking(false);                  /* the other one follows when a date is complete */
+        }
         for (QTimeEdit *t : { m_time, m_from, m_to }) t->setDisplayFormat("HH:mm");
         m_time->setTime(g_library->autoTime());
         m_older->setChecked(g_library->autoOlder());
@@ -283,9 +298,14 @@ public:
         connect(m_new, &QPushButton::clicked, this, [this] { m_table->setFocus(); select([this](const Row &r) { return !have(r); }); });
         connect(m_range, &QPushButton::clicked, this, [this] {
             Library::Offsets offsets = { -1, false, 0 };
+            const QDateTime from(m_fromDay->date(), m_from->time(), Qt::UTC), to(m_toDay->date(), m_to->time(), Qt::UTC);
+            const bool all = m_views->currentRow() == AllView;
             m_table->setFocus();
-            select([&](const Row &r) { return Library::inHours(r.clip, m_from->time(), m_to->time(), offsets); });
+            select([&](const Row &r) { return all ? Library::inPeriod(r.clip, from, to, offsets) : Library::inHours(r.clip, m_from->time(), m_to->time(), offsets); });
+            showSelection();
         });
+        connect(m_fromDay, &QDateEdit::dateChanged, this, [this](const QDate &d) { if (m_toDay->date() < d) m_toDay->setDate(d); });
+        connect(m_toDay, &QDateEdit::dateChanged, this, [this](const QDate &d) { if (m_fromDay->date() > d) m_fromDay->setDate(d); });
         connect(m_none, &QPushButton::clicked, this, [this] { m_table->clearSelection(); });
         connect(m_download, &QPushButton::clicked, this, [this] { download(); });
         connect(m_cancel, &QPushButton::clicked, this, [this] { g_library->cancelAll(); refresh(); });
@@ -385,8 +405,9 @@ private:
         m_all->setText(T("Select all"));
         m_new->setText(T("Select not downloaded"));
         m_none->setText(T("Clear selection"));
-        m_rangeLabel->setText(T("Time range"));
+        rangeLabel();
         m_range->setText(T("Select"));
+        for (QDateEdit *d : { m_fromDay, m_toDay }) { d->setLocale(text_locale()); d->calendarWidget()->setLocale(text_locale()); }
         m_cancel->setText(T("Cancel all"));
         m_cancelSome->setText(T("Cancel selected"));
         m_retry->setText(T("Retry failed"));
@@ -630,6 +651,7 @@ private:
         int row = m_days.isEmpty() ? AllView : FirstDay;    /* the newest day, until another one is chosen */
         if (same && (view == QueueView || (view == AllView && had_days))) row = view;
         if (same) for (int i = 0; i < m_days.size(); i++) if (m_days[i].date == day) row = FirstDay + i;
+        if ((!same || !had_days) && !m_days.isEmpty()) for (QDateEdit *d : { m_fromDay, m_toDay }) d->setDate(m_days.first().date);
         m_views->setCurrentRow(row);
         m_views->doItemsLayout();
         if (same) m_views->verticalScrollBar()->setValue(scroll); else m_views->scrollToItem(m_views->currentItem());
@@ -652,6 +674,9 @@ private:
         else if (view >= FirstDay && view - FirstDay < m_days.size()) rows = clipRows(m_days[view - FirstDay].first, m_days[view - FirstDay].last);
         m_model->dates = view < FirstDay;
         m_table->setColumnHidden(Clips::Camera, view != QueueView);
+        m_fromDay->setVisible(view == AllView);             /* a day in the list has its date already */
+        m_toDay->setVisible(view == AllView);
+        rangeLabel();
         if (keep && std::equal(rows.cbegin(), rows.cend(), m_model->rows().cbegin(), m_model->rows().cend())) return;    /* the == of QVector does not compile with versions after Visual Studio 2022 */
 
         QSet<QPair<QByteArray, DWORD>> selected;
@@ -723,6 +748,18 @@ private:
         m_table->selectionModel()->select(s, QItemSelectionModel::ClearAndSelect);
     }
 
+    void rangeLabel() { m_rangeLabel->setText(m_views->currentRow() == AllView ? T("Date and time range") : T("Time range")); }
+
+    /* The first selected row at the top of the list, and the place that the arrow keys and Shift start from. */
+    void showSelection()
+    {
+        int first = -1;
+        for (const QItemSelectionRange &r : m_table->selectionModel()->selection()) if (first < 0 || r.top() < first) first = r.top();
+        if (first < 0) return;
+        m_table->selectionModel()->setCurrentIndex(m_model->index(first, 0), QItemSelectionModel::NoUpdate);
+        m_table->scrollTo(m_model->index(first, Clips::Recording), QAbstractItemView::PositionAtTop);
+    }
+
     /* The files that a joined video is made of at once, in a place that the user chooses: when all of the selection is here. */
     QVector<dl_clip> toExport(const QVector<Row> &rows) const
     {
@@ -764,7 +801,7 @@ private:
         m_download->setText(only_join ? T("Join (%1)").arg(plan.clips) : n ? T("Download (%1)").arg(n) : T("Download"));
         m_download->setEnabled(n || only_join);
         m_join->setEnabled(!queue);
-        for (QWidget *w : { static_cast<QWidget *>(m_all), static_cast<QWidget *>(m_new), static_cast<QWidget *>(m_from), static_cast<QWidget *>(m_to), static_cast<QWidget *>(m_range) }) w->setEnabled(!queue && !m_model->rows().isEmpty());
+        for (QWidget *w : { static_cast<QWidget *>(m_all), static_cast<QWidget *>(m_new), static_cast<QWidget *>(m_fromDay), static_cast<QWidget *>(m_toDay), static_cast<QWidget *>(m_from), static_cast<QWidget *>(m_to), static_cast<QWidget *>(m_range) }) w->setEnabled(!queue && !m_model->rows().isEmpty());
         m_none->setEnabled(m_table->selectionModel()->hasSelection());
     }
 
@@ -1261,6 +1298,7 @@ private:
     QPushButton *m_all, *m_new, *m_none, *m_range, *m_download, *m_delete, *m_retry, *m_cancelSome, *m_cancel, *m_change, *m_open, *m_connect, *m_remove, *m_import;
     QProgressBar *m_progress;
     QTimeEdit *m_time, *m_from, *m_to;
+    QDateEdit *m_fromDay, *m_toDay;
     QCheckBox *m_older, *m_include, *m_autoOpen, *m_awake;
     QString m_previewText;
     QSet<unsigned> m_missed;                                /* jobs that failed while the window was closed */

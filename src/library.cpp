@@ -304,6 +304,19 @@ bool Library::inHours(const dl_clip &clip, const QTime &from, const QTime &to, O
     return clip.seconds && (in(wall(clip.start + clip.seconds - 1)) || (a - first + day) % day < qint64(clip.seconds));    /* the range can be shorter than the clip */
 }
 
+bool Library::inPeriod(const dl_clip &clip, const QDateTime &from, const QDateTime &to, Offsets &offsets)
+{
+    const qint64 a = from.toSecsSinceEpoch(), b = to.toSecsSinceEpoch();
+    const auto wall = [&](DWORD t) { return qint64(t) + offsets.at(t); };
+    const auto in = [&](qint64 t) { return a == b ? t == a : t >= a && t < b; };
+    const qint64 first = wall(clip.start);
+    if (a > b) return false;
+    if (in(first)) return true;
+    if (!clip.seconds) return false;
+    const qint64 last = wall(clip.start + clip.seconds - 1);
+    return in(last) || (first < a && last >= b);            /* the range can be shorter than the clip */
+}
+
 void Library::refreshJobs()
 {
     QVector<dl_job> v(int(dl_jobs(nullptr, 0)));

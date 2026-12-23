@@ -138,6 +138,7 @@
     "There is not enough space in the folder: %1 GB more are needed.": "文件夹所在磁盘空间不足：还需要 %1 GB。",
     "This camera is no longer shown in the app. The list has what was downloaded from it before.": "此摄像机已不在应用中显示。列表中是之前从该摄像机下载的录像。",
     "Time range": "时间段",
+    "Date and time range": "日期和时间范围",
     "Videos of about 60 minutes": "约 60 分钟的视频",
     "Videos to be joined once their clips are here: %1": "片段下载后待合并的视频：%1",
     "Videos with another kind of name, which are left out: %1": "因名称格式不同而未包含的视频：%1 个",

@@ -16,6 +16,8 @@
 #include <QMouseEvent>
 #include <QProgressBar>
 #include <QTimeEdit>
+#include <QDateEdit>
+#include <QCalendarWidget>
 #include <QPushButton>
 #include <QSettings>
 #include <QTimer>
@@ -302,14 +304,24 @@ int main(int argc, char **argv)
     /* a range with Shift, single ones with Ctrl */
     pick(60); pick(65, Qt::ShiftModifier); CHECK(go->isEnabled() && go->text().contains("(6)"));
     pick(62, Qt::ControlModifier); CHECK(go->text().contains("(5)"));
-    /* a range of hours takes the place of the selection: on the day that is shown, or on every day */
+    /* a range of hours takes the place of the selection on the day that is shown; the list goes to its beginning */
     QTimeEdit *from = w->findChild<QTimeEdit *>("range_from"), *to = w->findChild<QTimeEdit *>("range_to"); QAbstractButton *range = w->findChild<QAbstractButton *>("range"); CHECK(from && to && range && range->text() == QString::fromUtf8("Se\xC3\xA7")); if (!from || !to || !range) return 1;
     const auto chosen_rows = [&] { QStringList l; for (const QModelIndex &i : table->selectionModel()->selectedRows(1)) l << i.data().toString().right(8); l.sort(); return l; };
     from->setTime(QTime(3, 0)); to->setTime(QTime(3, 50)); CHECK(go->text().contains("(5)")); range->click(); CHECK(chosen_rows() == QStringList({ "03:10:00", "03:30:00" }) && go->text().contains("(2)"));
-    from->setTime(QTime(23, 45)); to->setTime(QTime(0, 11)); range->click(); CHECK(chosen_rows() == QStringList({ "00:10:00", "23:50:00" }));
-    from->setTime(QTime(3, 11)); to->setTime(QTime(3, 30)); range->click(); CHECK(chosen_rows().isEmpty() && !go->isEnabled());
-    views->setCurrentRow(1); from->setTime(QTime(3, 0)); to->setTime(QTime(4, 0)); range->click(); CHECK(chosen_rows().size() == 15 && chosen_rows().first() == "03:10:00" && chosen_rows().last() == "03:50:00" && go->text().contains("(15)"));
-    views->setCurrentRow(0); CHECK(!range->isEnabled() && !from->isEnabled() && !to->isEnabled()); views->setCurrentRow(6); CHECK(range->isEnabled() && from->isEnabled() && to->isEnabled());
+    const auto top_row = [&] { return table->indexAt(QPoint(1, 1)).row(); }; const auto first_chosen = [&] { int n = 1 << 20; for (const QModelIndex &i : table->selectionModel()->selectedRows()) n = qMin(n, i.row()); return n; };
+    table->scrollToBottom(); from->setTime(QTime(18, 0)); to->setTime(QTime(20, 0)); const int was_top = top_row(); range->click(); CHECK(was_top > first_chosen() && top_row() == first_chosen() && table->currentIndex().row() == first_chosen() && chosen_rows().size() == 6);
+    table->scrollToTop(); from->setTime(QTime(10, 0)); to->setTime(QTime(12, 0)); range->click(); CHECK(top_row() == first_chosen() && top_row() > 0 && text(top_row(), 1) == "11:50:00" && chosen_rows().size() == 6);
+    from->setTime(QTime(23, 45)); to->setTime(QTime(0, 11)); table->scrollToBottom(); range->click(); CHECK(chosen_rows() == QStringList({ "00:10:00", "23:50:00" }) && top_row() == 0 && table->currentIndex().row() == 0);
+    const int stays = top_row(); from->setTime(QTime(3, 11)); to->setTime(QTime(3, 30)); range->click(); CHECK(chosen_rows().isEmpty() && !go->isEnabled() && top_row() == stays);
+    /* in the list of all recordings, from a day and time to another */
+    QDateEdit *from_day = w->findChild<QDateEdit *>("range_from_day"), *to_day = w->findChild<QDateEdit *>("range_to_day"); CHECK(from_day && to_day); if (!from_day || !to_day) return 1;
+    const QDate today = QDate::currentDate(); CHECK(!from_day->isVisible() && !to_day->isVisible());
+    views->setCurrentRow(1); CHECK(from_day->isVisible() && to_day->isVisible() && from_day->date() == to_day->date() && views->item(2)->text().contains(QString::number(from_day->date().day())));
+    from_day->setDate(today.addDays(-3)); to_day->setDate(today.addDays(-2)); from->setTime(QTime(22, 0)); to->setTime(QTime(2, 0)); table->scrollToTop(); range->click();
+    CHECK(chosen_rows().size() == 12 && chosen_rows().first() == "00:10:00" && chosen_rows().last() == "23:50:00" && go->text().contains("(12)") && top_row() == first_chosen() && text(top_row(), 1).startsWith(today.addDays(-2).toString("yyyy-MM-dd")) && text(top_row(), 1).endsWith("01:50:00"));
+    from_day->setDate(today.addDays(-1)); CHECK(to_day->date() == today.addDays(-1)); to_day->setDate(today.addDays(-3)); CHECK(from_day->date() == today.addDays(-3));    /* never the wrong way round */
+    range->click(); CHECK(chosen_rows().isEmpty()); to->setTime(QTime(23, 0)); range->click(); CHECK(chosen_rows() == QStringList({ "22:10:00", "22:30:00", "22:50:00" })); w->grab().save(dir + "/window-all.png"); CHECK(from_day->calendarWidget()->locale().language() == QLocale::Turkish); from_day->calendarWidget()->grab().save(dir + "/calendar.png");
+    views->setCurrentRow(0); CHECK(!range->isEnabled() && !from->isEnabled() && !to->isEnabled()); views->setCurrentRow(6); CHECK(!from_day->isVisible() && range->isEnabled() && from->isEnabled() && to->isEnabled());
     pick(71); pick(70, Qt::ControlModifier); CHECK(go->text().contains("(2)"));
     QLabel *error = w->findChild<QLabel *>("error"), *now = w->findChild<QLabel *>("now"); QProgressBar *bar = w->findChild<QProgressBar *>();
     go->click();
@@ -511,23 +523,30 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents(); QCoreApplication::processEvents();
         CHECK(join->currentText() == way && join->itemText(6) == length && plan->text() == said);
         const QComboBox *folders = w->findChild<QComboBox *>("folders"); CHECK(folders && folders->width() >= folders->sizeHint().width());
-        for (QWidget *x : w->findChildren<QWidget *>()) if (x->isVisible() && x->parentWidget() == w && (qobject_cast<QAbstractButton *>(x) || qobject_cast<QTimeEdit *>(x))) CHECK(x->width() >= x->sizeHint().width());
+        for (QWidget *x : w->findChildren<QWidget *>()) if (x->isVisible() && x->parentWidget() == w && (qobject_cast<QAbstractButton *>(x) || qobject_cast<QDateTimeEdit *>(x))) CHECK(x->width() >= x->sizeHint().width());
         CHECK(join->width() >= join->sizeHint().width() && plan->width() >= plan->sizeHint().width() && w->width() == width && w->minimumSizeHint().width() <= width);
+    };
+    /* the same in the list of all recordings, where the range has dates */
+    const auto fits_all = [&](const char *label, const char *picture) {
+        views->setCurrentRow(1); pick(5); pick(12, Qt::ShiftModifier); QCoreApplication::processEvents(); QCoreApplication::processEvents(); QLabel *l = nullptr; for (QLabel *x : w->findChildren<QLabel *>()) if (x->text() == QString::fromUtf8(label)) l = x;
+        CHECK(l && l->isVisible() && l->width() >= l->sizeHint().width() && !plan->text().trimmed().isEmpty() && plan->width() >= plan->sizeHint().width() && w->width() == width && w->minimumSizeHint().width() <= width);
+        for (QDateTimeEdit *x : { static_cast<QDateTimeEdit *>(from_day), static_cast<QDateTimeEdit *>(to_day), static_cast<QDateTimeEdit *>(from), static_cast<QDateTimeEdit *>(to) }) CHECK(x->isVisible() && x->width() >= x->sizeHint().width());
+        w->grab().save(dir + picture); views->setCurrentRow(6); CHECK(!l || l->text() != QString::fromUtf8(label)); pick(5); pick(12, Qt::ShiftModifier);
     };
     set.setValue("join/manual", 4); set.setValue("join/manual_minutes", 30); { QEvent e(QEvent::LanguageChange); QCoreApplication::sendEvent(w, &e); }
     views->setCurrentRow(6); pick(5); pick(12, Qt::ShiftModifier);
-    fits(QString::fromUtf8("Her 30 dakikal\xC4\xB1k dilim i\xC3\xA7in bir video"), QString::fromUtf8("Yakla\xC5\x9F\xC4\xB1k 60 dakikal\xC4\xB1k videolar"), QString::fromUtf8("4 kay\xC4\xB1ttan 2 video \xC3\xA7\xC4\xB1kacak, en uzunu 2 dk  -  Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 4")); w->grab().save(dir + "/window-tr.png");
+    fits(QString::fromUtf8("Her 30 dakikal\xC4\xB1k dilim i\xC3\xA7in bir video"), QString::fromUtf8("Yakla\xC5\x9F\xC4\xB1k 60 dakikal\xC4\xB1k videolar"), QString::fromUtf8("4 kay\xC4\xB1ttan 2 video \xC3\xA7\xC4\xB1kacak, en uzunu 2 dk  -  Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 4")); w->grab().save(dir + "/window-tr.png"); fits_all("Tarih ve saat aral\xC4\xB1\xC4\x9F\xC4\xB1", "/all-tr.png");
     button(w, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC iptal"))->click();
     CHECK(wait([&] { return awake == ES_CONTINUOUS; }));
     CHECK(!button(w, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC iptal"))->isEnabled() && !now->isVisible());
     const auto day_name = [&](QLocale::Language l) { return QLocale(l).toString(QDate::currentDate().addDays(-4), QLocale::LongFormat); };
     languages->show(); click(languages, english); QCoreApplication::processEvents(); CHECK(w->windowTitle() == "SD card recordings" && recordings->text() == "SD card recordings" && views->item(6)->text().startsWith(day_name(QLocale::English) + "\n") && rows->headerData(2, Qt::Horizontal).toString() == "Length");
-    fits("One video for each slot of 30 minutes", "Videos of about 60 minutes", "4 recordings will make 2 videos, the longest 2 min  -  Kept as separate clips: 4"); w->grab().save(dir + "/window-en.png");
+    fits("One video for each slot of 30 minutes", "Videos of about 60 minutes", "4 recordings will make 2 videos, the longest 2 min  -  Kept as separate clips: 4"); w->grab().save(dir + "/window-en.png"); fits_all("Date and time range", "/all-en.png");
     languages->show(); click(languages, zh); wait([] { return false; }, 100);
     CHECK(w->windowTitle() == QString::fromUtf8("SD \xE5\x8D\xA1\xE5\xBD\x95\xE5\x83\x8F"));
     CHECK(views->item(6)->text().startsWith(day_name(QLocale::Chinese) + "\n"));
     CHECK(!w->testAttribute(Qt::WA_QuitOnClose));
-    fits(QString::fromUtf8("\xE6\xAF\x8F\xE4\xB8\xAA 30 \xE5\x88\x86\xE9\x92\x9F\xE6\x97\xB6\xE6\xAE\xB5\xE5\x90\x88\xE5\xB9\xB6\xE4\xB8\xBA\xE4\xB8\x80\xE4\xB8\xAA\xE8\xA7\x86\xE9\xA2\x91"), QString::fromUtf8("\xE7\xBA\xA6 60 \xE5\x88\x86\xE9\x92\x9F\xE7\x9A\x84\xE8\xA7\x86\xE9\xA2\x91"), QString::fromUtf8("4 \xE4\xB8\xAA\xE5\xBD\x95\xE5\x83\x8F\xE5\xB0\x86\xE5\x90\x88\xE5\xB9\xB6\xE4\xB8\xBA 2 \xE4\xB8\xAA\xE8\xA7\x86\xE9\xA2\x91\xEF\xBC\x8C\xE6\x9C\x80\xE9\x95\xBF 2 \xE5\x88\x86\xE9\x92\x9F  -  \xE4\xBF\x9D\xE7\x95\x99\xE4\xB8\xBA\xE5\x8D\x95\xE7\x8B\xAC\xE7\x89\x87\xE6\xAE\xB5\xE7\x9A\x84\xE5\xBD\x95\xE5\x83\x8F\xEF\xBC\x9A" "4 \xE4\xB8\xAA")); w->grab().save(dir + "/window-zh.png");
+    fits(QString::fromUtf8("\xE6\xAF\x8F\xE4\xB8\xAA 30 \xE5\x88\x86\xE9\x92\x9F\xE6\x97\xB6\xE6\xAE\xB5\xE5\x90\x88\xE5\xB9\xB6\xE4\xB8\xBA\xE4\xB8\x80\xE4\xB8\xAA\xE8\xA7\x86\xE9\xA2\x91"), QString::fromUtf8("\xE7\xBA\xA6 60 \xE5\x88\x86\xE9\x92\x9F\xE7\x9A\x84\xE8\xA7\x86\xE9\xA2\x91"), QString::fromUtf8("4 \xE4\xB8\xAA\xE5\xBD\x95\xE5\x83\x8F\xE5\xB0\x86\xE5\x90\x88\xE5\xB9\xB6\xE4\xB8\xBA 2 \xE4\xB8\xAA\xE8\xA7\x86\xE9\xA2\x91\xEF\xBC\x8C\xE6\x9C\x80\xE9\x95\xBF 2 \xE5\x88\x86\xE9\x92\x9F  -  \xE4\xBF\x9D\xE7\x95\x99\xE4\xB8\xBA\xE5\x8D\x95\xE7\x8B\xAC\xE7\x89\x87\xE6\xAE\xB5\xE7\x9A\x84\xE5\xBD\x95\xE5\x83\x8F\xEF\xBC\x9A" "4 \xE4\xB8\xAA")); w->grab().save(dir + "/window-zh.png"); fits_all("\xE6\x97\xA5\xE6\x9C\x9F\xE5\x92\x8C\xE6\x97\xB6\xE9\x97\xB4\xE8\x8C\x83\xE5\x9B\xB4", "/all-zh.png");
     join->setCurrentIndex(0); emit join->activated(0);
     /* one folder for the camera: the next recording goes there, those from before are still known */
     { QComboBox *folders = w->findChild<QComboBox *>("folders"); CHECK(folders && folders->count() == 2 && folders->currentIndex() == 0); if (!folders) return 1;

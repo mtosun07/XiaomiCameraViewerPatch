@@ -858,6 +858,16 @@ static void hours()
     const DWORD spring = local(3, 8, 1, 59, 59) + 1, autumn = local(11, 1, 2, 0, 0); CHECK(at(spring).time() == QTime(3, 0) && at(autumn - 7200).time() == QTime(1, 0) && at(autumn - 3600).time() == QTime(1, 0));
     CHECK(in(spring + 600, 60, QTime(3, 5), QTime(3, 20)) && !in(spring + 600, 60, QTime(2, 5), QTime(2, 20)) && !in(spring - 3000, 60, QTime(3, 5), QTime(3, 20)) && in(spring - 30, 60, QTime(3, 0), QTime(3, 20)));
     CHECK(in(autumn - 7200 + 600, 60, QTime(1, 5), QTime(1, 20)) && in(autumn - 3600 + 600, 60, QTime(1, 5), QTime(1, 20)) && !in(autumn + 600, 60, QTime(1, 5), QTime(1, 20)) && in(autumn + 600, 60, QTime(2, 5), QTime(2, 20)));
+    /* between two dates: what the clock shows, everything in between, also at night */
+    const auto wall = [](int month, int day, int h, int m) { return QDateTime(QDate(2026, month, day), QTime(h, m), Qt::UTC); };
+    const auto period = [](DWORD start, DWORD seconds, const QDateTime &x, const QDateTime &y) { Library::Offsets o = { -1, false, 0 }; return Library::inPeriod({ start, seconds }, x, y, o); };
+    const QDateTime x = wall(12, 5, 14, 10), y = wall(12, 7, 9, 0);
+    CHECK(period(local(12, 5, 14, 9, 1), 60, x, y) && !period(local(12, 5, 14, 9, 0), 60, x, y) && period(local(12, 5, 14, 10, 0), 0, x, y) && !period(local(12, 5, 14, 9, 59), 0, x, y));
+    CHECK(period(local(12, 6, 3, 0, 0), 60, x, y) && period(local(12, 6, 12, 0, 0), 60, x, y) && period(local(12, 7, 8, 59, 59), 60, x, y) && !period(local(12, 7, 9, 0, 0), 60, x, y));
+    CHECK(!period(local(12, 4, 15, 0, 0), 60, x, y) && !period(local(12, 7, 14, 20, 0), 60, x, y));        /* the hours alone would fit */
+    CHECK(period(local(12, 5, 14, 9, 0), 250, x, wall(12, 5, 14, 11)) && period(local(12, 5, 14, 9, 30), 60, x, x) && period(local(12, 5, 14, 10, 0), 60, x, x) && period(local(12, 5, 14, 9, 1), 60, x, x) && !period(local(12, 5, 14, 9, 0), 60, x, x) && !period(local(12, 5, 14, 11, 0), 60, x, x) && !period(local(12, 6, 3, 0, 0), 60, y, x) && !period(local(12, 5, 14, 0, 0), 86400 * 3, y, x));
+    CHECK(period(local(7, 5, 14, 20, 0), 60, wall(7, 5, 14, 10), wall(7, 5, 14, 40)) && !period(local(7, 5, 13, 20, 0), 60, wall(7, 5, 14, 10), wall(7, 5, 14, 40)));
+    CHECK(period(autumn - 7200 + 600, 60, wall(11, 1, 1, 5), wall(11, 1, 1, 20)) && period(autumn - 3600 + 600, 60, wall(11, 1, 1, 5), wall(11, 1, 1, 20)) && !period(autumn + 600, 60, wall(11, 1, 1, 5), wall(11, 1, 1, 20)));
     /* a list of many: the days in between do not disturb each other */
     { Library::Offsets o = { -1, false, 0 }; int n = 0; QElapsedTimer time; time.start(); for (int i = 15000; i > 0; i--) n += Library::inHours({ autumn + 86400 * 3 - DWORD(i) * 60, 60 }, a, b, o); CHECK(n == 10 * 30 && time.elapsed() < 500); }
     if (zone.isEmpty()) qunsetenv("TZ"); else qputenv("TZ", zone); _tzset();
