@@ -67,14 +67,19 @@ int main(int argc, char **argv)
     connected("1", false);
 
     /* no connection: given up after 90 s, and the attempts of the app end too */
-    CHECK(c.open("2", t) && b.plays == 1); c.step(t.addSecs(89)); CHECK(c.state("2") == C::Opening && b.stops == 0);
-    c.step(t.addSecs(90)); CHECK(c.state("2") == C::Failed && c.reason("2") == C::NoAnswer && b.stops == 1);
-    b.con.state = 4; CHECK(c.open("2", t.addSecs(100)) && b.plays == 2 && c.reason("2") == C::NoReason);
+    CHECK(c.open("2", t) && b.plays == 1); c.step(t.addSecs(89)); CHECK(c.state("2") == C::Opening && b.stops == 0 && c.blocked().isEmpty());
+    c.step(t.addSecs(90)); CHECK(c.state("2") == C::Failed && c.reason("2") == C::NoAnswer && b.stops == 1 && c.blocked() == (QHash<QByteArray, C::Reason>{ { "2", C::NoAnswer } }));
+    /* the app finds out later that it is only offline, or asleep */
+    b.con.state = 11; CHECK(c.blocked().isEmpty()); b.con.state = 3; CHECK(c.blocked().isEmpty()); b.con.state = 4; CHECK(c.blocked().size() == 1);
+    b.con.state = 4; CHECK(c.open("2", t.addSecs(100)) && b.plays == 2 && c.reason("2") == C::NoReason && c.blocked().value("2") == C::NoAnswer);     /* still, while it is tried again */
     c.touched(b.play, t.addSecs(110)); c.step(t.addSecs(200)); CHECK(c.state("2") == C::Failed && b.stops == 1);
     b.con.state = 11; CHECK(!c.open("2", t.addSecs(210)) && c.reason("2") == C::Offline);
     b.con.state = 3;  CHECK(!c.open("2", t.addSecs(210)) && c.reason("2") == C::Asleep);
-    b.con.state = 5;  CHECK(!c.open("2", t.addSecs(210)) && c.reason("2") == C::NeedsPin && b.plays == 2);
-    CHECK(!c.open("3", t) && c.reason("3") == C::NoAnswer);
+    b.con.state = 2;  CHECK(c.blocked().isEmpty());              /* the last try found it asleep */
+    b.con.state = 5;  CHECK(!c.open("2", t.addSecs(210)) && c.reason("2") == C::NeedsPin && b.plays == 2 && c.blocked().value("2") == C::NeedsPin);
+    CHECK(!c.open("3", t) && c.reason("3") == C::NoAnswer && !c.blocked().contains("3"));     /* not in the app */
+
+    connected("2", true); c.step(t.addSecs(220)); CHECK(c.blocked().isEmpty()); connected("2", false); b.con.state = 2; c.step(t.addSecs(230)); CHECK(c.blocked().isEmpty());     /* over once it was connected */
 
     /* clips that wait: opened again after a lost connection, but not if the user stopped the camera */
     FakeCell e("5", "Epsilon", 2); QDateTime q = t.addSecs(5000);

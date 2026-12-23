@@ -37,6 +37,16 @@ struct CardClip { DWORD start; qint64 size; QString file; };
 struct Card { QString folder; QVector<CardClip> clips; int others; };   /* others: videos with names of another kind */
 enum CardOwner { CardUnknown, CardMatches, CardDiffers };
 
+/* Why the downloads need the user, although the window may be closed. */
+struct Trouble {
+    int paused;                                             /* as dl_paused(), with something in the queue */
+    QString folder;                                         /* it cannot be used */
+    QVector<dl_job> failed;                                 /* the latest one first */
+    int join, exported, missing;                            /* joined videos that were not written: errors of Windows, and recordings that did not come */
+    QVector<QByteArray> cameras;                            /* they do not open, and something waits for them */
+    bool any() const { return paused || !folder.isEmpty() || !failed.isEmpty() || join || exported || missing || !cameras.isEmpty(); }
+};
+
 struct JoinClip { QString file; dl_clip clip; bool inside; };   /* inside: the file is a joined video that has the clip */
 class ImportThread;
 class JoinThread;
@@ -83,7 +93,12 @@ public:
     static void clearPreviews();                            /* until then they are kept, up to this size */
     static qint64 previewLimit;
 
-    void refreshJobs();                                     /* call before jobs() or add() */
+    bool folderThere();                                     /* makes it, if need be */
+    const QString &badFolder() const { return m_badFolder; }        /* the one that folderThere() could not make */
+    Trouble trouble(const QSet<QByteArray> &closed, const QDateTime &now);  /* closed: cameras that could not be opened. After refreshJobs() */
+    void seen();                                            /* the user knows of what failed until now: it is no trouble any more */
+
+    void refreshJobs();                                     /* call before jobs(), add() or trouble() */
     const QHash<ClipKey, dl_job> &jobs() const { return m_jobs; }   /* the last job of each clip */
     bool inBatch(const dl_job &j) const { return j.id >= m_batch; }  /* a batch starts when the queue was empty */
 
@@ -117,7 +132,7 @@ public:
     bool exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder);     /* target: a folder, or one file, which is replaced. false: it is one of the clips */
     struct ExportState { int videos = 0, alone = 0, error = 0, missing = 0; };  /* what came of it; error: of Windows; missing: recordings that the camera did not send, so there is no video */
     const ExportState &exportState() const { return m_exportState; }
-    void forgetExport() { if (m_exports.isEmpty()) m_exportState = ExportState(); }
+    void forgetExport() { if (m_exports.isEmpty()) m_exportState = m_exportSeen = ExportState(); }
     JoinState joinState() const;
     int version() const { return m_version; }               /* changes with joinState() and importState() */
 
@@ -149,7 +164,7 @@ public:
 private:
     struct Member { dl_clip clip; bool own; int tries; QDateTime again; };  /* own: only downloaded for the joined video */
     typedef QPair<int, qint64> Bucket;
-    struct Group { int id; QByteArray did; bool automatic; JoinChoice how; Bucket bucket; QVector<Member> clips; QDateTime again; int fails; int error; };
+    struct Group { int id; QByteArray did; bool automatic; JoinChoice how; Bucket bucket; QVector<Member> clips; QDateTime again; int fails; int error; int seen; };    /* seen: the error that the user knows of */
     static Bucket bucket(const JoinChoice &how, DWORD start);
     static Bucket bucket(const JoinChoice &how, DWORD start, int offset);
     static int groupEnd(const QVector<dl_clip> &clips, int first, const JoinChoice &how, Offsets &offsets);   /* the first clip that is not in the same video */
@@ -164,7 +179,7 @@ private:
     void storeJoins();
     struct Export { dl_camera camera; QVector<JoinClip> clips; int minutes; QString folder, file, id; bool small_files; QSet<DWORD> fetched, own; };     /* minutes: at most in one video, or 0; fetched: downloaded again for it; own: and removed afterwards */
     QVector<Export> m_exports;                              /* the first one is being written; m_threadGroup is 0 meanwhile */
-    ExportState m_exportState;
+    ExportState m_exportState, m_exportSeen;
     void startExport();
     bool nextExport();                                      /* the first one becomes one that has all its recordings; false: there is none */
     void removeFetched(const Export &x);
@@ -208,6 +223,9 @@ private:
     QHash<ClipKey, dl_job> m_jobs;
     QHash<QByteArray, QSet<DWORD>> m_saved;                 /* by camera ID; new files are added by refreshJobs() */
     QHash<ClipKey, QDateTime> m_retry;                      /* when a failed automatic download is tried again */
+    QSet<unsigned> m_failuresSeen;                          /* jobs */
+    QString m_badFolder;
+    QDateTime m_folderAgain;                                /* when it is looked at again */
     dl_job m_preview = {};
     QSet<unsigned> m_previews;                              /* the jobs that were for a preview */
     QDateTime m_worked;

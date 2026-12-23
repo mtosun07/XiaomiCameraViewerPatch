@@ -12,6 +12,7 @@
 #include <QEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
 #include <QPointer>
 #include <QTimer>
 #include <QToolButton>
@@ -40,12 +41,47 @@ protected:
             else if (menu->objectName() == QLatin1String("QMenuLanguage")) extendLanguages(menu);
         }
         else if (e->type() == QEvent::Show && o->objectName() == QLatin1String("page_mode_cbx_")) addButton(static_cast<QWidget *>(o));
-        else if (e->type() == QEvent::LanguageChange && o == m_button) m_button->setText(T("SD card recordings"));
+        else if (e->type() == QEvent::LanguageChange && o == m_button) { m_button->setText(T("SD card recordings")); showTrouble(); }
         if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
         return titlebar_event(o, e) || (g_layouts && view_event(o, e));
     }
 
+public:
+    /* The button gets a red frame and a dot while something needs the user, and tells what. */
+    void showTrouble()
+    {
+        if (!m_button) return;
+        QStringList lines = downloads_trouble(g_library, g_connector, m_window);
+        for (QString &l : lines) l = l.toHtmlEscaped();             /* a name is never taken for HTML */
+        const QString tip = lines.isEmpty() ? QString() : "<p>" + lines.join("</p><p>") + "</p>";
+        if (tip == m_button->toolTip()) return;
+        if (tip.isEmpty() != m_button->toolTip().isEmpty()) mark(!tip.isEmpty());
+        m_button->setToolTip(tip);
+    }
+
 private:
+    void mark(bool on)
+    {
+        QIcon dot;
+        if (on) {
+            const qreal scale = m_button->devicePixelRatioF();
+            QPixmap p(QSize(8, 8) * scale);
+            p.setDevicePixelRatio(scale);
+            p.fill(Qt::transparent);
+            QPainter d(&p);
+            d.setRenderHint(QPainter::Antialiasing);
+            d.setPen(Qt::NoPen);
+            d.setBrush(QColor(0xff, 0x52, 0x52));
+            d.drawEllipse(QRectF(0, 0, 8, 8));
+            d.end();
+            dot.addPixmap(p);
+        }
+        m_button->setIconSize(QSize(8, 8));
+        m_button->setIcon(dot);
+        m_button->setToolButtonStyle(on ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonTextOnly);
+        m_button->setStyleSheet(QString("QToolButton{color:#ffffff;background:transparent;border:1px solid %1;border-radius:4px;padding:0 10px;font-size:12px}QToolButton:hover{background:#00bc9c}").arg(on ? "#ff5252" : "#00bc9c"));
+    }
+
     /* In the title bar of the main window, where it cannot be overlooked. */
     void addButton(QWidget *views)
     {
@@ -53,12 +89,13 @@ private:
         if (m_button || !line || line->indexOf(views) < 0) return;
         m_button = new QToolButton(views->parentWidget());
         m_button->setObjectName("recordings_button");
-        m_button->setStyleSheet("QToolButton{color:#ffffff;background:transparent;border:1px solid #00bc9c;border-radius:4px;padding:0 10px;font-size:12px}QToolButton:hover{background:#00bc9c}");
+        mark(false);
         m_button->setFixedHeight(26);
         m_button->setFocusPolicy(Qt::NoFocus);
         m_button->setText(T("SD card recordings"));
         connect(m_button.data(), &QToolButton::clicked, this, [this] { open(); });
         line->insertWidget(line->indexOf(views), m_button);
+        showTrouble();
     }
 
     void extendMain(QMenu *menu)
@@ -165,12 +202,13 @@ static void start()
     g_library = new Library;
     g_connector = new Connector(g_library, qApp);
     g_layouts = view_start();
-    qApp->installEventFilter(new Hook(qApp));
+    Hook *hook = new Hook(qApp);
+    qApp->installEventFilter(hook);
     QTimer *t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
     t->start(10000);
     t = new QTimer(qApp);
-    QObject::connect(t, &QTimer::timeout, qApp, [] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); });
+    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); });
     t->start(2000);
     g_library->loadQueue();
     Library::clearPreviews();

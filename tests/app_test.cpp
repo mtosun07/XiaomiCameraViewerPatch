@@ -331,12 +331,17 @@ int main(int argc, char **argv)
     pick(68); go->click();
     CHECK(wait([&] { return text(68, 3) == saved_text && bar->text().startsWith("1 / 1"); }));
     CHECK(!error->isVisible() && bar->text().startsWith("1 / 1") && !bar->text().contains(fail1) && text(69, 3) == refused);
+    /* the button in the title bar tells what needs the user, but not what the user has in front */
+    const auto marked = [&](const QString &why) { return recordings->toolTip().contains(why.toHtmlEscaped()) && !recordings->icon().isNull(); };
+    const auto unmarked = [&] { return recordings->toolTip().isEmpty() && recordings->icon().isNull(); };
+    wait([] { return false; }, 2500); CHECK(w->isActiveWindow() && unmarked());
     /* a folder that cannot be made: said at once, nothing is asked of the camera */
     QSettings set(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings");
     set.setValue("folder", f.fileName() + "/x");
     pick(67); go->click();
     CHECK(error->isVisible() && error->text().startsWith(QString::fromUtf8("Klas\xC3\xB6r kullan\xC4\xB1lam\xC4\xB1yor: ")) && go->text().contains("(1)") && bar->text().startsWith("1 / 1"));
-    set.setValue("folder", dir + "/clips");
+    CHECK(wait([&] { return marked(QString::fromUtf8("Klas\xC3\xB6r kullan\xC4\xB1lam\xC4\xB1yor: ")); }));     /* that lasts, so also while the window is open */
+    set.setValue("folder", dir + "/clips"); CHECK(wait([&] { return unmarked() && !error->isVisible(); }));
     /* a full card: the newest recording takes the place of the oldest, the number stays the same */
     pick(40); pick(42, Qt::ShiftModifier); table->scrollTo(rows->index(38, 1), QAbstractItemView::PositionAtTop);
     const QString top = text(table->indexAt(QPoint(1, 1)).row(), 1), chosen = text(40, 1), current = text(42, 1);
@@ -406,6 +411,20 @@ int main(int argc, char **argv)
         const QString target = QFileInfo(f.fileName()).path() + '/' + d + '_' + text(64, 1).replace(':', '-') + f.fileName().right(19); CHECK(QDir().mkpath(target + ".part"));
         CHECK(text(64, 3).isEmpty()); twice(64); CHECK(wait([&] { return text(64, 3) == QString::fromUtf8("Ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1z: dosya yaz\xC4\xB1lamad\xC4\xB1 (eri\xC5\x9Fim engellendi)"); }));
         CHECK(QDir().rmdir(target + ".part")); again->click(); CHECK(wait([&] { return text(64, 3) == saved_text; }) && QFile::remove(target)); w->hide(); w->show(); views->setCurrentRow(6);
+    }
+    /* a failure while the window is closed, until the user has seen it there */
+    {
+        QApplication::setActiveWindow(w); CHECK(wait([&] { return unmarked(); })); const int plain = recordings->sizeHint().width(); const QString why = name + ", " + d + " 00:50:00 - " + refused, target = QFileInfo(f.fileName()).path() + '/' + d + '_' + text(64, 1).replace(':', '-') + f.fileName().right(19);
+        pick(69); go->click(); w->hide(); CHECK(wait([&] { return marked(why); }) && recordings->sizeHint().width() > plain && recordings->text() == entry_tr); wait([] { return false; }, 50); title.grab().save(dir + "/title-trouble.png");
+        const auto look = [&] { w->show(); QApplication::setActiveWindow(w); wait([] { return false; }, 700); };       /* for a moment, like a user. Without a screen, a window that was hidden does not become active by itself */
+        look(); CHECK(wait([&] { return unmarked(); }) && error->isVisible() && error->text() == why); CHECK(recordings->sizeHint().width() == plain); w->hide(); wait([] { return false; }, 2500); CHECK(unmarked());
+        /* with the window in front there is no flash of the mark, however late the window gets to it */
+        look(); views->setCurrentRow(6); QTimer *slow = nullptr; for (QTimer *t : w->findChildren<QTimer *>()) if (t->interval() == 500) slow = t; CHECK(slow); if (!slow) return 1;
+        pick(69); go->click(); slow->stop(); bool flash = false; wait([&] { flash = flash || !unmarked(); return false; }, 4500); CHECK(!flash); w->hide(); CHECK(wait([&] { return marked(why); })); slow->start(500); look(); CHECK(wait([&] { return unmarked(); })); w->hide();
+        /* also one before others that did work out: the window counts only those, but it tells of it */
+        w->show(); views->setCurrentRow(6); pick(69); go->click(); w->hide(); CHECK(wait([&] { return marked(why); })); pick(64); go->click(); CHECK(wait([&] { return QFile::exists(target); })); wait([] { return false; }, 2500); CHECK(marked(why));
+        look(); CHECK(wait([&] { return unmarked(); }) && bar->text().startsWith("1 / 1") && error->isVisible() && error->text() == why);
+        w->hide(); w->show(); CHECK(!error->isVisible()); w->hide(); CHECK(QFile::remove(target)); w->show(); views->setCurrentRow(6); CHECK(text(64, 3).isEmpty());
     }
     QAbstractButton *stay = button(w, QString::fromUtf8("\xC4\xB0ndirme s\xC3\xBCrerken")); CHECK(stay && !stay->isChecked() && awake == ES_CONTINUOUS); if (!stay) return 1;
     stay->click();
@@ -563,13 +582,16 @@ int main(int argc, char **argv)
     CHECK(x_rdt_send(s3, &six, 4) == 0 && wait([&] { return views->count() == 7 && !connect_button->isVisible(); }) && views->currentRow() == 2);
     wait([] { return false; }, 2200); CHECK(x_close(s3) == 7);           /* the state is looked at every 2 s */
     /* and by a download from its list */
-    CHECK(wait([&] { return connect_button->isVisible(); })); cell.con.state = 2;
-    views->setCurrentRow(6); pick(rows->rowCount() - 1); go->click();
+    CHECK(wait([&] { return connect_button->isVisible(); })); cell.con.state = 5;
+    /* it wants its PIN code: that is trouble when a download waits for it. One that is offline is nothing unusual */
+    connect_button->click(); CHECK(cell.plays == 1 && error->isVisible() && error->text().contains("PIN")); wait([] { return false; }, 2500); CHECK(unmarked());
+    views->setCurrentRow(6); pick(rows->rowCount() - 1); go->click(); CHECK(cell.plays == 1 && wait([&] { return marked("Zeta<i>: Kamera PIN"); }) && !recordings->toolTip().contains("<i>")); cell.con.state = 11; CHECK(wait([&] { return unmarked(); }));
+    cell.con.state = 2; connect_button->click();
     CHECK(cell.plays == 2 && !connect_button->isEnabled() && now->isVisible() && now->text().endsWith(": Zeta<i>"));
     /* a preview that is not there yet can be cancelled */
     pick(0); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle")); play->click(); CHECK(play->isEnabled() && play->text() == QString::fromUtf8("\xC4\xB0ptal") && picture->text() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor..."));
     play->click(); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle"));
-    wait([] { return false; }, 2500); cell.con.state = 11; w->grab().save(dir + "/window-waiting.png");
+    wait([] { return false; }, 2500); CHECK(marked("Zeta<i>: Kamera PIN")); cell.con.state = 11; CHECK(wait([&] { return unmarked(); }));     /* still, until it is connected */ w->grab().save(dir + "/window-waiting.png");
     CHECK(x_close(s2) == 7 && x_close(s) == 7);
     QMetaObject::invokeMethod(&app, "aboutToQuit"); wait([] { return false; }, 100);
     { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); CHECK(q.open(QIODevice::ReadOnly)); const QByteArray left = q.readAll(); CHECK(left.startsWith("555 ") && left.count('\n') == 1); }

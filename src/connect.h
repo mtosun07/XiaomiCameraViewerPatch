@@ -21,12 +21,14 @@ public:
     Reason reason(const QByteArray &did) const { return m_items.value(did).reason; }
     void touched(QWidget *w, const QDateTime &now);                                   /* the user clicked there: a camera in it is theirs */
     void step(const QDateTime &now);                            /* every few seconds */
+    QHash<QByteArray, Reason> blocked() const;                  /* cameras that could not be opened, although they are neither offline nor asleep; until they are connected */
     int version() const { return m_version; }
 
 private:
     struct Item {
         State state = Idle;
         Reason reason = NoReason;
+        Reason failed = NoReason;                               /* the last one; stays during another try */
         bool ours = false;                                      /* opened here, so it is closed here too */
         bool on = false;                                        /* connected at the last look */
         bool left = false;                                      /* stopped by the user: not opened again for the queue */

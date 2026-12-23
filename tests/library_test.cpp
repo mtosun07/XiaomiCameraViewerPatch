@@ -771,6 +771,39 @@ static void exports(const QString &dir)
     restart();
 }
 
+/* What the button in the title bar tells. */
+static void troubles(const QString &dir)
+{
+    restart(); paused = 0; cams = { camera("t1", L"One"), camera("t2", L"Two") }; const dl_camera a = cams[0], b = cams[1];
+    const DWORD h = 1796450400; const QDateTime t = at(h); const auto clip = [&](int i) { return dl_clip{ h + DWORD(i) * 60, 60 }; };
+    Library l; l.setFolder(dir + "/troubles"); l.refreshJobs(); const auto now = [&](const QSet<QByteArray> &closed = QSet<QByteArray>()) { l.refreshJobs(); return l.trouble(closed, t); };
+    CHECK(!now().any() && !now({ "t1" }).any());
+    /* a full disk, or a camera that does not open: only while something waits for it */
+    paused = 1; CHECK(!now().any()); l.add(a, clip(0)); CHECK(now().paused == 1); paused = 2; CHECK(now().paused == 2 && now().any()); paused = 0; CHECK(!now().any());
+    CHECK(now({ "t2" }).cameras.isEmpty() && now({ "t1", "t2" }).cameras == QVector<QByteArray>{ "t1" }); l.add(b, clip(0)); l.add(b, clip(1)); CHECK(now({ "t1", "t2" }).cameras == (QVector<QByteArray>{ "t1", "t2" }));
+    queue[0].state = DL_ACTIVE; CHECK(now({ "t1" }).any()); queue[0].state = DL_DONE; CHECK(!now({ "t1" }).any());
+    l.preview(a, clip(5)); queue.last().state = DL_FAILED; queue[1].state = queue[2].state = DL_DONE; paused = 1; CHECK(!now({ "t1", "t2" }).any()); paused = 0;     /* a preview is no download */
+    /* what failed: until it is seen, tried again, or here; the next failure is a new one */
+    l.add(a, clip(2)); l.add(a, clip(3)); queue[queue.size() - 1].state = queue[queue.size() - 2].state = DL_FAILED; CHECK(now().failed.size() == 2 && now().failed[0].clip.start == clip(3).start && now().failed[1].clip.start == clip(2).start);
+    l.add(a, clip(3)); CHECK(now().failed.size() == 1 && now().failed[0].clip.start == clip(2).start); touch(l.path(a, clip(2))); l.lookAgain(); l.saved(a); CHECK(!now().any());
+    finish(DL_FAILED, DL_E_NO_REPLY); CHECK(now().failed.size() == 1); l.seen(); CHECK(!now().any()); l.add(a, clip(3)); finish(DL_CANCELLED); CHECK(!now().any()); l.add(a, clip(3)); finish(DL_FAILED, DL_E_NO_REPLY); CHECK(now().failed.size() == 1); l.seen();
+    /* a folder that cannot be made: looked at again after a while, or when there is another one */
+    const QString file = dir + "/no-folder"; touch(file); l.setFolder(file + "/x"); int v = l.version(); CHECK(!now().any() && !l.folderThere() && l.version() != v && now().folder == file + "/x" && now().any());
+    CHECK(QFile::remove(file)); l.seen(); CHECK(l.trouble({}, t.addSecs(59)).folder == file + "/x"); v = l.version(); CHECK(l.trouble({}, t.addSecs(60)).folder.isEmpty() && l.badFolder().isEmpty() && l.version() != v && QDir(file + "/x").exists());
+    touch(file + "2"); l.setFolder(file + "2/x"); CHECK(!l.folderThere() && now().any()); l.setFolder(dir + "/troubles"); CHECK(!now().any() && l.folderThere());
+    /* a joined video that cannot be written: said once for each reason, and again when it was well meanwhile */
+    restart(); l.refreshJobs(); put(l.path(a, clip(10)), 1); put(l.path(a, clip(11)), 2); l.lookAgain(); setClips("t1", { clip(10).start, clip(11).start });
+    const qint64 largest = Library::largestFile; const QString list = QFileInfo(QFileInfo(l.path(a, clip(10))).path()).path() + "/joined.txt"; CHECK(QDir().mkpath(list));      /* a folder is in the way */
+    l.join(a, { clip(10), clip(11) }, { JoinAll, 0 }); const auto run = [&](const QDateTime &when) { l.joinStep(when); for (int i = 0; i < 2000 && l.joinState().percent >= 0; i++) { l.joinStep(when); QThread::msleep(2); } };
+    run(t); CHECK(l.joinState().error && now().join == l.joinState().error); l.seen(); CHECK(!now().any() && l.joinState().error); run(t.addSecs(4000)); CHECK(l.joinState().error && !now().any());
+    CHECK(QDir().rmdir(list)); run(t.addSecs(90000)); CHECK(!l.joinState().waiting && !now().any()); Library::largestFile = largest;
+    /* the same for one in a chosen place */
+    CHECK(l.exportJoined(a, { clip(10), clip(11) }, { JoinAll, 0 }, dir + "/troubles/none/x.mp4", false)); for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); }
+    CHECK(l.exportState().error && now().exported == l.exportState().error && !now().missing); l.seen(); CHECK(!now().any() && l.exportState().error); l.forgetExport();
+    CHECK(l.exportJoined(a, { clip(10), clip(11) }, { JoinAll, 0 }, dir + "/troubles/none/x.mp4", false)); for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); } CHECK(now().exported); l.forgetExport(); CHECK(!now().any());
+    restart();
+}
+
 /* Which recordings belong to a range of hours. In a time zone where the clocks are changed, whatever that of this computer is. */
 static void hours()
 {
@@ -806,7 +839,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     hours();                                                    /* first: the C library keeps the difference of the summer time that it has found before */
-    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); joinsAlone(dir); exports(dir);
+    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); joinsAlone(dir); exports(dir); troubles(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

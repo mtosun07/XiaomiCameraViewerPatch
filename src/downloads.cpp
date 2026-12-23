@@ -67,6 +67,8 @@ static const char STYLE[] =
     "QLabel#error{color:#c62828}";
 static const QColor RED(0xc6, 0x28, 0x28), GREEN(0x00, 0x87, 0x70), GREY(0x7f, 0x7f, 0x7f);
 
+static bool inFront(const QWidget *w) { return w->isVisible() && !w->isMinimized() && w->isActiveWindow(); }
+
 static const int CARD_WIDTH = 196, CARD_HEIGHT = 54;        /* of a camera, with the space around it */
 
 static QLocale text_locale() { return text_turkish() ? QLocale(QLocale::Turkish) : T("Download") == QLatin1String("Download") ? QLocale(QLocale::English) : QLocale(QLocale::Chinese); }
@@ -291,7 +293,6 @@ public:
             const QString d = QFileDialog::getExistingDirectory(this, T("Folder"), g_library->folder());
             if (d.isEmpty()) return;
             g_library->setFolder(d);
-            m_badFolder.clear();
             texts();
             rebuild();
         });
@@ -312,10 +313,30 @@ public:
         connect(m_include, &QCheckBox::clicked, this, [this](bool on) { g_library->setAutoCamera(m_did, on); });
 
         QTimer *t = new QTimer(this);
-        connect(t, &QTimer::timeout, this, [this] { if (isVisible() && version() != m_version) refresh(); });
+        connect(t, &QTimer::timeout, this, [this] { if (isVisible() && (version() != m_version || (inFront(this) && !m_inFront))) refresh(); });
         t->start(500);
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_preview->say(QString()); Library::clearPreviews(); });
         texts();
+    }
+
+    static QStringList trouble(Library *library, const Connector *connector, const QWidget *window)
+    {
+        const QHash<QByteArray, Connector::Reason> blocked = connector->blocked();
+        const Trouble t = library->trouble(blocked.keys().toSet(), QDateTime::currentDateTime());
+        QStringList lines;
+        if (!t.any()) return lines;
+        QHash<QByteArray, QString> names;
+        for (const dl_camera &c : library->cameras()) names.insert(c.did, Library::cameraName(c));
+        const bool told = window && inFront(window);
+        if (!t.folder.isEmpty()) lines << badFolder(t.folder);
+        if (t.paused) lines << paused(t.paused);
+        for (const QByteArray &did : t.cameras) lines << names.value(did, QString::fromUtf8(did)) + ": " + notOpened(blocked[did]);
+        if (told) return lines;
+        if (!t.failed.isEmpty()) lines << failedLine(t.failed[0], names.value(t.failed[0].did, QString::fromUtf8(t.failed[0].did)), t.failed.size());
+        if (t.join) lines << notJoined(t.join);
+        if (t.exported) lines << notWritten(t.exported);
+        if (t.missing) lines << notCome(t.missing);
+        return lines;
     }
 
 protected:
@@ -339,6 +360,7 @@ protected:
         if (!e->spontaneous()) {                            /* not when it was only minimized */
             g_library->lookAgain();
             m_notDeleted = false;
+            m_missed.clear();
             if (m_importSeen) g_library->forgetImport();
             if (m_exportSeen) g_library->forgetExport();
             m_did.clear();
@@ -485,7 +507,7 @@ private:
         if (card.others) text << T("Videos with another kind of name, which are left out: %1").arg(card.others);
         bool possible = !clips.isEmpty();
         if (possible) {
-            if (!folderThere()) { refresh(); return; }
+            if (!g_library->folderThere()) { refresh(); return; }
             const QStorageInfo disk(g_library->folder());
             const qint64 missing = size + Library::spareRoom - disk.bytesAvailable();
             if (disk.isValid() && missing > 0) { text << T("There is not enough space in the folder: %1 GB more are needed.").arg(gigabytes(missing)); possible = false; }
@@ -765,7 +787,7 @@ private:
         g_library->forgetExport();
         const QVector<dl_clip> files = how.period == JoinNone ? QVector<dl_clip>() : toExport(rows);
         if (!files.isEmpty()) { exportJoined(*c, files, how); return; }
-        if (!folderThere()) { refresh(); return; }          /* the choice stays for the next try */
+        if (!g_library->folderThere()) { refresh(); return; }          /* the choice stays for the next try */
         g_library->refreshJobs();
         int added = 0;
         if (how.period == JoinNone) {
@@ -800,7 +822,7 @@ private:
                 m.exec();
                 return;
             }
-            if (!folderThere()) { refresh(); return; }
+            if (!g_library->folderThere()) { refresh(); return; }
         }
         const SameFolder same;
         bool known;
@@ -832,17 +854,10 @@ private:
         refresh();
     }
 
-    bool folderThere()
-    {
-        const QString folder = g_library->folder();
-        m_badFolder = QDir().mkpath(folder) ? QString() : folder;
-        return m_badFolder.isEmpty();
-    }
-
     /* The recording that is shown is here already, in the temporary folder. */
     void keep(const dl_camera &c, const dl_clip &clip)
     {
-        if (folderThere()) {
+        if (g_library->folderThere()) {
             g_library->refreshJobs();
             g_library->keepAlone({ ClipKey(c.did, clip.start) });
             if (g_library->add(c, clip)) want(QSet<QByteArray>() << QByteArray(c.did));   /* it could not be copied */
@@ -883,7 +898,7 @@ private:
 
     void retry()
     {
-        if (folderThere()) want(g_library->retryFailed());
+        if (g_library->folderThere()) want(g_library->retryFailed());
         refresh();
     }
 
@@ -1087,6 +1102,26 @@ private:
         }
     }
 
+    static QString failedLine(const dl_job &last, const QString &camera, int n = 1) { return QString("%1, %2 - %3").arg(camera, at(last.clip.start).toString("yyyy-MM-dd HH:mm:ss"), failure(last)) + (n > 1 ? "  -  " + T("%1 failed").arg(n) : QString()); }
+    static QString badFolder(const QString &folder) { return T("The folder cannot be used: %1").arg(QDir::toNativeSeparators(folder)); }
+    static QString paused(int why) { return why == 2 ? T("The folder cannot be reached. The downloads go on by themselves once it is back.") : T("The disk is full. The downloads go on by themselves once there is space."); }
+    static QString notJoined(int error) { return T("A joined video could not be written and is tried again: %1").arg(reason(error)); }
+    static QString notWritten(int error) { return T("A joined video could not be written: %1").arg(reason(error)); }
+    static QString notCome(int recordings) { return T("A joined video was not written, because recordings did not come from the camera: %1").arg(recordings); }
+
+    /* Failures from the time when the window was closed can belong to an earlier batch, which the window does not count any more. */
+    QString missed()
+    {
+        const Trouble t = g_library->trouble(QSet<QByteArray>(), QDateTime::currentDateTime());
+        for (const dl_job &j : t.failed) if (!g_library->inBatch(j)) m_missed.insert(j.id);
+        m_inFront = inFront(this);                              /* else again as soon as it is */
+        if (m_inFront) g_library->seen();
+        int n = 0;
+        dl_job last = {};
+        for (const dl_job &j : g_library->jobs()) if (m_missed.contains(j.id) && j.state == DL_FAILED) { n++; if (j.id > last.id) last = j; }
+        return n ? failedLine(last, m_names.value(last.did, QString::fromUtf8(last.did)), n) : QString();
+    }
+
     static QString progress(const dl_job &j) { return j.size ? QString("%1%").arg(quint64(j.received) * 100 / j.size) : T("Downloading"); }
 
     QString clipStatus(const Row &r, QColor *color) const
@@ -1159,16 +1194,16 @@ private:
         m_now->setText(lines.join('\n'));
         m_now->setVisible(!lines.isEmpty());
 
+        const QString before = missed();                        /* first: it looks at the folder again */
         QString error;
         if (m_notDeleted) error = T("Some files were not deleted.");
-        else if (!m_badFolder.isEmpty()) error = T("The folder cannot be used: %1").arg(QDir::toNativeSeparators(m_badFolder));
-        else if (dl_paused() && waiting)
-            error = dl_paused() == 2 ? T("The folder cannot be reached. The downloads go on by themselves once it is back.") : T("The disk is full. The downloads go on by themselves once there is space.");
-        else if (failed)
-            error = QString("%1, %2 - %3").arg(m_names.value(last.did, QString::fromUtf8(last.did)), at(last.clip.start).toString("yyyy-MM-dd HH:mm:ss"), failure(last));
-        if (join.error) error += (error.isEmpty() ? "" : "\n") + T("A joined video could not be written and is tried again: %1").arg(reason(join.error));
-        if (written.error) error += (error.isEmpty() ? "" : "\n") + T("A joined video could not be written: %1").arg(reason(written.error));
-        if (written.missing) error += (error.isEmpty() ? "" : "\n") + T("A joined video was not written, because recordings did not come from the camera: %1").arg(written.missing);
+        else if (!g_library->badFolder().isEmpty()) error = badFolder(g_library->badFolder());
+        else if (dl_paused() && waiting) error = paused(dl_paused());
+        else if (failed) error = failedLine(last, m_names.value(last.did, QString::fromUtf8(last.did)));
+        if (!before.isEmpty()) error += (error.isEmpty() ? "" : "\n") + before;
+        if (join.error) error += (error.isEmpty() ? "" : "\n") + notJoined(join.error);
+        if (written.error) error += (error.isEmpty() ? "" : "\n") + notWritten(written.error);
+        if (written.missing) error += (error.isEmpty() ? "" : "\n") + notCome(written.missing);
         QString why;
         if (import.error) why = import.error < 0 ? T("The card cannot be read any more. The next import goes on from there.") : T("The import has stopped: %1").arg(reason(import.error));
         else if (import.failed) why = T("Recordings on the card that are damaged or could not be copied: %1").arg(import.failed);
@@ -1222,14 +1257,15 @@ private:
     QProgressBar *m_progress;
     QTimeEdit *m_time, *m_from, *m_to;
     QCheckBox *m_older, *m_include, *m_autoOpen, *m_awake;
-    QString m_badFolder, m_previewText;
+    QString m_previewText;
+    QSet<unsigned> m_missed;                                /* jobs that failed while the window was closed */
     bool m_deleting = false, m_notDeleted = false, m_play = false;              /* play: as soon as the preview is there */
     Row m_previewRow = {}, m_saidRow = {};                  /* the recording of the preview area, and of its text */
     LONG m_version = -1;
     int m_imported = 0;
     bool m_importSeen = false;                              /* what came of the import has been shown */
     bool m_exportSeen = false;                              /* the same for the joined videos in a chosen place */
-    bool m_building = false;
+    bool m_building = false, m_inFront = false;
     QStringList m_ids;
     QHash<QByteArray, QString> m_names;
     QByteArray m_did;                                       /* the camera that is shown */
@@ -1240,6 +1276,8 @@ private:
     QSet<DWORD> m_unlisted;                                 /* clips that are only here */
     QSet<DWORD> m_saved, m_inVideo;                         /* alone or in a joined video; the latter */
 };
+
+QStringList downloads_trouble(Library *library, const Connector *connector, const QWidget *window) { return Window::trouble(library, connector, window); }
 
 QWidget *downloads_window(Library *library, Connector *connector)
 {

@@ -134,6 +134,20 @@ The app draws its title bar itself. Its class has the same code twice, at `0x487
 
 The module handles these mouse events before the app does, and presses the app's own buttons, `max_btn_` and `restore_btn_`. Nothing is changed in the EXE for this.
 
+### Trouble mark
+
+Every two seconds the module checks whether downloads need the user, and marks the button **SD card recordings** in the title bar. The tooltip has a line for each reason.
+
+| Reason | Until |
+|---|---|
+| The disk is full or the folder is away, and something is in the queue | The queue goes on |
+| The folder cannot be made | It can, which is tried every 60 seconds, or another one is chosen |
+| A download has failed for good | It is tried again, the recording is here, or the user has seen it in the window |
+| A joined video was not written | It is written, or the user has seen it in the window |
+| A camera needs its PIN code or did not connect, and something waits for it | It is connected |
+
+This applies to all downloads in the queue, not only to automatic ones. A camera that is offline or asleep is no reason. Something counts as seen when the window is open and active.
+
 ### Files
 
 | Place | Content |

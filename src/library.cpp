@@ -17,6 +17,7 @@
 /* A clip that ended less than this ago may still be open in the camera. */
 static const qint64 SETTLE_SECONDS = 120;
 static const int RETRY_SECONDS = 30 * 60;                       /* after a failed automatic download */
+static const int FOLDER_SECONDS = 60;                           /* between two looks at a folder that cannot be used: on a network drive that can take long */
 
 QSettings &settings()
 {
@@ -45,7 +46,7 @@ void Library::setFolder(const QString &folder)
     for (Group &g : m_groups) {
         g.clips.erase(std::remove_if(g.clips.begin(), g.clips.end(), [&](const Member &m) { return m_saved[g.did].contains(m.clip.start); }), g.clips.end());
         g.again = QDateTime();
-        g.error = 0;
+        g.error = g.seen = 0;
     }
     m_smallFiles = false;
     noteJoins();
@@ -327,6 +328,53 @@ void Library::refreshJobs()
         }
         t = m_targets.erase(t);
     }
+}
+
+/* ---- what needs the user ---- */
+
+bool Library::folderThere()
+{
+    const QString was = m_badFolder, f = folder();
+    m_badFolder = QDir().mkpath(f) ? QString() : f;
+    m_folderAgain = QDateTime();
+    if (m_badFolder != was) m_version++;
+    return m_badFolder.isEmpty();
+}
+
+Trouble Library::trouble(const QSet<QByteArray> &closed, const QDateTime &now)
+{
+    Trouble t = {};
+    if (!m_badFolder.isEmpty()) {
+        if (!m_folderAgain.isValid()) m_folderAgain = now.addSecs(FOLDER_SECONDS);
+        if (m_badFolder != folder()) { m_badFolder.clear(); m_version++; }
+        else if (now >= m_folderAgain) folderThere();
+    }
+    t.folder = m_badFolder;
+    bool waiting = false;
+    for (const dl_job &j : m_jobs) {
+        if (j.state == DL_FAILED && !m_failuresSeen.contains(j.id) && !m_alone.value(j.did).contains(j.clip.start)) t.failed << j;    /* it can have come from the card since */
+        if (j.state != DL_QUEUED && j.state != DL_ACTIVE) continue;
+        waiting = true;
+        if (closed.contains(j.did) && !t.cameras.contains(j.did)) t.cameras << j.did;
+    }
+    std::sort(t.failed.begin(), t.failed.end(), [](const dl_job &a, const dl_job &b) { return a.id > b.id; });
+    std::sort(t.cameras.begin(), t.cameras.end());
+    if (waiting) t.paused = dl_paused();
+    for (Group &g : m_groups) {
+        if (!g.error) g.seen = 0;
+        if (!t.join && g.error != g.seen) t.join = g.error;
+    }
+    if (m_exportState.error != m_exportSeen.error) t.exported = m_exportState.error;
+    if (m_exportState.missing != m_exportSeen.missing) t.missing = m_exportState.missing;
+    return t;
+}
+
+void Library::seen()
+{
+    m_failuresSeen.clear();
+    for (const dl_job &j : m_jobs) if (j.state == DL_FAILED) m_failuresSeen.insert(j.id);
+    for (Group &g : m_groups) g.seen = g.error;
+    m_exportSeen = m_exportState;
 }
 
 /* ---- previews ---- */

@@ -227,7 +227,7 @@ Library::Group &Library::group(const QByteArray &did, bool automatic, const Join
 {
     const Bucket b = bucket(how, start);
     if (automatic) for (Group &g : m_groups) if (g.automatic && g.did == did && g.how == how && g.bucket == b) return g;
-    m_groups << Group{ ++m_lastGroup, did, automatic, how, b, {}, QDateTime(), 0, 0 };
+    m_groups << Group{ ++m_lastGroup, did, automatic, how, b, {}, QDateTime(), 0, 0, 0 };
     return m_groups.last();
 }
 
@@ -708,7 +708,7 @@ void Library::loadJoins()
     for (const QByteArray &line : m_storedJoins.split('\n')) {
         const QList<QByteArray> p = line.trimmed().split(' ');
         if (p.size() == 5 && p[0] == "g" && !p[1].isEmpty() && p[1].size() < DL_ID_LEN)
-            m_groups << Group{ ++m_lastGroup, p[1], p[2] == "1", { JoinPeriod(qBound(0, p[3].toInt(), int(JoinLength))), qBound(2, p[4].toInt(), MAX_MINUTES) }, Bucket(), {}, QDateTime(), 0, 0 };
+            m_groups << Group{ ++m_lastGroup, p[1], p[2] == "1", { JoinPeriod(qBound(0, p[3].toInt(), int(JoinLength))), qBound(2, p[4].toInt(), MAX_MINUTES) }, Bucket(), {}, QDateTime(), 0, 0, 0 };
         else if (p.size() == 4 && p[0] == "c" && p[1].toUInt() && !m_groups.isEmpty() && !all.contains(ClipKey(m_groups.last().did, p[1].toUInt()))) {
             all.insert(ClipKey(m_groups.last().did, p[1].toUInt()));
             m_groups.last().clips << Member{ { DWORD(p[1].toUInt()), DWORD(p[2].toUInt()) }, p[3] == "1", 0, QDateTime() };

@@ -63,7 +63,7 @@ static QAbstractButton *playButton(QWidget *cell)
 bool Connector::fail(Item &i, Reason r)
 {
     i.state = Failed;
-    i.reason = r;
+    i.reason = i.failed = r;
     i.ours = false;
     m_version++;
     return false;
@@ -91,6 +91,20 @@ bool Connector::open(const QByteArray &did, const QDateTime &now)
     m_version++;
     if (i.ours) play->click();
     return true;
+}
+
+QHash<QByteArray, Connector::Reason> Connector::blocked() const
+{
+    QHash<QByteArray, Reason> h;
+    for (auto i = m_items.cbegin(); i != m_items.cend(); ++i) {
+        if (i->failed != NeedsPin && i->failed != NoAnswer) continue;
+        const QWidget *cell = findCell(i.key());
+        if (!cell) continue;                                    /* the user has logged out, for example */
+        const void *content = at<const void *>(cell, 0x24);
+        const int state = content ? at<int>(content, 0x2C) : 0;
+        if (state != CellOffline && state != Sleeping) h.insert(i.key(), i->failed);     /* the app can notice that later */
+    }
+    return h;
 }
 
 void Connector::close(const QByteArray &did)
@@ -123,7 +137,7 @@ void Connector::step(const QDateTime &now)
     for (const dl_camera &c : m_library->cameras()) {
         const QByteArray did = c.did;
         Item &seen = m_items[did];
-        if (c.connected) { seen.on = true; seen.left = false; }
+        if (c.connected) { seen.on = true; seen.left = false; seen.failed = NoReason; }
         else if (seen.on) {
             seen.on = false;
             if (seen.touched.isValid() && seen.touched.secsTo(now) <= TOUCH_SECONDS) { seen.left = true; seen.tried = now; }
