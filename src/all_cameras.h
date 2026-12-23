@@ -6,11 +6,15 @@
 #include <QPointer>
 #include <QTimer>
 #include <QToolButton>
+#include <functional>
 
 class AllCameras : public QObject {
 public:
     AllCameras(Connector *connector, QObject *parent);
     void addButton(QWidget *views);                             /* before that button of the app */
+
+    std::function<void()> openSettings;                         /* for the entry "Camera settings"; without it there is none */
+    bool say(const QString &text);                              /* something else, at the same place; false: not possible now */
 
     void connectAll(const QStringList &ids, const QDateTime &now);
     void stopAll(const QStringList &ids, const QDateTime &now);         /* ends what they record, too */
@@ -51,6 +55,7 @@ private:
     void menu();
     void askStop(const QStringList &ids);
     void tell();
+    bool show(const QString &text);
 
     Connector *m_connector;
     QVector<Item> m_items;                                      /* in the order of the room */

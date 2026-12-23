@@ -318,12 +318,15 @@ void AllCameras::menu()
     const QAction *play = m.addAction(T("Open all cameras")), *stop = m.addAction(T("Close all cameras"));
     const QAction *record = m.addAction(T("Record all")), *end = m.addAction(T("Stop recording"));
     for (QAction *a : m.actions()) a->setEnabled(!ids.isEmpty());
+    const QAction *set = nullptr;
+    if (openSettings) { m.addSeparator(); set = m.addAction(T("Camera settings")); }      /* of all cameras, whatever room is selected */
     const QAction *chosen = m.exec(m_button->mapToGlobal(QPoint(0, m_button->height())));
     if (!chosen) return;
     if (chosen == play) connectAll(ids, QDateTime::currentDateTime());
     else if (chosen == stop) askStop(ids);
     else if (chosen == record) recordAll(ids, QDateTime::currentDateTime());
     else if (chosen == end) endAll(ids, QDateTime::currentDateTime());
+    else if (chosen == set) openSettings();
 }
 
 void AllCameras::askStop(const QStringList &ids)
@@ -341,9 +344,9 @@ void AllCameras::askStop(const QStringList &ids)
 }
 
 /* Below the button. A window of its own, because the video may be drawn over any other. */
-void AllCameras::tell()
+bool AllCameras::show(const QString &text)
 {
-    if (!m_button || !m_button->isVisible() || m_button->window()->isMinimized()) { if (m_notice) m_notice->hide(); return; }
+    if (!m_button || !m_button->isVisible() || m_button->window()->isMinimized()) { if (m_notice) m_notice->hide(); return false; }
     if (!m_notice) {
         m_notice = new QLabel(m_button->window(), Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
         m_notice->setObjectName("all_cameras_notice");
@@ -352,7 +355,7 @@ void AllCameras::tell()
         m_notice->setStyleSheet("QLabel{color:#ffffff;background:#323232;border:1px solid #00bc9c;padding:8px 12px;font-size:12px}");
     }
     const QWidget *window = m_button->window();
-    m_notice->setText(text());
+    m_notice->setText(text);
     m_notice->setWordWrap(false);
     QSize size = m_notice->sizeHint();
     if (size.width() > window->width()) {
@@ -363,5 +366,18 @@ void AllCameras::tell()
     const QPoint below = m_button->mapToGlobal(QPoint(0, m_button->height() + 6));
     m_notice->move(qMax(window->mapToGlobal(QPoint(0, 0)).x(), qMin(below.x(), window->mapToGlobal(QPoint(window->width(), 0)).x() - m_notice->width())), below.y());
     m_notice->show();
+    return true;
+}
+
+void AllCameras::tell()
+{
+    show(text());
     if (busy()) m_hide.stop(); else m_hide.start();
+}
+
+bool AllCameras::say(const QString &text)
+{
+    if (busy() || m_hide.isActive() || !show(text)) return false;       /* what came of the last command is read first */
+    m_hide.start();
+    return true;
 }

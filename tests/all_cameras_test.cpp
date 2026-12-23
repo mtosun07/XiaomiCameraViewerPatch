@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
+#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
@@ -34,6 +35,7 @@ public:
 class NoShow : public QObject { bool eventFilter(QObject *o, QEvent *e) override { return e->type() == QEvent::Show && o->objectName() == "ask_stop"; } };
 
 static QWidget *top(const char *name) { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == name) return w; return nullptr; }
+static QStringList lines(QMenu *m) { QStringList l; for (QAction *a : m->actions()) if (a->isVisible()) l << (a->isSeparator() ? QString("-") : a->text()); return l; }
 static QLabel *notice() { return static_cast<QLabel *>(top("all_cameras_notice")); }
 static QString said() { return notice() && notice()->isVisible() ? notice()->text() : QString(); }
 
@@ -82,7 +84,7 @@ static void frame(QSettings &set)
     set.setValue("window/place", QRect(10, 20, 120, 60)); set.sync(); { Frame f; f.open(); CHECK(f.window.geometry() == QRect(10, 20, 200, 150)); }
 }
 
-struct Seen { QStringList entries; QList<bool> enabled; bool fits = false; };
+struct Seen { QStringList entries; QList<bool> enabled; bool fits = false; int separator = -1; };
 /* Opens the menu below the button and chooses an entry; -1: none. */
 static Seen choose(QToolButton *button, int entry)
 {
@@ -90,10 +92,10 @@ static Seen choose(QToolButton *button, int entry)
     QTimer::singleShot(0, [&] {
         QMenu *m = static_cast<QMenu *>(top("all_cameras_menu"));
         if (!m) return;
-        for (QAction *a : m->actions()) { s.entries << a->text(); s.enabled << a->isEnabled(); }
+        QList<QAction *> all; for (QAction *a : m->actions()) if (a->isSeparator()) s.separator = all.size(); else { all << a; s.entries << a->text(); s.enabled << a->isEnabled(); }
         s.fits = m->width() >= m->sizeHint().width();
         if (entry < 0) { m->close(); return; }
-        m->setActiveAction(m->actions()[entry]);
+        m->setActiveAction(all[entry]);
         QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         QCoreApplication::sendEvent(m, &e);
     });
@@ -138,6 +140,8 @@ int main(int argc, char **argv)
     const auto sent = [] { QMutexLocker l(&cloud.lock); return cloud.sent.size(); };
     CHECK(wait([&] { return sent() == 1; }) && cloud.sent[0].path == "/miotspec/prop/set" && cloud.sent[0].params == QJsonArray({ QJsonObject{ { "did", "902" }, { "siid", 2 }, { "piid", 7 }, { "value", 0 } } }) && cloud.sent[0].thread != GetCurrentThreadId());
     { const auto left = [] { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.sync(); return s.contains("camera/902/wanted/card_recording"); }; CHECK(left() && wait([&] { return !left(); }, 12000) && sent() == 2 && cloud.sent[1].path == "/miotspec/prop/get"); }
+    /* and is told once below the button, because the window for it is closed */
+    CHECK(wait([] { return said() == QString::fromUtf8("Uyguland\xC4\xB1: n - SD karta kay\xC4\xB1t: S\xC3\xBCrekli"); }, 4000)); CHECK(wait([] { return said().isEmpty(); }, 9000) && !wait([] { return !said().isEmpty(); }, 2500));
     QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
     CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
     const QString play_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 a\xC3\xA7"), stop_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 kapat"), arrow = QString(" ") + QChar(0x25BE);
@@ -149,12 +153,23 @@ int main(int argc, char **argv)
     bar(720); CHECK(apart() && name->width() > 0 && name->width() < 100 && name->text().endsWith(QChar(0x2026)) && button->width() >= button->sizeHint().width() && recordings->width() >= recordings->sizeHint().width()); u->bar->grab().save(dir + "/bar-720.png");
     bar(640); CHECK(apart() && name->width() == 0); u->bar->grab().save(dir + "/bar-640.png");
     bar(1300); CHECK(name->width() == 100 && name->text() == "Somebody Else");
-    /* before the app has its main window ready there is nothing to choose */
-    { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur") }) && s.enabled == QList<bool>({ false, false, false, false }) && s.fits); }
+    /* before the app has its main window ready there is nothing to choose, but the settings of all cameras */
+    const QString settings_tr = QString::fromUtf8("Kamera ayarlar\xC4\xB1");
+    { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur"), settings_tr }) && s.enabled == QList<bool>({ false, false, false, false, true }) && s.fits && s.separator == 4); }
     u->state = 7; u->room = u->all; app<CallInt>(0x45C830)(u, nullptr, 2);
-    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ true, true, true, true }) && c[0]->plays == 0 && !notice()); }
+    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ true, true, true, true, true }) && c[0]->plays == 0 && said().isEmpty()); }
 
-    u->state = 3; CHECK(choose(button, -1).enabled == QList<bool>({ false, false, false, false })); u->state = 7;      /* the app gets its list of cameras again */
+    u->state = 3; CHECK(choose(button, -1).enabled == QList<bool>({ false, false, false, false, true })); u->state = 7;      /* the app gets its list of cameras again */
+
+    /* the window with the settings, from here and from the user menu, where every entry of the module has a separator */
+    CHECK(!top("camera_settings")); choose(button, 4); QWidget *panel = top("camera_settings"); CHECK(panel && panel->isVisible() && panel->windowTitle() == settings_tr && panel->findChild<QListWidget *>("cameras")->count() == 3 && c[0]->plays == 0 && said().isEmpty()); if (!panel) return 1; panel->hide();
+    {
+        const QString files = "files", devices = QCoreApplication::translate("FaceMenu", "QMenuManageDevices"), recordings_tr = QString::fromUtf8("SD kart kay\xC4\xB1tlar\xC4\xB1"), layouts_tr = QString::fromUtf8("Kamera d\xC3\xBCzenleri");
+        QMenu m; m.setObjectName("QMenuMain"); m.addAction(files); m.addSeparator(); m.addAction(devices); m.show(); m.hide(); m.show();
+        CHECK(lines(&m) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr, "-", devices }));
+        for (QAction *a : m.actions()) if (a->text() == settings_tr) a->trigger(); CHECK(panel->isVisible() && top("camera_settings") == panel); panel->hide(); m.hide();
+        QMenu other; other.setObjectName("QMenuMain"); other.addAction(files); other.show(); CHECK(lines(&other) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr })); other.hide();
+    }
 
     /* only the cameras of the selected room, also when they are on another page or not shown */
     u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
@@ -202,26 +217,26 @@ int main(int argc, char **argv)
     choose(button, 3); CHECK(said() == QString::fromUtf8("Kay\xC4\xB1t yapan kamera yoktu") && number() == dot + "1"); c[0]->end->click(); CHECK(number().isEmpty() && count->isHidden()); u->room = u->all; c[2]->record->click(); CHECK(number() == dot + "1");
 
     /* the texts have room in each language, the longest result also in a narrow window */
-    const auto fits = [&](const QString &name, const QString &play, const QString &result, const char *picture, const QString &record, const QString &end, const QString &tip) {
+    const auto fits = [&](const QString &name, const QString &play, const QString &result, const char *picture, const QString &record, const QString &end, const QString &tip, const QString &set) {
         window.resize(1300, 800); QCoreApplication::processEvents();
         CHECK(wait([&] { return button->text() == name + arrow && button->width() >= button->sizeHint().width(); }) && button->height() >= button->fontMetrics().height());
-        const Seen s = choose(button, -1); CHECK(s.fits && s.entries.value(0) == play && s.entries.value(2) == record && s.entries.value(3) == end && count->toolTip() == tip);
+        const Seen s = choose(button, -1); CHECK(s.fits && s.entries.value(0) == play && s.entries.value(2) == record && s.entries.value(3) == end && s.entries.value(4) == set && count->toolTip() == tip);
         narrow(QString(picture).replace("notice", "bar"));
         const int states[] = { 11, 14, 5 }; for (int i = 0; i < 3; i++) c[i]->con.state = states[i];
         choose(button, 0); CHECK(said() == result && notice()->width() >= notice()->sizeHint().width()); notice()->grab().save(dir + picture);
         window.resize(320, 800); choose(button, 0); CHECK(said() == result && notice()->width() <= 320 && notice()->height() >= notice()->heightForWidth(notice()->width()) && notice()->x() >= window.mapToGlobal(QPoint(0, 0)).x());
     };
-    fits(QString::fromUtf8("T\xC3\xBCm kameralar"), play_tr, QString::fromUtf8("1 \xC3\xA7" "evrimd\xC4\xB1\xC5\x9F\xC4\xB1, 1 PIN kodu bekliyor, 1 uygulamada desteklenmiyor"), "/notice-tr.png", QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur"), QString::fromUtf8("B\xC3\xBCt\xC3\xBCn odalarda kay\xC4\xB1t yapan kamera: 1"));
+    fits(QString::fromUtf8("T\xC3\xBCm kameralar"), play_tr, QString::fromUtf8("1 \xC3\xA7" "evrimd\xC4\xB1\xC5\x9F\xC4\xB1, 1 PIN kodu bekliyor, 1 uygulamada desteklenmiyor"), "/notice-tr.png", QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur"), QString::fromUtf8("B\xC3\xBCt\xC3\xBCn odalarda kay\xC4\xB1t yapan kamera: 1"), settings_tr);
     QMenu *languages = new QMenu; languages->setObjectName("QMenuLanguage"); QActionGroup group(languages);
     for (const char *s : { "x", "English" }) { QAction *a = languages->addAction(s); a->setCheckable(true); a->setActionGroup(&group); }
     languages->show(); languages->hide(); languages->actions()[1]->setChecked(true); QCoreApplication::installTranslator(&texts);
-    fits("All cameras", "Open all cameras", "1 offline, 1 waiting for the PIN code, 1 not supported by the app", "/notice-en.png", "Record all", "Stop recording", "Cameras that are recording, in all rooms: 1");
+    fits("All cameras", "Open all cameras", "1 offline, 1 waiting for the PIN code, 1 not supported by the app", "/notice-en.png", "Record all", "Stop recording", "Cameras that are recording, in all rooms: 1", "Camera settings");
     texts.chinese = true; QCoreApplication::installTranslator(&texts);
-    fits(QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("\xE6\x89\x93\xE5\xBC\x80\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("1 \xE4\xB8\xAA\xE7\xA6\xBB\xE7\xBA\xBF, 1 \xE4\xB8\xAA\xE9\x9C\x80\xE8\xA6\x81 PIN \xE7\xA0\x81, 1 \xE4\xB8\xAA\xE4\xB8\x8D\xE5\x8F\x97\xE5\xBA\x94\xE7\x94\xA8\xE6\x94\xAF\xE6\x8C\x81"), "/notice-zh.png", QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE5\x81\x9C\xE6\xAD\xA2\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE6\x89\x80\xE6\x9C\x89\xE6\x88\xBF\xE9\x97\xB4\xE4\xB8\xAD\xE6\xAD\xA3\xE5\x9C\xA8\xE5\xBD\x95\xE5\x88\xB6\xE7\x9A\x84\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA\xEF\xBC\x9A" "1"));
+    fits(QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("\xE6\x89\x93\xE5\xBC\x80\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("1 \xE4\xB8\xAA\xE7\xA6\xBB\xE7\xBA\xBF, 1 \xE4\xB8\xAA\xE9\x9C\x80\xE8\xA6\x81 PIN \xE7\xA0\x81, 1 \xE4\xB8\xAA\xE4\xB8\x8D\xE5\x8F\x97\xE5\xBA\x94\xE7\x94\xA8\xE6\x94\xAF\xE6\x8C\x81"), "/notice-zh.png", QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE5\x81\x9C\xE6\xAD\xA2\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE6\x89\x80\xE6\x9C\x89\xE6\x88\xBF\xE9\x97\xB4\xE4\xB8\xAD\xE6\xAD\xA3\xE5\x9C\xA8\xE5\xBD\x95\xE5\x88\xB6\xE7\x9A\x84\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA\xEF\xBC\x9A" "1"), QString::fromUtf8("\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA\xE8\xAE\xBE\xE7\xBD\xAE"));
 
     /* the main window goes away while cameras connect, for example when the user logs out */
     CHECK(!count->isHidden()); c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; wait([] { return false; }, 1200);
-    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false, false, false })); }
+    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false, false, false, true })); }
     CHECK(wait([&] { return count->isHidden(); }, 3000));        /* its cells are gone */
     { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); frame(s); }
     /* the end of the app waits for a request that is on its way */

@@ -15,9 +15,9 @@ Problems in Xiaomi Camera Viewer itself, in its libraries or in Xiaomi's service
 ## What the add-on module can reach
 
 - It has no network code of its own. Requests for camera settings go through the app's own function to the Xiaomi cloud, and to no other address.
-- It only reads and writes settings that are listed in `src/settings/models.json`, with the values listed there. It has no path for actions, such as formatting the SD card.
+- It only reads and writes settings that are listed in `src/settings/models.json`, with the values listed there. A setting is only written when you change it in the window for the settings, or have changed it there before while the camera was offline. It has no path for actions, such as formatting the SD card.
 - It does not read the account, the password or the tokens. It runs in the process of the app, so Windows would not prevent it; the tests check that its source code has no reference to them.
-- Changes that wait for a camera are kept in `%APPDATA%\XiaomiCameraViewerPatch\settings.ini`. A program that runs under your Windows account could write there too, and so have a camera turned off, for example. What is not allowed for the model is ignored.
+- Changes that wait for a camera are kept in `%APPDATA%\XiaomiCameraViewerPatch\settings.ini`. A program that runs under your Windows account could write there too, and so have a camera turned off, for example. What is not allowed for the model is ignored. The app shows changes that wait in the window for the settings, and tells you when one is applied.
 
 ## Good practice
 

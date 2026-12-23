@@ -66,7 +66,7 @@ An entry of `0x0000` has type `IMAGE_REL_BASED_ABSOLUTE`, which Windows skips.
 
 ## Add-on module
 
-SD card downloads, the camera layouts, the button for all cameras and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
+SD card downloads, the camera layouts, the button for all cameras, the camera settings and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
 
 | File offset | Address | Before | After | Effect |
 |---|---|---|---|---|
@@ -161,7 +161,7 @@ For downloads, a camera that was connected this way counts as opened by the user
 
 ### Camera settings
 
-The module can read and change the settings of a camera through the Xiaomi cloud. This part has no window: the module only finishes changes that are noted in `settings.ini`.
+The module can read and change the settings of a camera through the Xiaomi cloud. The window for it is described [below](#window-for-the-settings).
 
 It has no network code. It calls three functions of the app, in the same way as the app does at `0x4C85C0` for every connection to a camera:
 
@@ -195,6 +195,31 @@ A change goes like this:
 3. If that fails, it is tried again after 30 seconds, 5 minutes and 30 minutes, and also when the app starts or the camera comes back. After the fourth failure it stays as failed.
 
 A camera is offline if its cell has state 11. In the states 0 and 1 the app does not know yet, so nothing is sent either. For a camera that is offline the cloud answers with code 0 and the last values it knows for some properties, and with `-704042011` for the others. So values that arrive in state 11 are not taken as read. The code `-704042011` does not count as a failed try; if the app shows the camera as online all the same, the next request is made after five minutes.
+
+#### Window for the settings
+
+The window looks at the state of the cells and at the changes once a second, so a camera that goes offline or comes back is shown without opening it again. The settings are read when a camera is chosen, when the window is opened and when the camera comes back.
+
+- For each setting there is the value that the camera had when it was last read, and the change that the user wants, if there is one. A change waits, is on its way, or was not applied. While a change exists, the control shows the wanted value and the line below it the known one with its time.
+- The time in the head of the window is that of most settings. A setting that was read at another time shows its own.
+- A value that was never read is left empty. No default is shown in its place.
+- A number or a time is passed on 1.2 seconds after the last click on an arrow, or when what was typed is complete. The mouse wheel never changes a setting; it moves the page.
+- A change that was applied is told in the window. If the window is not in front, it is told below the button **All cameras**, as soon as that place is free, and stays in the window until it has been open once.
+- **Apply to all cameras** passes the value on as a word, not as a number, so it means the same for every model. It uses the same checks as a single change.
+- The space on the card is given in units of 1024 bytes. The catalogue does not name the unit. For `chuangmi.camera.026c02` it fits the size of the card, and for `xiaomi.camera.c201` it follows from the largest value that is allowed. The status of the card of the C201 is a number without a description, so it is shown as a number.
+
+The text that the cloud sends with an error is not shown. These codes have a text of their own in the three languages, and every other one a general text. The number is always shown.
+
+| Code | Meaning |
+|---|---|
+| `-704030023`, `-4002` | The property cannot be written |
+| `-704220043`, `-4005` | The value is wrong |
+| `-704053036`, `-704083036` | The camera did not answer in time |
+| `-704053100` | Not possible in the current state of the camera |
+| `-704030992` | Too many requests |
+| `-704042011` | The camera is offline |
+
+If the functions of the app are not the expected ones, the menus do not have the entry.
 
 ### Title bar
 

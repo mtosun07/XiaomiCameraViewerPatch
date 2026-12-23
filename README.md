@@ -21,6 +21,7 @@ The official app hides these cameras because their models are missing from the c
 | **[SD card recordings](#sd-card-recordings)** | Download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos |
 | **[Camera layouts](#camera-layouts)** | More arrangements for the main window, and cameras that you can move with the mouse |
 | **[All cameras](#all-cameras)** | Open, close or record the cameras of a room together |
+| **[Camera settings](#camera-settings)** | Night vision, recording to the SD card, motion detection and more, also for cameras that are offline at the moment |
 | **Turkish** | As a language of the app |
 | **Full screen** | Works on every monitor. In the original app it works only on the primary one: on a monitor above or to the left of it, the window jumps to another monitor and does not fill the screen |
 | **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, can be dragged while it is maximized, follows the mouse while it is resized, at every edge and corner, and opens where it was the last time |
@@ -96,6 +97,22 @@ A note below the button tells how many cameras were connected, closed or recorde
 A camera that you open this way stays connected after downloads from it. One that you close is not opened again for downloads that wait, until you play it or download something from it. Cameras that were not connected when you closed the others can still be opened for downloads.
 
 Every connected camera needs processor time and bandwidth. With many cameras, **Hardware Acceleration** in the settings of the app may help.
+
+## Camera settings
+
+![The window with the cameras on the left and the settings of one of them on the right](docs/images/camera-settings.png)
+
+Click **All cameras** in the title bar and choose **Camera settings**, or choose it in the user menu. The window shows all cameras of your account, whatever room is selected.
+
+- The settings of a camera are read when you choose it. The window shows when that was, and **Read again** reads them once more.
+- A change is sent at once. Five seconds later the camera is asked for the setting again, and only then the change counts as applied.
+- If the camera is offline, the change waits until it is back, also if you close the app in between. The window shows what waits and which value the camera has, and lets you cancel it. When it is applied, a note below the button **All cameras** tells you.
+- If a camera does not accept a change, it is tried again for about half an hour. After that, the window tells the reason, and you can try again or cancel.
+- **Apply to all cameras**, in the menu of the right mouse button, gives a setting to the other cameras too. Those that do not have it, or not with this value, are left out and named.
+- **Camera on** is the camera itself. While it is off, it neither films nor records to its SD card. That is not the same as **Close all cameras**, which only closes the live video in the app.
+- What is shown in grey cannot be changed here, such as the space on the SD card.
+
+Only the three models of the table [Tested with](#tested-with) have settings here. For others the window says that there are none.
 
 ## Untested models
 
@@ -221,7 +238,7 @@ Your recordings stay where they are, and so do the settings of the add-on. To re
 
 - 93 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list, 67 for the full screen fix and 3 to load the add-on module. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
 - One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
-- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras and to the Xiaomi cloud. It can finish changes of camera settings that are noted in its own settings file, but has no window to make them.
+- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras, the camera settings and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras and to the Xiaomi cloud.
 
 Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
@@ -231,6 +248,7 @@ Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **App updates remove the patch.** Versions other than 1.5.3.2 are not supported.
 - **Only the C201 is confirmed.** All other added models are [untested](#untested-models).
 - **Automatic downloads need the app.** They run only while it is open and signed in.
+- **Changes that wait need the app.** A camera gets them only while the app is open and signed in.
 - **SD card downloads were tested with three models.** Others may use a different format.
 - Xiaomi can change its servers or camera firmware at any time, which may stop the patch from working.
 

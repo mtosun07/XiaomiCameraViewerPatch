@@ -3,6 +3,7 @@
 #include "camera_settings.h"
 #include "downloads.h"
 #include "frame.h"
+#include "settings_window.h"
 #include "text.h"
 #include "titlebar.h"
 #include "view.h"
@@ -61,6 +62,20 @@ protected:
     }
 
 public:
+    void openSettings()
+    {
+        g_connector->step(QDateTime::currentDateTime());    /* the window starts with all cameras */
+        if (!m_settings_window) m_settings_window = settings_window(g_library, g_settings);
+        bring(m_settings_window);
+    }
+
+    /* What was changed in the cameras while the window is closed, for example when one is online again. */
+    void showSettingsNews()
+    {
+        const QString news = settings_news(g_library, g_settings, m_settings_window);
+        if (!news.isEmpty() && g_all->say(news)) settings_told();
+    }
+
     /* The button gets a red frame and a dot while something needs the user, and tells what. */
     void showTrouble()
     {
@@ -122,19 +137,23 @@ private:
             /* Below "manage files"; the app keeps pointers to its entries, so the place is free. */
             m_layouts = new QAction(menu);
             m_layouts->setVisible(g_layouts);
+            m_settings = new QAction(menu);
+            const bool settings = bool(g_all->openSettings);
+            m_settings->setVisible(settings);
             const QString next = QCoreApplication::translate("FaceMenu", "QMenuManageDevices");
             QAction *before = nullptr;
             for (QAction *a : menu->actions()) if (a->text() == next) before = a;
-            if (before) {
-                menu->insertAction(before, m_downloads);
-                menu->insertSeparator(before);
-                menu->insertAction(before, m_layouts);
-                menu->insertSeparator(before)->setVisible(g_layouts);
-            } else {
-                menu->addSeparator();
-                menu->addAction(m_downloads);
-                menu->addAction(m_layouts);
-            }
+            if (!before) menu->addSeparator();
+            menu->insertAction(before, m_downloads);            /* without the entry below, at the end */
+            menu->insertSeparator(before)->setVisible(before || settings || g_layouts);
+            menu->insertAction(before, m_settings);
+            menu->insertSeparator(before)->setVisible(settings && (before || g_layouts));
+            menu->insertAction(before, m_layouts);
+            if (before) menu->insertSeparator(before)->setVisible(g_layouts);
+            connect(m_settings.data(), &QAction::triggered, this, [this] {
+                if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
+                openSettings();
+            });
             connect(m_layouts.data(), &QAction::triggered, this, [this] {
                 if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
                 QTimer::singleShot(0, this, [] { view_menu(QCursor::pos()); });
@@ -146,6 +165,7 @@ private:
             });
         }
         m_downloads->setText(T("SD card recordings"));
+        m_settings->setText(T("Camera settings"));
         m_layouts->setText(T("Camera layouts"));
         showLanguage();
         if (menu->isVisible()) menu->resize(menu->sizeHint());
@@ -191,14 +211,19 @@ private:
     {
         g_connector->step(QDateTime::currentDateTime());    /* the window starts with all cameras */
         if (!m_window) m_window = downloads_window(g_library, g_connector);
-        m_window->showNormal();
-        m_window->raise();
-        m_window->activateWindow();
+        bring(m_window);
+    }
+
+    static void bring(QWidget *w)
+    {
+        w->showNormal();
+        w->raise();
+        w->activateWindow();
     }
 
     QPointer<QMenu> m_main;
-    QPointer<QAction> m_downloads, m_layouts, m_turkish, m_english;
-    QPointer<QWidget> m_window;
+    QPointer<QAction> m_downloads, m_settings, m_layouts, m_turkish, m_english;
+    QPointer<QWidget> m_window, m_settings_window;
     QPointer<QToolButton> m_button;
 };
 
@@ -222,11 +247,12 @@ static void start()
     g_settings = new CameraSettings(text_file(g_module, L"MODELS"), nullptr);     /* never deleted: a request can still be on its way */
     Hook *hook = new Hook(qApp);
     qApp->installEventFilter(hook);
+    if (g_settings->available()) g_all->openSettings = [hook] { hook->openSettings(); };
     QTimer *t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
     t->start(10000);
     t = new QTimer(qApp);
-    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_settings->step(); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); });
+    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_settings->step(); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); hook->showSettingsNews(); });
     t->start(2000);
     g_library->loadQueue();
     Library::clearPreviews();
