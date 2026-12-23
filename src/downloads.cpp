@@ -836,23 +836,29 @@ private:
     }
 
     using QDialog::show;
-    void show(const QString &path)
+    void show(const QString &path, bool in_folder = false)
     {
-        if (open_file(path)) return;
-        QMessageBox m(QMessageBox::Warning, T("Open"), T("Windows Explorer did not open it. It is here: %1").arg(QDir::toNativeSeparators(path)), QMessageBox::NoButton, this);
+        if (in_folder ? show_in_folder(path) : open_file(path)) return;
+        QMessageBox m(QMessageBox::Warning, in_folder ? T("Show in folder") : T("Open"), T("Windows Explorer did not open it. It is here: %1").arg(QDir::toNativeSeparators(path)), QMessageBox::NoButton, this);
         m.setObjectName("not_opened");
         m.setTextFormat(Qt::PlainText);
         m.addButton(T("Close"), QMessageBox::RejectRole);
         m.exec();
     }
 
+    /* Of the recording alone, or else the joined video that has it; empty if neither is there. */
+    static QString fileOf(const dl_camera &c, const dl_clip &clip)
+    {
+        for (const QString &f : { g_library->path(c, clip), g_library->joinedFile(c, clip.start) }) if (!f.isEmpty() && QFile::exists(f)) return f;
+        return QString();
+    }
+
     void activate(const Row r)                              /* a copy: the rows can be replaced meanwhile */
     {
         for (const dl_camera &c : cameras()) {
             if (r.did != c.did) continue;
-            QString file = g_library->path(c, r.clip);
-            if (!QFile::exists(file)) file = g_library->joinedFile(c, r.clip.start);
-            if (!file.isEmpty() && QFile::exists(file)) { m_preview->pause(); show(file); }
+            const QString file = fileOf(c, r.clip);
+            if (!file.isEmpty()) { m_preview->pause(); show(file); }
             else if (have(r)) { g_library->lookAgain(); rebuild(); }    /* moved or deleted since */
             else if (!coming(r)) download(QVector<Row>() << r);
             return;
@@ -934,6 +940,9 @@ private:
         const auto entry = [&](QPushButton *b) { QAction *a = menu.addAction(b->text(), b, [b] { b->click(); }); a->setEnabled(b->isEnabled()); };
         const QVector<Row> rows = selection();
         if (rows.size() == 1 && (have(rows[0]) || over(rows[0]))) { const Row r = rows[0]; menu.addAction(T("Open"), this, [this, r] { activate(r); }); }
+        QString file;
+        if (rows.size() == 1) for (const dl_camera &c : cameras()) if (rows[0].did == c.did) file = fileOf(c, rows[0].clip);
+        menu.addAction(T("Show in folder"), this, [this, file] { show(file, true); })->setEnabled(!file.isEmpty());
         entry(m_download);
         entry(m_cancelSome);
         entry(m_delete);

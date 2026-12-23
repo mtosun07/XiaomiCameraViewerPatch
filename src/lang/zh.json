@@ -119,6 +119,7 @@
     "Select not downloaded": "选择未下载的录像",
     "Select with a click, by dragging, or with Shift and Ctrl. A double click downloads a recording, or plays it when it is there.": "单击、拖动或使用 Shift 和 Ctrl 选择。双击可下载录像，已下载的则播放。",
     "Separate clips": "单独的片段",
+    "Show in folder": "在文件夹中显示",
     "Some files were not deleted.": "部分文件未删除。",
     "Status": "状态",
     "The camera did not connect. Try to play it in the main window.": "无法连接摄像机。请尝试在主窗口中播放。",

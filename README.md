@@ -46,6 +46,7 @@ Click **SD card recordings** in the title bar of the app, or in the user menu.
 - **Join what is already here:** select downloaded recordings and choose where the video goes. It is a copy; the recordings stay, and can be joined again. That also works for recordings that are only in a joined video by now: they are taken out of it without any loss, and the video stays as it is. If that is not possible, they are downloaded again from the SD card for it, and removed afterwards.
 - **Import from card:** put the camera's SD card in a card reader and copy the recordings from there. For a full card this is much faster than Wi-Fi. Nothing on the card is changed.
 - **Folders:** one for each day, or one for each camera.
+- **Show in folder**, in the menu of the right mouse button, opens Windows Explorer with the recording selected.
 - What you have downloaded stays in the list when the camera is offline or no longer in the app.
 - A small preview, without sound.
 

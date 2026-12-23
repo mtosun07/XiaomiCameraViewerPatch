@@ -147,7 +147,7 @@ The module handles these mouse events before the app does, and presses the app's
 
 The app runs as administrator, but the temporary folder and usually the folder of the recordings can be written to without these rights. The preview folder has a random name, and links in its place are not followed. In the folder of the recordings links are followed, because some people keep their videos on another drive that way.
 
-Videos and folders are opened through the Windows Explorer of the desktop, so that the player does not run as administrator. If that is not possible, they are not opened and the window shows where they are.
+Videos and folders are opened through the Windows Explorer of the desktop, so that the player does not run as administrator. **Show in folder** starts `explorer.exe /select,"<path>"` in the same way, for videos in the folder of the recordings only. If that is not possible, or the path is longer than Explorer accepts (259 characters), they are not opened and the window shows where they are.
 
 The folder of a camera is `Name [model ID]` and is found by the ID, so a new name does not matter. A recording is named after its start in local time with the UTC offset, then the camera ID: `2026-12-05_07-00-00+0300-<ID>.mp4`.
 

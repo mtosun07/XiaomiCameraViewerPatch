@@ -11,7 +11,7 @@
 using Microsoft::WRL::ComPtr;
 
 /* The desktop belongs to the Explorer that runs with the rights of the user, and opens the file there. */
-static bool openFromDesktop(const QString &path)
+static bool openFromDesktop(const QString &path, const QString &arguments = QString())
 {
     ComPtr<IShellWindows> windows;
     ComPtr<IDispatch> desktop, background, application;
@@ -20,7 +20,7 @@ static bool openFromDesktop(const QString &path)
     ComPtr<IShellView> view;
     ComPtr<IShellFolderViewDual> folder;
     ComPtr<IShellDispatch2> shell;
-    VARIANT place = {}, empty = {};
+    VARIANT place = {}, empty = {}, with = {};
     long hwnd = 0;
 
     place.vt = VT_I4;
@@ -36,16 +36,33 @@ static bool openFromDesktop(const QString &path)
         || FAILED(application.As(&shell))) return false;
     AllowSetForegroundWindow(ASFW_ANY);
     const BSTR file = SysAllocString(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(path).utf16()));
-    const HRESULT r = file ? shell->ShellExecute(file, empty, empty, empty, empty) : E_OUTOFMEMORY;
+    if (!arguments.isEmpty()) {
+        with.vt = VT_BSTR;
+        with.bstrVal = SysAllocString(reinterpret_cast<const wchar_t *>(arguments.utf16()));
+    }
+    const HRESULT r = file && (with.vt == VT_EMPTY || with.bstrVal) ? shell->ShellExecute(file, with, empty, empty, empty) : E_OUTOFMEMORY;
     SysFreeString(file);
+    VariantClear(&with);
     return SUCCEEDED(r);
 }
+
+static bool isVideo(const QString &path) { return QFileInfo(path).isFile() && path.endsWith(".mp4", Qt::CaseInsensitive); }
 
 /* Not opened here if that fails: the player would run as administrator. */
 bool open_file(const QString &path)
 {
-    const QFileInfo f(path);
-    return (f.isDir() || (f.isFile() && path.endsWith(".mp4", Qt::CaseInsensitive))) && openFromDesktop(path);
+    return (QFileInfo(path).isDir() || isVideo(path)) && openFromDesktop(path);
+}
+
+/* The Explorer takes everything behind the comma as the path. It needs the quotation marks, because a path can have
+ * commas too. With a path that is too long for it, it would show another folder. */
+bool show_in_folder(const QString &path)
+{
+    const QString native = QDir::toNativeSeparators(path);
+    wchar_t windows[MAX_PATH];
+    const UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (!n || n >= MAX_PATH || native.size() >= MAX_PATH || !isVideo(path)) return false;
+    return openFromDesktop(QString::fromWCharArray(windows) + "\\explorer.exe", "/select,\"" + native + '"');
 }
 
 bool recycle_files(const QStringList &files, QWidget *window)

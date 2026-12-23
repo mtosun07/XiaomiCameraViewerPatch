@@ -22,6 +22,7 @@
 #include <QTreeView>
 #include "fake_cell.h"
 #include "make_mp4.h"
+#include "../src/open_file.h"
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QFileDialog>
@@ -37,6 +38,8 @@ int __cdecl x_rpc(int); int __cdecl x_cmd(void *, int);
 int __cdecl x_close(void *); void *__cdecl x_open(void **, void *);
 int __cdecl x_rdt_send(void *, const void *, unsigned);
 void __cdecl x_register(void *, void *, void *, void *, void *, void *, void *, void *, void *);
+extern int shell_away; extern WCHAR shell_file[], shell_arguments[];     /* fake_shell.c */
+HRESULT WINAPI fake_create(REFCLSID, IUnknown *, DWORD, REFIID, void **);
 }
 static int fails, checks;
 #define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
@@ -129,10 +132,10 @@ static caller_fn make_caller()
     return reinterpret_cast<caller_fn>(at - 22);
 }
 
-/* In place of two functions of Windows that the module calls. */
-static bool replace(const char *name, void *fn)
+/* In place of functions of Windows that the module calls. */
+static bool replace(const char *name, void *fn, const char *module = "libmiss.rec")
 {
-    BYTE *m = reinterpret_cast<BYTE *>(GetModuleHandleA("libmiss.rec"));
+    BYTE *m = reinterpret_cast<BYTE *>(GetModuleHandleA(module));
     const IMAGE_NT_HEADERS *h = reinterpret_cast<IMAGE_NT_HEADERS *>(m + reinterpret_cast<IMAGE_DOS_HEADER *>(m)->e_lfanew);
     for (IMAGE_IMPORT_DESCRIPTOR *d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(m + h->OptionalHeader.DataDirectory[1].VirtualAddress); d->Name; d++) {
         IMAGE_THUNK_DATA *n = reinterpret_cast<IMAGE_THUNK_DATA *>(m + d->OriginalFirstThunk), *f = reinterpret_cast<IMAGE_THUNK_DATA *>(m + d->FirstThunk);
@@ -156,6 +159,24 @@ static UINT WINAPI fake_drive(LPCWSTR) { return DRIVE_FIXED; }
 static EXECUTION_STATE awake = ES_CONTINUOUS;
 static EXECUTION_STATE WINAPI fake_awake(EXECUTION_STATE s) { awake = s; return ES_CONTINUOUS; }
 
+/* What the Explorer is asked for. No window opens on this computer. */
+static void inExplorer(const QString &dir)
+{
+    const auto started = [] { const QStringList l = { QString::fromWCharArray(shell_file), QString::fromWCharArray(shell_arguments) }; shell_file[0] = shell_arguments[0] = 0; return l; };
+    const QStringList nothing = { "", "" };
+    const auto touch = [](const QString &n) { QDir().mkpath(QFileInfo(n).path()); QFile f(n); CHECK(f.open(QIODevice::WriteOnly)); };
+    wchar_t windows[MAX_PATH]; GetWindowsDirectoryW(windows, MAX_PATH); const QString explorer = QString::fromWCharArray(windows) + "\\explorer.exe";
+    const QString video = dir + QString::fromUtf8("/shell/Kap\xC4\xB1, arka  bah\xC3\xA7" "e/a.mp4"), text = dir + "/shell/a.txt", native = QDir::toNativeSeparators(video); touch(video); touch(text);
+    CHECK(show_in_folder(video) && started() == QStringList({ explorer, "/select,\"" + native + '"' }));      /* one path, with its comma and spaces */
+    CHECK(open_file(video) && started() == QStringList({ native, "" }) && open_file(dir + "/shell") && started() == QStringList({ QDir::toNativeSeparators(dir + "/shell"), "" }));
+    CHECK(!show_in_folder(text) && !show_in_folder(dir + "/shell") && !show_in_folder(dir + "/shell/none.mp4") && !open_file(text) && started() == nothing);
+    /* the last length that the Explorer takes, and one more: it would show another folder */
+    const QString base = QDir::toNativeSeparators(dir + "/shell/"); const int rest = MAX_PATH - 1 - base.size() - 5; CHECK(rest > 20); if (rest <= 20) return;
+    const QString folder = dir + "/shell/" + QString(rest / 2, 'd') + '/', fits = folder + QString(rest - rest / 2, 'n') + ".mp4", longer = folder + QString(rest - rest / 2 + 1, 'n') + ".mp4"; CHECK(fits.size() == MAX_PATH - 1);
+    touch(fits); touch(longer); CHECK(QFileInfo(longer).isFile() && show_in_folder(fits) && started()[1].size() == 9 + MAX_PATH && !show_in_folder(longer) && started() == nothing);
+    shell_away = 1; CHECK(!show_in_folder(video) && !open_file(video) && started() == nothing); shell_away = 0;
+}
+
 static QWidget *window() { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "sd_downloads") return w; return nullptr; }
 static QAbstractButton *button(QWidget *w, const QString &text) { for (QAbstractButton *b : w->findChildren<QAbstractButton *>()) if (b->text().startsWith(text)) return b; return nullptr; }
 
@@ -168,12 +189,13 @@ template <class F> static void soon(F f)
 }
 
 /* QMessageBox::showEvent needs the Windows platform plugin; these tests run without a screen. */
-class NoShow : public QObject { bool eventFilter(QObject *o, QEvent *e) override { return e->type() == QEvent::Show && o->objectName().startsWith("ask_"); } };
+class NoShow : public QObject { bool eventFilter(QObject *o, QEvent *e) override { return e->type() == QEvent::Show && (o->objectName().startsWith("ask_") || o->objectName() == "not_opened"); } };
 
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
     cover[0] = 1;
+    setvbuf(stdout, nullptr, _IONBF, 0);
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());    /* previews */
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
@@ -183,6 +205,9 @@ int main(int argc, char **argv)
     { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); q.open(QIODevice::WriteOnly); q.write("777 " + QByteArray::number(uint(kept)) + " 60 0\n"); }
     QApplication app(argc, argv); app.setFont(QFont("Segoe UI", 9));    /* as wide as on a screen */
     const QString about = QString::fromUtf8("Hakk\xC4\xB1nda");
+
+    if (!replace("CoCreateInstance", reinterpret_cast<void *>(fake_create), nullptr) || !replace("CoCreateInstance", reinterpret_cast<void *>(fake_create))) { CHECK(!"the desktop is left alone"); return 1; }
+    inExplorer(dir);
 
     /* texts of the app */
     AppTexts texts;
@@ -340,6 +365,17 @@ int main(int argc, char **argv)
     answer(QString::fromUtf8("\xC4\xB0ptal")); del->click(); CHECK(deleted.isEmpty() && text(67, 3) == saved_text);
     answer("Sil"); del->click();
     CHECK(deleted.size() == 1 && deleted[0].contains(text(67, 1).replace(':', '-')) && (delete_flags & (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)) == (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) && text(67, 3).isEmpty() && !del->isEnabled() && views->item(6)->text().endsWith("\n3 / 72 indirildi"));
+    /* the folder of a recording that is here, with the recording: for one at a time */
+    const QString show_text = QString::fromUtf8("Klas\xC3\xB6rde g\xC3\xB6ster");
+    const auto menuEntry = [&](const QString &text) { int result = -1;         /* chosen: 1, not to be had: 0 */
+        soon([&] { for (QWidget *m : QApplication::topLevelWidgets()) if (m->objectName() == "clip_menu") { QAction *a = entry(static_cast<QMenu *>(m), text); m->close(); if (a) result = a->isEnabled(); if (result == 1) a->trigger(); return true; } return false; });
+        emit table->customContextMenuRequested(table->visualRect(table->currentIndex()).center()); return result; };
+    shell_file[0] = shell_arguments[0] = 0; const QString shown = "/select,\"" + QDir::toNativeSeparators(f.fileName()) + '"';
+    pick(71); CHECK(menuEntry(show_text) == 1 && QString::fromWCharArray(shell_file).endsWith("\\explorer.exe") && QString::fromWCharArray(shell_arguments) == shown);
+    shell_file[0] = shell_arguments[0] = 0; pick(67); CHECK(text(67, 3).isEmpty() && menuEntry(show_text) == 0); pick(71); pick(70, Qt::ControlModifier); CHECK(menuEntry(show_text) == 0 && !shell_file[0]);
+    { QString said, title; shell_away = 1; pick(71); soon([&] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName() == "not_opened") { for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) said = l->text(); title = q->windowTitle(); if (QAbstractButton *b = button(q, "Kapat")) b->click(); return true; } return false; });
+      CHECK(menuEntry(show_text) == 1 && title == show_text && said.endsWith(": " + QDir::toNativeSeparators(f.fileName()))); shell_away = 0; }
+    twice(71); CHECK(QString::fromWCharArray(shell_file) == QDir::toNativeSeparators(f.fileName()) && !shell_arguments[0]);     /* a double click plays it */
     /* a preview is not a download, but saves one */
     QLabel *picture = w->findChild<QLabel *>("picture"); QPushButton *play = w->findChild<QPushButton *>("play"); const QString was = bar->text();
     pick(66); CHECK(play->isEnabled() && play->text() == QString::fromUtf8("\xC3\x96nizle") && !picture->text().isEmpty());
@@ -398,6 +434,8 @@ int main(int argc, char **argv)
         const QString in_video = QString::fromUtf8("Birle\xC5\x9Fik videoda");
         for (int row : { 60, 61 }) CHECK(QFile::remove(file(row)));
         w->hide(); w->show(); views->setCurrentRow(6); CHECK(text(59, 3) == saved_text && text(60, 3) == in_video && text(61, 3) == in_video);
+        /* one that is only in a video is shown there */
+        { shell_arguments[0] = 0; pick(60); CHECK(menuEntry(show_text) == 1); CHECK(QString::fromWCharArray(shell_arguments) == "/select,\"" + QDir::toNativeSeparators(camera_folder + '/' + QDir(camera_folder).entryList({ "*.mp4" }, QDir::Files).value(0)) + '"'); }
         /* they can be joined again all the same: they are taken out of the video */
         pick(60); pick(61, Qt::ShiftModifier); CHECK(go->isEnabled() && go->text() == QString::fromUtf8("Birle\xC5\x9Ftir (2)"));
         { const QString out = dir + "/inside.mp4"; soon([&] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { f->findChild<QLineEdit *>("fileNameEdit")->setText(out); QMetaObject::invokeMethod(f, "accept"); return !f->isVisible(); } return false; }); go->click(); CHECK(wait([&] { return QFile::exists(out) && now->text().contains(QString::fromUtf8("Yaz\xC4\xB1lan birle\xC5\x9Fik video: 1")); }) && text(60, 3) == in_video && !error->isVisible()); }
@@ -438,7 +476,7 @@ int main(int argc, char **argv)
     { QStringList seen; bool on = false; soon([&] { for (QWidget *m : QApplication::topLevelWidgets()) if (m->objectName() == "camera_menu") { seen = entries(static_cast<QMenu *>(m)); on = static_cast<QMenu *>(m)->actions()[0]->isEnabled(); m->close(); return true; } return false; });
       emit cams->customContextMenuRequested(cams->visualItemRect(cams->item(0)).center()); CHECK(seen.size() == 1 && seen[0].startsWith("Bu kamera") && on); }
     { QStringList seen; soon([&] { for (QWidget *m : QApplication::topLevelWidgets()) if (m->objectName() == "clip_menu") { seen = entries(static_cast<QMenu *>(m)); m->close(); return true; } return false; });
-      pick(rows->rowCount() - 1); emit table->customContextMenuRequested(table->visualRect(rows->index(rows->rowCount() - 1, 1)).center()); CHECK(seen.size() == 4 && seen[0] == QString::fromUtf8("A\xC3\xA7")); }
+      pick(rows->rowCount() - 1); emit table->customContextMenuRequested(table->visualRect(rows->index(rows->rowCount() - 1, 1)).center()); CHECK(seen.size() == 5 && seen[0] == QString::fromUtf8("A\xC3\xA7") && seen[1] == show_text); }
     /* the longest texts have room in each language */
     QComboBox *join = w->findChild<QComboBox *>("join"); QLabel *plan = w->findChild<QLabel *>("plan"); const int width = w->width();
     const auto fits = [&](const QString &way, const QString &length, const QString &said) {

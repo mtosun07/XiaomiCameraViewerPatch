@@ -37,7 +37,7 @@ Set-Content "$WorkDir\connect\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\
 Set-Content "$WorkDir\view\a.rsp" "$qt `"$root\src\layout.cpp`" `"$root\src\layout_editor.cpp`" `"$root\src\view.cpp`" `"$root\src\titlebar.cpp`" `"$root\tests\view_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'view' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\app\f.rsp" "/nologo /W3 /O2 /MT /LD `"$root\tests\fake_camera.c`" /Fe:libmiss.dll /link /DEF:`"$root\tests\fake_camera.def`" /IMPLIB:fake.lib"
-Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" /Fe:test.exe forward.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
+Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" `"$root\tests\fake_shell.c`" `"$root\src\open_file.cpp`" /Fe:test.exe forward.lib ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
 & $cmd 'app' "cl @f.rsp || exit /b 1`r`nlib /nologo /MACHINE:X86 /DEF:`"$root\src\forward.def`" /OUT:forward.lib || exit /b 1`r`ncl @a.rsp || exit /b 1"
 
 $env:PATH = "$QtDir\bin;$env:PATH"
