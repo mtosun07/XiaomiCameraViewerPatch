@@ -1,6 +1,8 @@
 #include "titlebar.h"
 #include <QAbstractButton>
 #include <QApplication>
+#include <QLabel>
+#include <QLayout>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QScreen>
@@ -30,6 +32,40 @@ static void dragOut(QWidget *bar, QAbstractButton *restore, const QPoint &from, 
     window->move(pointer.x() - int(part * window->width()), pointer.y() - below);
     QMouseEvent press(QEvent::MouseButtonPress, bar->mapFromGlobal(pointer), window->mapFromGlobal(pointer), pointer, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(bar, &press);
+}
+
+/* The app gives the name of the account a fixed width, so in a narrow window the buttons would be drawn over it. */
+class NameFit : public QObject {
+public:
+    NameFit(QWidget *area, QLabel *name) : QObject(name), m_area(area), m_name(name), m_width(name->minimumWidth()) { area->installEventFilter(this); fit(); }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (o == m_area && (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) fit();
+        return false;
+    }
+
+private:
+    void fit()
+    {
+        const int others = m_area->layout()->minimumSize().width() - m_name->minimumWidth(), room = m_area->width() - others;
+        const int width = room < 24 ? 0 : qMin(room, m_width);  /* less than that shows no letter */
+        if (width == m_name->minimumWidth()) return;
+        m_name->setFixedWidth(width);
+        const QString full = m_name->toolTip();                 /* the app has the whole name there */
+        if (!full.isEmpty()) m_name->setText(m_name->fontMetrics().elidedText(full, Qt::ElideRight, width));
+    }
+    QWidget *m_area;
+    QLabel *m_name;
+    int m_width;
+};
+
+void titlebar_fit(QWidget *views)
+{
+    QWidget *area = views->parentWidget();
+    QLabel *name = area && area->layout() ? area->findChild<QLabel *>("user_name_", Qt::FindDirectChildrenOnly) : nullptr;
+    if (name && area->layout()->indexOf(name) >= 0) new NameFit(area, name);
 }
 
 bool titlebar_event(QObject *o, QEvent *e)

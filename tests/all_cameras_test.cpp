@@ -77,13 +77,23 @@ int main(int argc, char **argv)
     Ui *u = g = new Ui(&window);
     u->bar = new QWidget(&window); u->bar->setObjectName("bar"); u->bar->setStyleSheet("QWidget#bar{background:#1e1e1e}"); u->bar->setGeometry(0, 0, 1300, 40); u->top = 40; u->bottom = 60; u->side = 20;
     u->page = new QWidget(&window); u->page->setGeometry(10, 40, 1280, 700); u->pages = u->page;
-    QHBoxLayout *line = new QHBoxLayout(u->bar); line->setContentsMargins(4, 4, 4, 4); u->box = new Box("v"); u->box->setObjectName("page_mode_cbx_"); u->box->setFixedSize(32, 32); line->addStretch(); line->addWidget(u->box);
+    /* the title, then the account and the views, then the buttons of the window */
+    QHBoxLayout *whole = new QHBoxLayout(u->bar); whole->setContentsMargins(4, 4, 4, 4); QLabel *caption = new QLabel("Xiaomi Camera Viewer"); QWidget *area = new QWidget; QLabel *buttons = new QLabel; buttons->setFixedSize(90, 22); whole->addWidget(caption); whole->addStretch(0); whole->addWidget(area); whole->addSpacing(30); whole->addWidget(buttons);
+    QHBoxLayout *line = new QHBoxLayout(area); line->setContentsMargins(0, 0, 0, 0); line->addStretch(0); QLabel *face = new QLabel, *name = new QLabel("Somebody Else"); face->setFixedSize(26, 26); name->setObjectName("user_name_"); name->setToolTip(name->text()); name->setFixedWidth(100); line->addWidget(face); line->addSpacing(6); line->addWidget(name);
+    for (QWidget *w : { caption, name, face }) w->setStyleSheet("color:#aaaaaa"); u->box = new Box("v"); u->box->setObjectName("page_mode_cbx_"); u->box->setFixedSize(32, 32); line->addWidget(u->box);
     FakeCell *c[3]; for (int i = 0; i < 3; i++) { c[i] = new FakeCell(QString("90%1").arg(i), "n", 2); c[i]->setParent(u->page); c[i]->slow = true; u->all << c[i]; }
     window.show(); QCoreApplication::processEvents(); window.hide(); window.show();
     QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
     CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
     const QString play_tr = QString::fromUtf8("T\xC3\xBCm\xC3\xBCne ba\xC4\x9Flan"), stop_tr = QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC durdur"), arrow = QString(" ") + QChar(0x25BE);
     CHECK(button->text() == QString::fromUtf8("T\xC3\xBCm kameralar") + arrow);
+    /* in a narrow window the name of the account makes room for the buttons, and comes back in a wide one */
+    const auto bar = [&](int width) { u->bar->resize(width, 40); wait([] { return false; }, 150); };
+    const auto apart = [&] { QRect before; for (int i = 0; i < line->count(); i++) if (QWidget *w = line->itemAt(i)->widget()) if (w->isVisible() && w->width()) { if (before.isValid() && w->x() <= before.right()) return false; before = w->geometry(); } return true; };
+    CHECK(name->width() == 100 && name->text() == "Somebody Else" && apart());
+    bar(720); CHECK(apart() && name->width() > 0 && name->width() < 100 && name->text().endsWith(QChar(0x2026)) && button->width() >= button->sizeHint().width() && recordings->width() >= recordings->sizeHint().width()); u->bar->grab().save(dir + "/bar-720.png");
+    bar(640); CHECK(apart() && name->width() == 0); u->bar->grab().save(dir + "/bar-640.png");
+    bar(1300); CHECK(name->width() == 100 && name->text() == "Somebody Else");
     /* before the app has its main window ready there is nothing to choose */
     { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr }) && s.enabled == QList<bool>({ false, false }) && s.fits); }
     u->state = 7; u->room = u->all; app<CallInt>(0x45C830)(u, nullptr, 2);

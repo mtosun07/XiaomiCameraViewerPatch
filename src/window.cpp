@@ -100,6 +100,7 @@ private:
         m_button->setText(T("SD card recordings"));
         connect(m_button.data(), &QToolButton::clicked, this, [this] { open(); });
         line->insertWidget(line->indexOf(views), m_button);
+        titlebar_fit(views);
         showTrouble();
     }
 
