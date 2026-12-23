@@ -181,7 +181,24 @@ A joined video is a normal MP4 file with one index. At its end is a box of the t
 
 A video that another program has changed usually loses this box. Its recordings are then downloaded again when they are to be joined, if the camera still has them, and removed afterwards.
 
-On the SD card of `chuangmi.camera.ipc019`, the only one examined, the recordings are in `MIJIA_RECORD_VIDEO\2026120507\00M00S_<Unix time>.mp4`. They have the same start and size as in the list and in a download.
+### SD cards
+
+The cards of two models were examined.
+
+On that of `chuangmi.camera.ipc019`, the recordings are in `MIJIA_RECORD_VIDEO\2026120507\00M00S_<Unix time>.mp4`. They have the same start and size as in the list and in a download.
+
+On that of `xiaomi.camera.c201`, there are files of 128 MB in the main folder, `video_<number>_0_10_<first>_<last>.mp4`, which are filled one after the other. Each has a head (`ftyp`, `free`, `moov`), an index of a fixed size, and then, for each recording, this box and its fragments (`moof`, `mdat`). Behind the last recording is what was there before. All numbers are 32-bit little-endian.
+
+| Offset | Content |
+|---|---|
+| 0 | 56, big-endian, and `uuid` |
+| 8 | `mike_index` and six zero bytes |
+| 28 | Start (Unix time) |
+| 32 | Length in seconds and flags, as in the list of the camera |
+| 36 | Place of this box in the file |
+| 40 | Size of the recording with this box |
+
+The import takes the head, the box and the fragments. The camera counts fragments (`mfhd`) and time (`tfdt`) through the whole file, so both begin anew in the copy. The result is the same, byte for byte, as a download of the recording. The place in the box must be the real one, which tells recordings from older remains.
 
 ### Building
 

@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStorageInfo>
+#include <QThread>
 #include <QTimeEdit>
 #include <QTimer>
 #include <QTreeView>
@@ -481,7 +482,11 @@ private:
         const QString from = drives.size() == 1 ? drives[0] : QFileDialog::getExistingDirectory(this, T("Import from card..."), drives.value(0));
         if (from.isEmpty()) return;
         QApplication::setOverrideCursor(Qt::WaitCursor);
-        const Card card = Library::readCard(from);
+        Card card;
+        QThread *reading = QThread::create([&card, from] { card = Library::readCard(from); });      /* some seconds for a card with large files; the cameras go on meanwhile */
+        reading->start();
+        while (!reading->wait(20)) QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        delete reading;
         const QVector<CardClip> clips = g_library->notHere(*c, card);
         const CardOwner owner = g_library->cardOwner(*c, card);
         QString other;

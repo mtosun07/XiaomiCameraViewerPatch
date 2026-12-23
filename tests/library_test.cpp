@@ -577,6 +577,38 @@ static void cards(const QString &dir)
     Library::fileSystem = real; Library::folderEntries = entries; l.setOneFolder(false); l.cancelAll(); restart(); l.refreshJobs(); CHECK(listing() == before);
 }
 
+/* A card with many recordings in each file: what comes of each is what the camera would send, byte for byte. */
+static void cardOfFiles(const QString &dir)
+{
+    const QString d = dir + "/import-files", root = dir + "/card-files"; const DWORD h = 1796450400;
+    const auto n4le = [](quint32 v) { v = qToLittleEndian(v); return QByteArray(reinterpret_cast<const char *>(&v), 4); };
+    const int head = fragmentMp4(1).indexOf("moof") - 4; const auto fragments = [&](int clip, int before, int pictures = 40) { Kind k{ "Opus" }; k.pictures = pictures; return fragmentMp4(clip, k, before).mid(head); };
+    const auto mark = [&](DWORD start, quint32 length, int at, int size) { return box("uuid", QByteArray("mike_index\0\0\0\0\0\0", 16) + n4le(0) + n4le(start) + n4le(length) + n4le(quint32(at)) + n4le(quint32(size)) + QByteArray(12, 0)); };
+    QHash<DWORD, QByteArray> sent; int before = 0; QByteArray file;
+    const auto begin = [&] { file = fragmentMp4(1).left(head) + box("sidx", QByteArray(500, 1)); before = 0; };
+    const auto record = [&](DWORD start, int clip, quint32 length = 0x13C, int pictures = 40) { const int at = file.size(), size = 56 + fragments(clip, 0).size(); const QByteArray m = mark(start, length, at, 56 + fragments(clip, 0, pictures).size()); Q_UNUSED(size); file += m + fragments(clip, before, pictures); before += pictures / 20; sent[start] = fragmentMp4(1).left(head) + m + fragments(clip, 0, pictures); };
+    const auto half = [](const QString &folder) { QDirIterator i(folder, { "*.import" }, QDir::Files, QDirIterator::Subdirectories); return !i.hasNext(); };       /* nothing half is left */
+    const auto save = [&](const QString &name) { touch(root + '/' + name); QFile f(root + '/' + name); CHECK(f.open(QIODevice::WriteOnly) && f.write(file) == file.size()); };
+    begin(); record(h, 1); record(h + 60, 2, 0x3C, 60); record(h + 120, 3, 0x100013C); record(h + 180, 4); record(h + 240, 5, 0); record(h + 300, 6);
+    file += mark(h + 360, 0x13C, 7, 100) + box("mdat", QByteArray(3000, 'x')); save("video_0000_0_10_20261205090000_20261205091000.mp4");     /* what was there before: it does not count */
+    begin(); record(h + 600, 7); { const int at = file.size(); record(h + 660, 8); file[at + 56 + 3] = char(0x7F); }      /* a fragment that says it is larger */
+    record(h + 720, 9); file += mark(h + 780, 0x13C, file.size(), 100000) + "cut"; save("video_0001_0_10_20261205091000_19700101025959.mp4");      /* the card was taken out */
+    file = "x"; save("video_0002_0_10_20261205091000_19700101025959.mp4"); save("video_7.mp4"); save("config.json"); file = fragmentMp4(1); save("video_0003_0_10_20261205091000_19700101025959.mp4");
+    file = box("ftyp", "iso5" + n4({ 0 })); file += mark(h + 900, 0x13C, file.size(), 56 + fragments(1, 0).size()) + fragments(1, 0); save("video_0004_0_10_20261205091000_19700101025959.mp4");     /* without the head, nothing can be made of it */
+    const Card card = Library::readCard(root); QVector<DWORD> starts; for (const CardClip &k : card.clips) { starts << k.start; CHECK(k.size == sent[k.start].size()); }
+    CHECK(starts == (QVector<DWORD>{ h, h + 60, h + 180, h + 300, h + 600, h + 660, h + 720 }) && card.others == 4 && card.folder == root);
+    restart(); cams = { camera("f1", L"Files") }; const dl_camera c = cams[0]; setClips("f1", { h, h + 60, h + 600 }); Library l; l.setFolder(d); CHECK(l.cardOwner(c, card) == CardMatches);
+    const auto finished = [&] { for (int i = 0; i < 2000 && l.importState().running; i++) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
+    CHECK(l.importCard(c, card) && finished() && l.importState().done == 6 && l.importState().failed == 1 && !l.importState().error);
+    for (DWORD s : starts) { QFile f(l.path(c, { s, 60 })); if (s == h + 660) CHECK(!f.exists()); else CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == sent[s]); }
+    CHECK(half(d) && l.notHere(c, card).size() == 1); { Mp4File f; CHECK(f.open(l.path(c, { h + 300, 60 }), go_on) && f.tracks[0].samples.size() == 40 && f.tracks[0].length() == 180000); }
+    /* the card is taken out, the drive is full, or the user stops it */
+    CHECK(QDir().rename(root, root + "-away")); l.setFolder(d + "2"); CHECK(l.importCard(c, card) && finished() && l.importState().error == -1 && !l.importState().done && !l.importState().failed); CHECK(QDir().rename(root + "-away", root));
+    const qint64 spare = Library::spareRoom; Library::spareRoom = qint64(1) << 60; CHECK(l.importCard(c, card) && finished() && l.importState().error == ERROR_DISK_FULL && !l.importState().done); Library::spareRoom = spare;
+    CHECK(l.importCard(c, card)); l.stopImport(); CHECK(!l.importState().running && !l.importState().error && half(d + "2")); CHECK(l.importCard(c, card) && finished() && l.saved(c).size() == 6);
+    restart();
+}
+
 /* What was downloaded is known without the list of the camera, and without the camera. */
 static void past(const QString &dir)
 {
@@ -839,7 +871,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     hours();                                                    /* first: the C library keeps the difference of the summer time that it has found before */
-    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); joinsAlone(dir); exports(dir); troubles(dir);
+    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); joinsAlone(dir); exports(dir); troubles(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

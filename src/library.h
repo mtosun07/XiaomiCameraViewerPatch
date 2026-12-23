@@ -33,7 +33,7 @@ inline bool operator==(const JoinChoice &a, const JoinChoice &b) { return a.peri
 struct JoinPlan { int clips, videos; qint64 seconds; int alone; };
 
 /* An SD card in a card reader. */
-struct CardClip { DWORD start; qint64 size; QString file; };
+struct CardClip { DWORD start; qint64 size; QString file; qint64 head, at; };     /* size: here; head, at: if the file has many recordings, see mp4_cut(), or 0 */
 struct Card { QString folder; QVector<CardClip> clips; int others; };   /* others: videos with names of another kind */
 enum CardOwner { CardUnknown, CardMatches, CardDiffers };
 

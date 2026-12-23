@@ -2,7 +2,10 @@
  *
  * On the card: MIJIA_RECORD_VIDEO\2026120509\13M54S_1796451234.mp4. The folder has the date and
  * the hour, the name has the minute, the second and the start as Unix time. That is also the start
- * in the list that the camera sends, and the file is the one that the camera sends. */
+ * in the list that the camera sends, and the file is the one that the camera sends.
+ *
+ * On the card of the C201: video_0002_0_10_20261205093000_20261205101500.mp4 and others in the main folder, with many
+ * recordings in each. See mp4_slices(). */
 #include "library.h"
 #include "mp4.h"
 #include <QDir>
@@ -19,7 +22,7 @@
 static const char CARD_FOLDER[] = "MIJIA_RECORD_VIDEO";
 qint64 Library::spareRoom = qint64(100) << 20;                  /* stays free on the drive */
 
-struct ImportFile { DWORD start; qint64 size; QString from, to; };
+struct ImportFile { DWORD start; qint64 size; QString from, to; qint64 head, at; };
 
 /* Onto the disk, before the file gets its name. A file that cannot be opened for it, for example a read-only one, stays as it is. */
 DWORD flushFile(const QString &path)
@@ -58,18 +61,27 @@ protected:
 private:
     void end(int e) { QMutexLocker l(&lock); error = e; }
 
+    static DWORD write(const QString &path, const QByteArray &data)
+    {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(data) == data.size() && f.flush() ? 0 : DWORD(file_error(f));
+    }
+
     bool copy(const ImportFile &f)
     {
         const QString part = f.to + ".import";
-        if (!mp4_whole(f.from)) {                               /* cut off by a power failure, for example */
-            if (!QFile::exists(card)) end(-1);
+        QByteArray cut;
+        if (f.head ? !mp4_cut(f.from, f.head, f.at, f.size - f.head, &cut, stop) : !mp4_whole(f.from)) {        /* cut off by a power failure, for example */
+            if (!stop && !QFile::exists(card)) end(-1);
             return false;
         }
         QDir().mkpath(QFileInfo(f.to).path());
         const QStorageInfo disk(folder);
         if (disk.isValid() && disk.bytesAvailable() < f.size + Library::spareRoom) { end(ERROR_DISK_FULL); return false; }
         DWORD e = 0;
-        if (!CopyFileExW(LPCWSTR(nativePath(f.from).utf16()), LPCWSTR(nativePath(part).utf16()), nullptr, nullptr, &stop, 0)) e = GetLastError();
+        if (f.head) e = write(part, cut);
+        else if (!CopyFileExW(LPCWSTR(nativePath(f.from).utf16()), LPCWSTR(nativePath(part).utf16()), nullptr, nullptr, &stop, 0)) e = GetLastError();
+        if (e) {}
         else if (QFileInfo(part).size() != f.size) e = ERROR_HANDLE_EOF;
         else if ((e = flushFile(part)) != 0) {}
         else if (!MoveFileExW(LPCWSTR(nativePath(part).utf16()), LPCWSTR(nativePath(f.to).utf16()), 0)) e = GetLastError();
@@ -85,13 +97,26 @@ private:
 
 /* ---- the card ---- */
 
+static bool manyInOne(const QString &file)
+{
+    static const QRegularExpression name("^video_\\d+_\\d+_\\d+_\\d{14}_\\d{14}\\.mp4$");
+    return name.match(file).hasMatch();
+}
+
+static bool isCard(const QString &folder)
+{
+    if (QFile::exists(folder + CARD_FOLDER)) return true;
+    const QStringList files = QDir(folder).entryList(QStringList("video_*.mp4"), QDir::Files);
+    return std::any_of(files.cbegin(), files.cend(), manyInOne);
+}
+
 QStringList Library::cardDrives()
 {
     QStringList v;
     const DWORD drives = GetLogicalDrives();
     for (int i = 0; i < 26; i++) {
         const QString d = QString(QChar('A' + i)) + ":/";
-        if (drives >> i & 1 && GetDriveTypeW(LPCWSTR(QDir::toNativeSeparators(d).utf16())) == DRIVE_REMOVABLE && QFile::exists(d + CARD_FOLDER)) v << d;
+        if (drives >> i & 1 && GetDriveTypeW(LPCWSTR(QDir::toNativeSeparators(d).utf16())) == DRIVE_REMOVABLE && isCard(d)) v << d;
     }
     return v;
 }
@@ -107,11 +132,17 @@ Card Library::readCard(const QString &folder)
         i.next();
         const QFileInfo f = i.fileInfo();
         if (f.fileName() == "tmp.mp4") continue;                /* what the camera was writing */
+        qint64 head;
+        QVector<Mp4Slice> slices;
+        if (manyInOne(f.fileName()) && mp4_slices(f.filePath(), &head, &slices)) {
+            for (const Mp4Slice &s : slices) if (!starts.contains(s.start)) { starts.insert(s.start); card.clips << CardClip{ s.start, head + s.size, f.filePath(), head, s.at }; }
+            continue;
+        }
         const QRegularExpressionMatch m = name.match(f.fileName());
         const DWORD start = m.hasMatch() ? m.captured(2).toUInt() : 0;
         if (!start || int(start % 60) != m.captured(1).toInt() || !hour.match(f.dir().dirName()).hasMatch() || starts.contains(start)) { card.others++; continue; }
         starts.insert(start);
-        card.clips << CardClip{ start, f.size(), f.filePath() };
+        card.clips << CardClip{ start, f.size(), f.filePath(), 0, 0 };
     }
     std::sort(card.clips.begin(), card.clips.end(), [](const CardClip &a, const CardClip &b) { return a.start < b.start; });
     return card;
@@ -160,7 +191,7 @@ bool Library::importCard(const dl_camera &c, const Card &card)
         QString place = m_targets.value(key);                   /* it waits for the camera: the same place */
         if (place.isEmpty()) { place = newPlace(c, dl_clip{ k.start, 0 }); count(c.did, place, 1); }
         m_importing.insert(key, place);
-        m_import->files << ImportFile{ k.start, k.size, k.file, top + place };
+        m_import->files << ImportFile{ k.start, k.size, k.file, top + place, k.head, k.at };
         m_importBytes += k.size;
     }
     m_importState.running = true;

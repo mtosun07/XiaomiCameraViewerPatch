@@ -33,6 +33,13 @@ struct Mp4File {
 
 int file_error(const QFileDevice &f);                           /* the error of Windows behind the last call that failed; never 0 */
 bool mp4_whole(const QString &path);                            /* begins like a video, has an index, and does not end inside one of its parts */
+
+/* The C201 does not write a file for each recording to its card. It fills files of the same size one after the other:
+ * a head, then for each recording a box of its own that says where it is, and the fragments. */
+struct Mp4Slice { quint32 start; qint64 at, size; };            /* start: Unix time */
+bool mp4_slices(const QString &path, qint64 *head, QVector<Mp4Slice> *out);     /* head: the size of what each recording needs from the beginning. false: another kind of file */
+bool mp4_cut(const QString &path, qint64 head, qint64 at, qint64 size, QByteArray *out, const volatile int &stop);      /* as the camera sends it. false: damaged, or it cannot be read */
+
 bool mp4_alike(const Mp4File &a, const Mp4File &b);             /* they can go into the same file */
 
 /* A joined video says at its end where each of its recordings is, in a box that players skip: 32 bytes for each. So

@@ -1,6 +1,7 @@
 #include "mp4.h"
 #include <QDateTime>
 #include <QDir>
+#include <QHash>
 #include <QtEndian>
 #include <cstring>
 #include <io.h>
@@ -157,6 +158,87 @@ bool mp4_whole(const QString &path)
         at += qint64(size);
     }
     return movie;
+}
+
+/* The box in front of each recording: "mike_index", then in little-endian numbers from byte 28 on: the start, the
+ * length in seconds with the flags of the list, the place in the file, and the size with this box. */
+static const int MARK = 56;
+
+bool mp4_slices(const QString &path, qint64 *head, QVector<Mp4Slice> *out)
+{
+    QFile f(path);
+    uchar b[MARK];
+    const auto box = [&](qint64 at) { return f.seek(at) && f.read(reinterpret_cast<char *>(b), MARK) == MARK; };
+    const auto mark = [&] { return !memcmp(b + 4, "uuidmike_index\0\0\0\0\0\0", 20); };
+    const auto number = [&](int at) { return qFromLittleEndian<quint32>(b + at); };
+    *head = 0;
+    out->clear();
+    if (!f.open(QIODevice::ReadOnly) || !box(0) || memcmp(b + 4, "ftyp", 4)) return false;
+    qint64 at = 0;
+    for (int boxes = 0; !mark(); boxes++) {                     /* the first one is behind an index of a fixed size */
+        const quint32 size = qFromBigEndian<quint32>(b);
+        if (size < 8 || boxes > 16) return false;
+        at += size;
+        if (!memcmp(b + 4, "moov", 4)) *head = at;
+        if (!box(at)) return false;
+    }
+    if (!*head) return false;
+    while (mark() && number(36) == at && number(40) > MARK && number(40) <= f.size() - at) {    /* behind the last one is whatever was there before */
+        const quint32 length = number(32);
+        if (length >> 24 != 1 && length & 0xFF) out->append(Mp4Slice{ number(28), at, number(40) });    /* the others are not in the list of the camera either */
+        at += number(40);
+        if (!box(at)) break;
+    }
+    return true;
+}
+
+/* The camera counts the fragments and the time through the whole file. In a recording of its own they begin anew. */
+static bool restart(QByteArray &data, quint32 from)
+{
+    const auto put = [&](const Span &s, quint32 at, quint32 v) { qToBigEndian(v, data.data() + (s.p - data.constData()) + at); };
+    Span all;
+    all.p = data.data();                                        /* not shared any more, so the places stay */
+    all.n = quint32(data.size());
+    all = all.from(from);
+    QHash<quint32, quint64> begin;
+    quint32 fragments = 0;
+    BoxIn b, t;
+    while (all.n) {
+        if (!nextBox(all, &b)) return false;
+        if (strcmp(b.type, "moof")) continue;
+        const Span count = child(b.body, "mfhd");
+        if (count.n < 8) return false;
+        put(count, 4, ++fragments);
+        for (Span rest = b.body; nextBox(rest, &t); ) {
+            if (strcmp(t.type, "traf")) continue;
+            const quint32 id = child(t.body, "tfhd").u32(4);
+            const Span time = child(t.body, "tfdt");
+            const bool wide = time.u32(0) >> 24;
+            if (time.n < (wide ? 12u : 8u)) return false;
+            const quint64 now = wide ? time.u64(4) : time.u32(4);
+            if (!begin.contains(id)) begin.insert(id, now);
+            if (now < begin[id]) return false;
+            const quint64 v = now - begin[id];
+            if (wide) { put(time, 4, quint32(v >> 32)); put(time, 8, quint32(v)); } else put(time, 4, quint32(v));
+        }
+    }
+    return fragments > 0;
+}
+
+bool mp4_cut(const QString &path, qint64 head, qint64 at, qint64 size, QByteArray *out, const volatile int &stop)
+{
+    QFile f(path);
+    if (head <= 0 || size <= 0 || head + size > MAX_FILE || !f.open(QIODevice::ReadOnly)) return false;
+    out->resize(int(head + size));
+    for (int have = 0; have < out->size(); ) {
+        const bool first = have < head;
+        const qint64 left = first ? head - have : out->size() - have;
+        if (stop || !f.seek(first ? have : at + have - head)) return false;
+        const qint64 n = f.read(out->data() + have, qMin(left, qint64(1) << 20));
+        if (n <= 0) return false;
+        have += int(n);
+    }
+    return restart(*out, quint32(head));
 }
 
 bool Mp4File::open(const QString &path, const std::atomic<bool> &stop)

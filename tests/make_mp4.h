@@ -33,8 +33,8 @@ static QByteArray plainMp4(int clip, const Kind &k = Kind())
         + track(2, true, k, box("stts", n4({ 0, v }) + times) + box("stsz", n4({ 0, 0, v }) + vs) + box("stsc", n4({ 0, 1, 1, 1, 1 })) + box("stco", n4({ 0, v }) + vo) + box("stss", n4({ 0, nk }) + keys)));
 }
 
-/* A fragment for each second. */
-static QByteArray fragmentMp4(int clip, const Kind &k = Kind{ "Opus" })
+/* A fragment for each second. before: so many of them were in the file already. */
+static QByteArray fragmentMp4(int clip, const Kind &k = Kind{ "Opus" }, int before = 0)
 {
     QByteArray file = box("ftyp", "iso5" + n4({ 0 })) + box("moov", box("mvhd", QByteArray(100, 0)) + box("mvex", box("trex", n4({ 0, 1, 1, 0, 0, 0 })) + box("trex", n4({ 0, 2, 1, 0, 0, 0 })))
         + track(1, true, k, box("stsz", n4({ 0, 0, 0 }))) + track(2, false, k, box("stsz", n4({ 0, 0, 0 }))));
@@ -44,9 +44,9 @@ static QByteArray fragmentMp4(int clip, const Kind &k = Kind{ "Opus" })
         for (int i = s * 20; i < s * 20 + nv; i++) { const QByteArray d = one('V', clip, i); vr += n4({ i % 2 ? 4600u : 4400u, quint32(d.size()) }); vd += d; }
         for (int i = s * 25; i < s * 25 + na; i++) { ar += n4({ 640, 64 }); ad += one('A', clip, i); }
         const auto moof = [&](quint32 size) {
-            return box("moof", box("mfhd", n4({ 0, quint32(s + 1) }))
-                + box("traf", box("tfhd", n4({ 0x20020, 1, 0x1010000 })) + box("tfdt", n4({ 0x1000000, 0, quint32(s) * 90000 })) + box("trun", n4({ 0x305, quint32(nv), size + 8, 0x2000000 }) + vr))
-                + box("traf", box("tfhd", n4({ 0x20020, 2, 0x1010000 })) + box("tfdt", n4({ 0x1000000, 0, quint32(s) * 16000 })) + box("trun", n4({ 0x305, quint32(na), size + 8 + quint32(vd.size()), 0x1010000 }) + ar)));
+            return box("moof", box("mfhd", n4({ 0, quint32(before + s + 1) }))
+                + box("traf", box("tfhd", n4({ 0x20020, 1, 0x1010000 })) + box("tfdt", n4({ 0x1000000, 0, quint32(before + s) * 90000 })) + box("trun", n4({ 0x305, quint32(nv), size + 8, 0x2000000 }) + vr))
+                + box("traf", box("tfhd", n4({ 0x20020, 2, 0x1010000 })) + box("tfdt", n4({ 0x1000000, 0, quint32(before + s) * 16000 })) + box("trun", n4({ 0x305, quint32(na), size + 8 + quint32(vd.size()), 0x1010000 }) + ar)));
         };
         file += moof(quint32(moof(0).size())) + box("mdat", vd + ad);
     }
