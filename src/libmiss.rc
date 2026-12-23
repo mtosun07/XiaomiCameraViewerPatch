@@ -1,6 +1,7 @@
 #include <winver.h>
 TR RCDATA "lang/tr.json"
 ZH RCDATA "lang/zh.json"
+MODELS RCDATA "settings/models.json"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,2,0,0

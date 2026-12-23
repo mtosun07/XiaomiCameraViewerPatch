@@ -9,6 +9,7 @@
 
 bool cell_id_of(const QWidget *w);              /* w is the cell of a camera in the main window */
 QString cell_id(const QWidget *cell);           /* and that is the camera */
+QString cell_model(const QWidget *cell);
 
 enum CellState {                                /* the numbers of the app */
     CellReading = 1, CellStopped, CellSleeping, CellPlayFailed, CellPinWanted, CellAuthing, CellConnecting, CellStopping, CellWaiting,

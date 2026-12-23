@@ -28,7 +28,7 @@ public:
 };
 static AppTranslator *g_translator;
 
-static QJsonObject load(HINSTANCE module, const wchar_t *name)
+QJsonObject text_file(HINSTANCE module, const wchar_t *name)
 {
     HRSRC r = FindResourceW(module, name, MAKEINTRESOURCEW(10));    /* RT_RCDATA */
     if (!r) return QJsonObject();
@@ -51,9 +51,9 @@ static void install()
 
 void text_init(HINSTANCE module)
 {
-    const QJsonObject tr = load(module, L"TR"), app = tr.value("app").toObject();
+    const QJsonObject tr = text_file(module, L"TR"), app = tr.value("app").toObject();
     add_window(g_window_tr, tr.value("window").toObject());
-    add_window(g_window_zh, load(module, L"ZH").value("window").toObject());
+    add_window(g_window_zh, text_file(module, L"ZH").value("window").toObject());
     for (QJsonObject::const_iterator c = app.begin(); c != app.end(); ++c) {
         const QJsonObject texts = c.value().toObject();
         for (QJsonObject::const_iterator i = texts.begin(); i != texts.end(); ++i)

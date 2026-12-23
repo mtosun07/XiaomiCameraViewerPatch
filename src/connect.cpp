@@ -22,6 +22,7 @@ static bool isCell(const QObject *o) { return o->inherits("MiCameraWidget"); }
 
 bool cell_id_of(const QWidget *w) { return isCell(w) && camera(w); }
 QString cell_id(const QWidget *cell) { return at<QString>(camera(cell), 0x2C); }
+QString cell_model(const QWidget *cell) { return at<QString>(camera(cell), 0x28); }
 
 QWidget *cell_find(const QByteArray &did)
 {

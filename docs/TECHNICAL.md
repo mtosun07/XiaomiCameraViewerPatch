@@ -108,7 +108,7 @@ The channel carries one request at a time. The module waits until the app's own 
 
 The module runs inside the app's process and uses the Qt files that the app ships with. It starts with `qAddPreRoutine` when the app creates its `QApplication`, and finds the app's menus, buttons and camera cells by their Qt class and object names.
 
-To open a camera for a download, it presses the app's own Play and Stop Play buttons in the main window. There are no connections besides the app's.
+To open a camera for a download, it presses the app's own Play and Stop Play buttons in the main window. There are no connections to cameras besides the app's.
 
 For the layouts, five functions of the main window are redirected in memory. The file on disk is not changed for this. If the first bytes of any function are not the expected ones, the layouts stay off and the rest works.
 
@@ -159,6 +159,43 @@ The number of recordings in the title bar is that of all cells whose `record_btn
 
 For downloads, a camera that was connected this way counts as opened by the user and is not closed after the last download. One that was stopped this way counts as stopped by the user and is not opened again for the queue. A camera that was not connected at that moment is not affected.
 
+### Camera settings
+
+The module can read and change the settings of a camera through the Xiaomi cloud. This part has no window: the module only finishes changes that are noted in `settings.ini`.
+
+It has no network code. It calls three functions of the app, in the same way as the app does at `0x4C85C0` for every connection to a camera:
+
+| Address | Role | First bytes |
+|---|---|---|
+| `0x506370` | `operator new`, for the 8 bytes of a `MiotApi` | `55 8B EC EB 0D FF 75 08` |
+| `0x4AAFD0` | `MiotApi::MiotApi(QObject *parent)` | `55 8B EC 51 89 4D FC` |
+| `0x4ABB30` | `MiotApi::sendV2Request(unused, const QString &path, const QString &json, QJsonObject *answer)`, 0 if there is an answer | `55 8B EC 6A FF` |
+
+- The bytes are compared before every request. If any of them is different, nothing is sent any more and the rest of the module works.
+- The app signs and encrypts the request and chooses the server. The module gives it a path and a JSON text and gets the JSON answer. It does not read the account, the password or the tokens, and writes neither requests nor answers to a file. `tests\check-source.ps1` looks for the addresses and names of that data in `src`.
+- There are two paths, `/miotspec/prop/get` and `/miotspec/prop/set`. Actions, such as formatting the card, have a path of their own, which the module does not contain.
+- The app turns the JSON text into bytes with the code page of Windows, so it must be ASCII.
+- `sendV2Request` waits in an event loop of its own, up to 10 seconds. The app calls it on the threads of its cameras, and the module on one thread for all requests, never on that of the windows. In the event loop a second request would begin inside the first one, so the next one is only handed over after the answer.
+- When the app closes, a request on its way is waited for, up to 10 seconds. The thread is not ended by force, and its event loops are not ended early.
+
+[`src/settings/models.json`](../src/settings/models.json) says which settings a model has, with the numbers of service and property and the values that are allowed. It is part of the module. The numbers come from the public [MIoT catalogue](https://home.miot-spec.com/). They differ even for the same setting:
+
+| Model | Night vision | Recording to the card |
+|---|---|---|
+| `chuangmi.camera.ipc019` | 0 automatic, 1 off, 2 on | 1 never, 2 always, 3 when something moves |
+| `chuangmi.camera.026c02` | 0 on, 1 off, 2 automatic | 0 always, 1 when something moves, 2 never |
+| `xiaomi.camera.c201` | 0 off, 1 on, 2 automatic | 0 never, 1 when something moves, 2 always |
+
+So the module uses words such as `always` everywhere but in the requests. For a model that is not in the file nothing is sent, and a setting that is marked `read_only` or a value that is not listed is never written.
+
+A change goes like this:
+
+1. It is noted in `settings.ini` and sent at once if the camera is online. If not, it waits without a limit, until the camera is back or the change is cancelled. A later change of the same setting takes its place.
+2. Five seconds after the cloud has accepted it, the setting is read again. The change is only done if the camera has the new value.
+3. If that fails, it is tried again after 30 seconds, 5 minutes and 30 minutes, and also when the app starts or the camera comes back. After the fourth failure it stays as failed.
+
+A camera is offline if its cell has state 11. In the states 0 and 1 the app does not know yet, so nothing is sent either. For a camera that is offline the cloud answers with code 0 and the last values it knows for some properties, and with `-704042011` for the others. So values that arrive in state 11 are not taken as read. The code `-704042011` does not count as a failed try; if the app shows the camera as online all the same, the next request is made after five minutes.
+
 ### Title bar
 
 The app draws its title bar itself. Its class has the same code twice, at `0x4873D0` for the main window and at `0x448510`:
@@ -197,7 +234,7 @@ This applies to all downloads in the queue, not only to automatic ones. A camera
 
 | Place | Content |
 |---|---|
-| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini`, `queue.txt` (waiting downloads), `joins.txt` (videos to be joined) |
+| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini` (also the last known camera settings and the changes that wait, in the group `camera`, by camera ID), `queue.txt` (waiting downloads), `joins.txt` (videos to be joined) |
 | `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
 | `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
@@ -266,7 +303,7 @@ For a tag that begins with `v`, GitHub builds and tests the module and puts it i
 gh attestation verify libmiss.rec --repo mtosun07/XiaomiCameraViewerPatch
 ```
 
-`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera.
+`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera. No test sends anything to the cloud.
 
 ## Camera profiles
 

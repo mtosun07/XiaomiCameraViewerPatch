@@ -28,6 +28,7 @@ jobs:
         shell: pwsh
         run: |
           ./tests/check-texts.ps1
+          ./tests/check-source.ps1
           ./scripts/Build-Addon.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
           "$((Get-FileHash dist/libmiss.rec).Hash)  libmiss.rec" | Set-Content dist/libmiss.rec.sha256
           Get-Content dist/libmiss.rec.sha256 | Add-Content $env:GITHUB_STEP_SUMMARY

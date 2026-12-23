@@ -13,6 +13,7 @@
 #include <QToolButton>
 #include <QTranslator>
 #include "fake_cell.h"
+#include "fake_cloud.h"
 #include "fake_widgets.h"
 #include "fake_window.h"
 #include <cstdio>
@@ -108,7 +109,8 @@ int main(int argc, char **argv)
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
-    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); }
+    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); s.setValue("camera/902/wanted/card_recording", "always"); s.setValue("camera/903/wanted/power", "true"); }
+    CHECK(put_cloud(base(), cover, cover + sizeof cover));
     const std::initializer_list<BYTE> usual = { 0x55, 0x8B, 0xEC, 0x51, 0x89, 0x4D, 0xFC };
     CHECK(put(0x45FF00, usual, a_count) && put(0x460450, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x64 }, a_place) && put(0x45C830, usual, a_setMode)
           && put(0x45C770, { 0x55, 0x8B, 0xEC, 0x6A, 0xFF }, a_chosen) && put(0x4900D0, usual, a_box)
@@ -127,11 +129,15 @@ int main(int argc, char **argv)
     QHBoxLayout *whole = new QHBoxLayout(u->bar); whole->setContentsMargins(4, 4, 4, 4); QLabel *caption = new QLabel("Xiaomi Camera Viewer"); QWidget *area = new QWidget; QLabel *buttons = new QLabel; buttons->setFixedSize(90, 22); whole->addWidget(caption); whole->addStretch(0); whole->addWidget(area); whole->addSpacing(30); whole->addWidget(buttons);
     QHBoxLayout *line = new QHBoxLayout(area); line->setContentsMargins(0, 0, 0, 0); line->addStretch(0); QLabel *face = new QLabel, *name = new QLabel("Somebody Else"); face->setFixedSize(26, 26); name->setObjectName("user_name_"); name->setToolTip(name->text()); name->setFixedWidth(100); line->addWidget(face); line->addSpacing(6); line->addWidget(name);
     for (QWidget *w : { caption, name, face }) w->setStyleSheet("color:#aaaaaa"); u->box = new Box("v"); u->box->setObjectName("page_mode_cbx_"); u->box->setFixedSize(32, 32); line->addWidget(u->box);
-    FakeCell *c[3]; for (int i = 0; i < 3; i++) { c[i] = new FakeCell(QString("90%1").arg(i), "n", 2); c[i]->setParent(u->page); c[i]->slow = true; u->all << c[i]; }
+    FakeCell *c[3]; for (int i = 0; i < 3; i++) { c[i] = new FakeCell(QString("90%1").arg(i), "n", 2); c[i]->setParent(u->page); c[i]->slow = true; u->all << c[i]; } c[2]->cam.model = "chuangmi.camera.026c02";
     /* the app has a frame drawn while the window is resized, and the other choices stay as they are */
     FramelessHelper *helper = new FramelessHelper(&window), *other = new FramelessHelper(&application); for (FramelessHelper *h : { helper, other }) { h->setRubberBandOnMove(true); h->setRubberBandOnResize(true); }
     window.show(); QCoreApplication::processEvents(); window.hide(); window.show();
     CHECK(!helper->on_resize && helper->on_move && other->on_resize);
+    /* a setting that was changed before the app was closed is sent and looked at, with the definitions in the module */
+    const auto sent = [] { QMutexLocker l(&cloud.lock); return cloud.sent.size(); };
+    CHECK(wait([&] { return sent() == 1; }) && cloud.sent[0].path == "/miotspec/prop/set" && cloud.sent[0].params == QJsonArray({ QJsonObject{ { "did", "902" }, { "siid", 2 }, { "piid", 7 }, { "value", 0 } } }) && cloud.sent[0].thread != GetCurrentThreadId());
+    { const auto left = [] { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.sync(); return s.contains("camera/902/wanted/card_recording"); }; CHECK(left() && wait([&] { return !left(); }, 12000) && sent() == 2 && cloud.sent[1].path == "/miotspec/prop/get"); }
     QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
     CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
     const QString play_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 a\xC3\xA7"), stop_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 kapat"), arrow = QString(" ") + QChar(0x25BE);
@@ -218,6 +224,8 @@ int main(int argc, char **argv)
     { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false, false, false })); }
     CHECK(wait([&] { return count->isHidden(); }, 3000));        /* its cells are gone */
     { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); frame(s); }
+    /* the end of the app waits for a request that is on its way */
+    { cloud.delay = 1500; const int before = sent(); FakeCell late("903", "n", 2); late.cam.model = "xiaomi.camera.c201"; CHECK(wait([&] { return sent() == before + 1; })); QMetaObject::invokeMethod(&application, "aboutToQuit"); CHECK(cloud.done == before + 1 && cloud.full && cloud.gone == cloud.made && !cloud.nested && !cloud.wrong); }
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);
     return fails != 0;

@@ -221,7 +221,7 @@ Your recordings stay where they are, and so do the settings of the add-on. To re
 
 - 93 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list, 67 for the full screen fix and 3 to load the add-on module. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
 - One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
-- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras.
+- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras and to the Xiaomi cloud. It can finish changes of camera settings that are noted in its own settings file, but has no window to make them.
 
 Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
@@ -241,7 +241,8 @@ Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **The add-on module runs with the same rights.** Take `libmiss.rec` only from the [releases of this repository](../../releases), where GitHub builds it from the source code, or build it yourself.
 - Get the original app only from Xiaomi's official source.
 - Read the scripts before you run them. `-ExecutionPolicy Bypass` applies only to that one command and does not change your system settings.
-- The scripts and the add-on make no network connections of their own and do not read or change your Xiaomi account, password or tokens. The app itself still connects to Xiaomi and to your cameras as usual.
+- The scripts make no network connections. The add-on has no network code of its own either. For camera settings it hands requests to the app's own function, which sends them to the Xiaomi cloud like the app's other requests. It connects to no other address.
+- The scripts and the add-on do not read or change your Xiaomi account, password or tokens. The app itself still connects to Xiaomi and to your cameras as usual.
 - Recordings are saved with the camera's device ID in the names of the files and folders. Rename a recording before you share it.
 - The add-on writes to the folder you choose with administrator rights, and follows links in it. Choose a folder that other Windows accounts cannot write to.
 - The app's `log.txt` can contain account and device IDs. Remove them before you share a log, for example in an issue.

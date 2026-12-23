@@ -1,5 +1,6 @@
 #include "window.h"
 #include "all_cameras.h"
+#include "camera_settings.h"
 #include "downloads.h"
 #include "frame.h"
 #include "text.h"
@@ -25,6 +26,7 @@ static Library *g_library;
 static Connector *g_connector;
 static bool g_layouts;                                          /* the main window is known, with its rooms */
 static AllCameras *g_all;
+static CameraSettings *g_settings;
 
 /* ---- the app's own windows ---- */
 
@@ -217,20 +219,21 @@ static void start()
     g_connector = new Connector(g_library, qApp);
     g_layouts = view_start();
     g_all = new AllCameras(g_connector, qApp);
+    g_settings = new CameraSettings(text_file(g_module, L"MODELS"), nullptr);     /* never deleted: a request can still be on its way */
     Hook *hook = new Hook(qApp);
     qApp->installEventFilter(hook);
     QTimer *t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
     t->start(10000);
     t = new QTimer(qApp);
-    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); });
+    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_settings->step(); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); });
     t->start(2000);
     g_library->loadQueue();
     Library::clearPreviews();
     t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->storeQueue(); });
     t->start(60000);
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { g_library->stopImport(); g_library->stopJoin(); g_library->refreshJobs(); g_library->storeQueue(); Library::clearPreviews(); });
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { g_library->stopImport(); g_library->stopJoin(); g_library->refreshJobs(); g_library->storeQueue(); Library::clearPreviews(); g_settings->stop(); });
 }
 
 void window_register(HINSTANCE self)
