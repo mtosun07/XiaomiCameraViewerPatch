@@ -57,9 +57,10 @@ static void allCameras()
     }
     /* what cannot be connected, or is already, is left alone and counted */
     {
-        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 11), x("p2", "n", 3), y("p3", "n", 5), z("p4", "n", 13), u("p5", "n", 14);
-        all.connectAll({ "p0", "p1", "p2", "p3", "p4", "p5", "gone" }, t); CHECK(!all.busy() && v.plays + w.plays + x.plays + y.plays + z.plays + u.plays == 0);
-        CHECK(all.text() == "1 connected, 1 offline, 1 asleep, 1 waiting for the PIN code, 1 paused by the app, 1 not supported by the app, 1 did not connect");
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 11), x("p2", "n", 3), y("p3", "n", 5), u("p5", "n", 14);
+        all.connectAll({ "p0", "p1", "p2", "p3", "p5", "gone" }, t); CHECK(!all.busy() && v.plays + w.plays + x.plays + y.plays + u.plays == 0);
+        QCoreApplication::sendPostedEvents(&all); CHECK(v.resumes + w.resumes + x.resumes + y.resumes + u.resumes == 0);     /* one that is asleep is never woken up */
+        CHECK(all.text() == "1 connected, 1 offline, 1 asleep, 1 waiting for the PIN code, 1 not supported by the app, 1 did not connect");
     }
     /* those that connect already count for the two; one that is being disconnected is waited for */
     {
@@ -76,21 +77,21 @@ static void allCameras()
         const QStringList ids = { "p0", "p1", "p2", "p3", "p4", "p5", "gone" };
         for (FakeCell *f : { &v, &w, &x, &y, &z, &u }) { f->show(); f->hide(); f->slow = true; }
         CHECK(AllCameras::recording(ids) == 0); y.record->click(); CHECK(AllCameras::recording(ids) == 1 && AllCameras::recording({ "p0" }) == 0);
-        all.stopAll(ids, t); CHECK(v.stops == 1 && w.stops == 1 && x.stops == 0 && z.stops == 0 && u.stops == 0 && y.stops == 0 && y.ends == 1 && all.text() == "Stopping: 0 of 4");
+        all.stopAll(ids, t); CHECK(v.stops == 1 && w.stops == 1 && x.stops == 0 && z.stops == 0 && u.stops == 0 && y.stops == 0 && y.ends == 1 && all.text() == "Closing: 0 of 4");
         all.step(t.addSecs(1)); CHECK(y.stops == 1 && y.ends == 1 && v.stops == 1);         /* its file is closed first */
-        v.con.state = w.con.state = y.con.state = 2; x.con.state = 6; all.step(t.addSecs(2)); CHECK(x.stops == 0); x.con.state = 7; all.step(t.addSecs(2)); CHECK(x.stops == 1 && all.text() == "Stopping: 3 of 4");
-        x.con.state = 4; all.step(t.addSecs(3)); CHECK(!all.busy() && all.text() == "4 stopped" && !AllCameras::recording(ids));
+        v.con.state = w.con.state = y.con.state = 2; x.con.state = 6; all.step(t.addSecs(2)); CHECK(x.stops == 0); x.con.state = 7; all.step(t.addSecs(2)); CHECK(x.stops == 1 && all.text() == "Closing: 3 of 4");
+        x.con.state = 4; all.step(t.addSecs(3)); CHECK(!all.busy() && all.text() == "4 closed" && !AllCameras::recording(ids));
         all.stopAll(ids, t.addSecs(4)); CHECK(!all.busy() && all.text() == "No camera was connected" && v.stops == 1);
         /* one that does not stop */
         v.con.state = 10; all.stopAll({ "p0" }, t); all.step(t.addSecs(74)); CHECK(all.busy() && v.stops == 2); all.step(t.addSecs(75)); CHECK(!all.busy() && all.text() == "1 could not be stopped");
         /* a recording whose camera has failed meanwhile is ended too */
-        z.setRecording(true); all.stopAll({ "p4" }, t); CHECK(z.ends == 1); all.step(t.addSecs(1)); CHECK(!all.busy() && z.stops == 0 && all.text() == "1 stopped");
+        z.setRecording(true); all.stopAll({ "p4" }, t); CHECK(z.ends == 1); all.step(t.addSecs(1)); CHECK(!all.busy() && z.stops == 0 && all.text() == "1 closed");
     }
     /* the app forgets a stop while it waits for the cloud: the cell says stopped, and the camera connects all the same */
     {
-        AllCameras all(&c, nullptr); FakeCell v("w0", "n", 2), w("w1", "n", 2); const auto lost = [&](FakeCell &f, const QDateTime &n) { all.connectAll({ f.cam.did }, n); f.con.state = 7; f.asking = true; const int before = f.stops; all.stopAll({ f.cam.did }, n.addSecs(1)); all.step(n.addSecs(2)); f.asking = false; CHECK(f.stops == before + 1 && !all.busy() && all.text() == "1 stopped"); };
+        AllCameras all(&c, nullptr); FakeCell v("w0", "n", 2), w("w1", "n", 2); const auto lost = [&](FakeCell &f, const QDateTime &n) { all.connectAll({ f.cam.did }, n); f.con.state = 7; f.asking = true; const int before = f.stops; all.stopAll({ f.cam.did }, n.addSecs(1)); all.step(n.addSecs(2)); f.asking = false; CHECK(f.stops == before + 1 && !all.busy() && all.text() == "1 closed"); };
         cams.clear(); connected("w0", false); QDateTime n = t.addSecs(200000); c.step(n); lost(v, n);
-        v.con.state = 9; all.step(n.addSecs(9)); CHECK(v.stops == 2 && !all.busy() && all.text() == "1 stopped"); all.step(n.addSecs(10)); CHECK(v.stops == 2);
+        v.con.state = 9; all.step(n.addSecs(9)); CHECK(v.stops == 2 && !all.busy() && all.text() == "1 closed"); all.step(n.addSecs(10)); CHECK(v.stops == 2);
         /* it was connected for a moment, and its downloads wait: it stays stopped */
         v.con.state = 10; connected("w0", true); job("w0", DL_QUEUED); c.step(n.addSecs(41)); all.step(n.addSecs(41)); CHECK(v.stops == 3); connected("w0", false); const int plays = v.plays; for (int s = 42; s < 4000; s += 60) { c.step(n.addSecs(s)); all.step(n.addSecs(s)); } CHECK(v.plays == plays); queue.clear();
         /* nothing is pressed while it is lost anyway, nor when it disconnects */
@@ -112,14 +113,14 @@ static void allCameras()
     }
     /* recording: a camera is connected first, and begins once as soon as its pictures come */
     {
-        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 10), x("p2", "n", 2), y("p3", "n", 11), z("p4", "n", 10), u("p5", "n", 13);
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 10), x("p2", "n", 2), y("p3", "n", 11), z("p4", "n", 10), u("p5", "n", 14);
         const QStringList ids = { "p0", "p1", "p2", "p3", "p4", "p5" }; const auto begins = [&] { return QList<int>{ v.begins, w.begins, x.begins, y.begins, z.begins, u.begins }; }; typedef QList<int> P;
         for (FakeCell *f : { &v, &w, &z }) f->show(); w.hide(); v.buffering->show(); w.buffering->show(); z.record->click();        /* the app never hides the frame in a cell that is not on the page */
         all.recordAll(ids, t); CHECK(begins() == P({ 0, 1, 0, 0, 1, 0 }) && v.refused == 0 && x.plays == 1 && all.busy() && all.text() == "Starting to record: 4 of 6");
         for (int state : { 1, 6, 7, 9 }) { x.con.state = state; all.step(t.addSecs(1)); } CHECK(x.begins == 0 && v.begins == 0 && v.refused == 0);
         v.buffering->hide(); all.step(t.addSecs(2)); CHECK(v.begins == 1 && all.text() == "Starting to record: 5 of 6");
-        x.con.state = 10; all.step(t.addSecs(3)); CHECK(!all.busy() && begins() == P({ 1, 1, 1, 0, 1, 0 }) && all.text() == "4 recording, 1 offline, 1 paused by the app" && AllCameras::recording(ids) == 4);
-        all.step(t.addSecs(4)); all.recordAll(ids, t.addSecs(5)); CHECK(begins() == P({ 1, 1, 1, 0, 1, 0 }) && all.text() == "4 recording, 1 offline, 1 paused by the app");      /* the app would count them twice */
+        x.con.state = 10; all.step(t.addSecs(3)); CHECK(!all.busy() && begins() == P({ 1, 1, 1, 0, 1, 0 }) && all.text() == "4 recording, 1 offline, 1 not supported by the app" && AllCameras::recording(ids) == 4);
+        all.step(t.addSecs(4)); all.recordAll(ids, t.addSecs(5)); CHECK(begins() == P({ 1, 1, 1, 0, 1, 0 }) && all.text() == "4 recording, 1 offline, 1 not supported by the app");      /* the app would count them twice */
         /* the end: only of the recordings, and only of these cameras */
         all.endAll({ "p0", "p2", "p3", "gone" }, t.addSecs(6)); CHECK(!all.busy() && v.ends == 1 && x.ends == 1 && y.ends == 0 && w.ends + z.ends == 0 && v.stops + x.stops == 0 && all.text() == "2 no longer recording" && AllCameras::recording(ids) == 2);
         all.endAll({ "p0", "p2", "gone" }, t.addSecs(7)); CHECK(v.ends == 1 && all.text() == "No camera was recording"); all.stopAll({ "p3" }, t.addSecs(8)); CHECK(all.text() == "No camera was connected");
@@ -139,12 +140,39 @@ static void allCameras()
         AllCameras all(&c, nullptr); FakeCell v("p0", "n", 2), w("p1", "n", 2), x("p2", "n", 7), y("p3", "n", 2);
         all.recordAll({ "p0", "p1" }, t); all.connectAll({ "p0" }, t.addSecs(1)); all.endAll({ "p1" }, t.addSecs(1)); v.con.state = w.con.state = 10; all.step(t.addSecs(2)); CHECK(v.begins == 1 && v.plays == 1 && w.begins == 0 && w.stops == 0 && all.text() == "1 recording");
         all.connectAll({ "p3" }, t.addSecs(3)); all.recordAll({ "p3" }, t.addSecs(4)); y.con.state = 10; all.step(t.addSecs(5)); CHECK(y.begins == 1 && y.plays == 1);
-        x.show(); x.hide(); x.con.state = 6; all.stopAll({ "p2" }, t.addSecs(6)); all.endAll({ "p2" }, t.addSecs(7)); x.con.state = 7; all.step(t.addSecs(8)); CHECK(x.stops == 1); x.con.state = 2; all.step(t.addSecs(9)); CHECK(!all.busy() && all.text() == "1 stopped");
+        x.show(); x.hide(); x.con.state = 6; all.stopAll({ "p2" }, t.addSecs(6)); all.endAll({ "p2" }, t.addSecs(7)); x.con.state = 7; all.step(t.addSecs(8)); CHECK(x.stops == 1); x.con.state = 2; all.step(t.addSecs(9)); CHECK(!all.busy() && all.text() == "1 closed");
         y.setRecording(false); all.recordAll({ "p2" }, t.addSecs(10)); all.stopAll({ "p2" }, t.addSecs(11)); x.con.state = 7; all.step(t.addSecs(12)); x.con.state = 10; all.step(t.addSecs(13)); CHECK(x.begins == 0 && x.stops >= 2);
         /* what was stopped stays stopped when recordings are ended, but not when it shall record */
         x.con.state = 2; all.step(t.addSecs(14)); all.endAll({ "p2" }, t.addSecs(15)); int stops = x.stops; x.con.state = 9; all.step(t.addSecs(16)); CHECK(x.stops == stops + 1); x.con.state = 2; all.recordAll({ "p2" }, t.addSecs(17)); x.con.state = 10; all.step(t.addSecs(18)); all.step(t.addSecs(19)); CHECK(x.begins == 1 && x.stops == stops + 1);
         /* a recording that is stopped with everything ends first */
         all.stopAll({ "p2" }, t.addSecs(20)); CHECK(x.ends == 1 && x.stops == stops + 1); all.step(t.addSecs(21)); CHECK(x.stops == stops + 2);
+    }
+    /* one that the app has paused: "Continue", for one camera after the other, then Play if the app does not play it by itself */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 13), w("p1", "n", 13), x("p2", "n", 13), y("p3", "n", 2); const auto events = [&] { QCoreApplication::sendPostedEvents(&all); };
+        all.recordAll({ "p0", "p1", "p2", "p3" }, t); CHECK(v.resumes == 0 && y.plays == 1 && w.plays + x.plays == 0); w.after = 6;
+        v.waits = [&] { all.step(t.addSecs(1)); all.step(t.addSecs(2)); events(); CHECK(w.resumes == 0 && v.resumes == 1 && all.busy()); y.con.state = 10; all.step(t.addSecs(3)); };       /* the timer goes on while the app waits */
+        events(); CHECK(v.resumes == 1 && w.resumes == 0 && v.plays == 0 && y.begins == 1); all.step(t.addSecs(4)); CHECK(v.plays == 1 && w.resumes + x.resumes == 0); events(); all.step(t.addSecs(5)); events(); CHECK(w.resumes == 1 && x.resumes == 0);        /* two at a time here, too */
+        v.con.state = 10; x.after = 13;
+        for (int s = 7; s < 12; s++) { all.step(t.addSecs(s)); events(); } CHECK(v.begins == 1 && w.resumes == 1 && x.resumes == 1 && w.plays == 0); w.con.state = 10; all.step(t.addSecs(13)); CHECK(w.begins == 1 && all.busy());
+        all.step(t.addSecs(40)); events(); CHECK(!all.busy() && x.resumes == 1 && x.plays == 0 && all.text() == "3 recording, 1 paused by the app");
+        /* paused again later, also during a recording: only a new command goes on */
+        v.con.state = 13; w.con.state = 13; w.setRecording(true); for (int s = 41; s < 60; s++) { all.step(t.addSecs(s)); events(); } CHECK(v.resumes == 1 && w.resumes == 1); w.setRecording(false);
+    }
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 13), w("p1", "n", 13); const auto events = [&] { QCoreApplication::sendPostedEvents(&all); };
+        /* the time for it: 20 s, with one of the two places */
+        v.after = 13; all.connectAll({ "p0" }, t); events(); all.step(t.addSecs(19)); CHECK(all.busy()); all.step(t.addSecs(20)); CHECK(!all.busy() && v.resumes == 1 && all.text() == "1 paused by the app");
+        /* the command for recordings, given meanwhile, does not send it a second time */
+        v.after = 13; all.connectAll({ "p0" }, t.addSecs(30)); events(); all.recordAll({ "p0" }, t.addSecs(31)); events(); CHECK(v.resumes == 2); v.con.state = 10; all.step(t.addSecs(32)); CHECK(v.begins == 1); v.setRecording(false);
+        { FakeCell x("p2", "n", 13), y("p3", "n", 2), z("p4", "n", 2); x.after = 13; all.connectAll({ "p2", "p3", "p4" }, t.addSecs(33)); events(); all.step(t.addSecs(34)); CHECK(x.resumes == 1 && y.plays == 1 && z.plays == 0); all.step(t.addSecs(53)); CHECK(z.plays == 1); y.con.state = z.con.state = 10; all.step(t.addSecs(54)); CHECK(!all.busy()); }
+        /* but one after it does, although another camera still connects */
+        { FakeCell x("p2", "n", 13), y("p3", "n", 7); all.connectAll({ "p2", "p3" }, t.addSecs(33)); events(); x.con.state = 10; all.step(t.addSecs(34)); CHECK(all.busy()); x.con.state = 13; all.connectAll({ "p2" }, t.addSecs(35)); events(); CHECK(x.resumes == 2); x.con.state = y.con.state = 10; all.step(t.addSecs(36)); CHECK(all.text() == "2 connected"); }
+        /* closed while the app waits: the camera does not stay on, whatever is gone from the list meanwhile */
+        w.after = 6; w.waits = [&] { all.stopAll({ "p0", "p1" }, t.addSecs(41)); }; w.con.state = 13; v.con.state = 2; all.connectAll({ "p1" }, t.addSecs(40)); events(); CHECK(w.resumes == 1 && !all.busy()); w.con.state = 7; all.step(t.addSecs(42)); CHECK(w.stops == 1);
+        /* the camera goes away before it is pressed */
+        FakeCell *gone = new FakeCell("p9", "n", 13); all.connectAll({ "p9" }, t.addSecs(200)); delete gone; events(); all.step(t.addSecs(201)); CHECK(!all.busy() && all.text() == "1 did not connect");
+        v.con.state = 13; all.connectAll({ "p0" }, t.addSecs(300)); events(); CHECK(v.resumes == 3);
     }
     /* a wish that is done already does not go on: what it brought can be over */
     {
@@ -165,7 +193,7 @@ static void allCameras()
     {
         AllCameras all(&c, nullptr); FakeCell v("p0", "n", 2), w("p1", "n", 2), x("p2", "n", 2), y("p3", "n", 2);
         all.connectAll({ "p0", "p1", "p2", "p3" }, t); v.con.state = 7; all.stopAll({ "p0", "p2" }, t.addSecs(1)); CHECK(v.stops == 1 && x.stops == 0 && w.stops == 0 && y.plays == 1);
-        w.con.state = y.con.state = 10; all.step(t.addSecs(2)); CHECK(!all.busy() && x.plays == 0 && all.text() == "2 connected, 1 stopped");
+        w.con.state = y.con.state = 10; all.step(t.addSecs(2)); CHECK(!all.busy() && x.plays == 0 && all.text() == "2 connected, 1 closed");
         all.connectAll({ "p1" }, t.addSecs(3)); CHECK(all.text() == "1 connected");           /* a new count */
     }
     /* a camera that is opened for a download belongs to the user from then on, also if it is not its turn yet */

@@ -14,6 +14,7 @@ static const int STOP_SECONDS = 75;                             /* the app waits
 static const int WATCH_SECONDS = 90;                            /* the same, and the time until the video plays */
 static const int WATCH_PRESSES = 6;
 static const int RECORD_SECONDS = 60;                           /* for the first pictures of a camera that plays */
+static const int RESUME_SECONDS = 20;                           /* the app waits up to 10 s for the cloud */
 static const int NOTICE_MS = 8000;
 
 /* Play and Stop Play change the state of the cell before click() returns. The app begins again by itself after an
@@ -74,11 +75,12 @@ void AllCameras::begin(const QStringList &ids, Wish wish, const QDateTime &now)
     }
     for (const QString &id : ids) {
         const QByteArray did = id.toUtf8();
-        Item item{ did, wish, Pending, false, QDateTime(), QDateTime(), QDateTime(), 0 };
+        Item item{ did, wish, Pending, false, false, QDateTime(), QDateTime(), QDateTime(), 0 };
         for (int i = m_items.size() - 1; i >= 0; i--) if (m_items[i].did == did) {
             const Item &old = m_items[i];
             if (old.outcome == Pending && ((wish == Play && old.wish == Record) || (wish == End && old.wish == Stop))) item = old;
-            else if (!connects(item)) item.watch = old.watch;   /* it was stopped before */
+            else if (connects(item)) item.resumed = old.outcome == Pending && old.resumed;
+            else item.watch = wish == Stop && old.outcome == Pending && old.resumed ? now.addSecs(WATCH_SECONDS) : old.watch;     /* it can still begin to play, or it was stopped before */
             m_items.remove(i);
         }
         m_items << item;
@@ -154,6 +156,15 @@ void AllCameras::stepRecord(Item &i, QWidget *cell, const QDateTime &now)
     } else if (i.plays.secsTo(now) >= RECORD_SECONDS) i.outcome = NotRecorded;
 }
 
+/* "Continue" sends the camera the command to turn on and waits for the answer in an event loop, so step() and begin() can run
+ * before click() returns. That is why it is not pressed from there, and for one camera after the other. */
+void AllCameras::resume(QAbstractButton *button)
+{
+    m_resuming = true;
+    const QPointer<QAbstractButton> b = button;
+    QMetaObject::invokeMethod(this, [this, b] { if (b) b->click(); m_resuming = false; }, Qt::QueuedConnection);
+}
+
 void AllCameras::stepPlay(const QDateTime &now)
 {
     int opening = 0;
@@ -172,7 +183,11 @@ void AllCameras::stepPlay(const QDateTime &now)
         case CellOffline:     i.outcome = Offline; continue;
         case CellSleeping:    i.outcome = Asleep; continue;
         case CellPinWanted:   i.outcome = NeedsPin; continue;
-        case CellUnattended:  i.outcome = Paused; continue;
+        case CellUnattended:                                    /* it is stopped or plays after "Continue" */
+            if (!i.resumed && cell_button(cell, "continue_btn")) ready << n;
+            else if (!i.resumed || i.since.secsTo(now) >= RESUME_SECONDS) i.outcome = Paused;
+            else opening++;
+            continue;
         case CellUnsupported: i.outcome = Unsupported; continue;
         case CellStopped:
         case CellPlayFailed:
@@ -186,11 +201,15 @@ void AllCameras::stepPlay(const QDateTime &now)
     for (int n : ready) {
         if (opening >= AT_ONCE) break;
         Item &i = m_items[n];
-        i.pressed = true;
+        QWidget *cell = cell_find(i.did);
+        const bool paused = cell_state(cell) == CellUnattended;
+        if (paused && m_resuming) continue;
+        (paused ? i.resumed : i.pressed) = true;
         i.since = now;
         m_connector->started(i.did, now);
         opening++;
-        cell_button(cell_find(i.did), "play_btn_")->click();
+        if (paused) resume(cell_button(cell, "continue_btn"));
+        else cell_button(cell, "play_btn_")->click();
     }
 }
 
@@ -224,12 +243,12 @@ QString AllCameras::text() const
     const auto progress = [&](Wish w, const QString &s) { return s.arg(all[w] - pending[w]).arg(all[w]); };
     if (pending[Record]) return progress(Record, T("Starting to record: %1 of %2"));
     if (pending[Play]) return progress(Play, T("Connecting: %1 of %2"));
-    if (pending[Stop]) return progress(Stop, T("Stopping: %1 of %2"));
+    if (pending[Stop]) return progress(Stop, T("Closing: %1 of %2"));
     QStringList l;
     const auto add = [&](Outcome o, const QString &s) { if (count[o]) l << s.arg(count[o]); };
     add(Connected, T("%1 connected"));
     add(Recording, T("%1 recording"));
-    add(Stopped, T("%1 stopped"));
+    add(Stopped, T("%1 closed"));
     add(Ended, T("%1 no longer recording"));
     add(Offline, T("%1 offline"));
     add(Asleep, T("%1 asleep"));
@@ -296,7 +315,7 @@ void AllCameras::menu()
     QMenu m(m_button->window());
     m.setObjectName("all_cameras_menu");
     m.setStyleSheet(MENU_STYLE);
-    const QAction *play = m.addAction(T("Connect all")), *stop = m.addAction(T("Stop all"));
+    const QAction *play = m.addAction(T("Open all cameras")), *stop = m.addAction(T("Close all cameras"));
     const QAction *record = m.addAction(T("Record all")), *end = m.addAction(T("Stop recording"));
     for (QAction *a : m.actions()) a->setEnabled(!ids.isEmpty());
     const QAction *chosen = m.exec(m_button->mapToGlobal(QPoint(0, m_button->height())));
@@ -310,10 +329,10 @@ void AllCameras::menu()
 void AllCameras::askStop(const QStringList &ids)
 {
     if (const int n = recording(ids)) {
-        QMessageBox ask(QMessageBox::Question, T("Stop all"), T("Cameras that are recording: %1. Their recordings end when all are stopped.").arg(n), QMessageBox::NoButton, m_button->window());
+        QMessageBox ask(QMessageBox::Question, T("Close all cameras"), T("Cameras that are recording: %1. Their recordings end when all cameras are closed.").arg(n), QMessageBox::NoButton, m_button->window());
         ask.setObjectName("ask_stop");
         ask.setStyleSheet("QMessageBox{background:#ffffff}QLabel{color:#323232;background:transparent}");
-        const QPushButton *yes = ask.addButton(T("Stop all"), QMessageBox::AcceptRole);
+        const QPushButton *yes = ask.addButton(T("Close all cameras"), QMessageBox::AcceptRole);
         ask.setDefaultButton(ask.addButton(T("Cancel"), QMessageBox::RejectRole));
         ask.exec();
         if (ask.clickedButton() != yes) return;

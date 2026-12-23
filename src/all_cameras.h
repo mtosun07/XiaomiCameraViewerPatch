@@ -34,6 +34,7 @@ private:
         Wish wish;
         Outcome outcome;
         bool pressed;                                           /* the button of the app: Play, or the end of a recording */
+        bool resumed;                                           /* the button "Continue" was pressed: the app had paused it */
         QDateTime since;                                        /* of the wait for the app */
         QDateTime plays;                                        /* since then, but it does not record yet */
         QDateTime watch;                                        /* until then it is stopped again if the app goes on connecting */
@@ -45,6 +46,7 @@ private:
     void stepWatch(Item &i, const QDateTime &now);
     void stepEnd(Item &i);
     void stepPlay(const QDateTime &now);
+    void resume(QAbstractButton *button);
     void stepRecord(Item &i, QWidget *cell, const QDateTime &now);
     void menu();
     void askStop(const QStringList &ids);
@@ -53,6 +55,7 @@ private:
     Connector *m_connector;
     QVector<Item> m_items;                                      /* in the order of the room */
     Wish m_wish = Play;                                         /* the last one */
+    bool m_resuming = false;                                    /* the app asks the cloud, in an event loop of its own */
     QTimer m_timer, m_hide;
     QPointer<QToolButton> m_button;
     QPointer<QLabel> m_notice, m_count;

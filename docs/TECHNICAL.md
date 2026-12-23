@@ -126,9 +126,9 @@ For the layouts, five functions of the main window are redirected in memory. The
 
 The menu **All cameras** works on the list of the selected room, which the main window keeps at `+84h`. If the functions above are not the expected ones, the button is not shown, because the room is not known then.
 
-The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_`, `record_btn_on_` and `record_btn_off_`. The state of a camera is a number in the content of its cell (`+24h`, then `+2Ch`), which `0x40E3E0` sets. **Record all** connects the cameras in the same way as **Connect all**:
+The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_`, `record_btn_on_`, `record_btn_off_` and `continue_btn`. The state of a camera is a number in the content of its cell (`+24h`, then `+2Ch`), which `0x40E3E0` sets. **Record all** connects the cameras in the same way as **Open all cameras**:
 
-| State | Meaning | Connect all | Stop all |
+| State | Meaning | Open all cameras | Close all cameras |
 |---|---|---|---|
 | 1 | Reads the properties | Waits | Waits |
 | 2 | Stopped | Play | Nothing to do |
@@ -140,10 +140,12 @@ The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_`, `r
 | 8 | Disconnects | Waits, then Play | Waits |
 | 10 | Plays | Counts as connected | Stop Play |
 | 11 | Offline | Left out | Nothing to do |
-| 13 | Paused by the app after a long time without the user | Left out | Nothing to do |
+| 13 | Paused by the app after a long time without the user | Continue, then Play | Nothing to do |
 | 14 | Not supported | Left out | Nothing to do |
 
 - Play (`0x406FF0`) sets state 1 or 6 and Stop Play (`0x407E00`) state 8 before they return. After an error the app tries again up to ten times by itself, and sets state 4 only when it gives up (`0x4073F0`). So a camera that is in state 4 or 2 after Play has not connected.
+- In state 13 the button `continue_btn` is pressed, once for each command of the user, and never by itself, not even during a recording. Its handler (`0x4081E0`, `MiCameraClient::wakeUp` at `0x4A01E0`) is the one of the button for a camera that is asleep, too: it sends the camera `set_power` with `on`. If the cloud accepts that, the state is 1, 2, 5 or 6 before the handler returns, and in state 2 the module presses Play. If not, it stays 13, and the camera counts as paused after 20 seconds. A camera in state 3 may have been turned off on purpose, so it is left out.
+- That handler waits for the cloud in an event loop of its own, up to 10 seconds. So the module presses `continue_btn` from the event loop and not from its own timer, and for one camera after the other.
 - At most two cameras are on their way at a time, because each one makes a request to the cloud and a handshake. A camera has 90 seconds to connect and 75 to stop. There is no limit for the number of connected cameras.
 - The app can lose a stop. Stop Play only leaves a message for the thread of the camera, and the function that connects (`0x4A1AA0`) never looks for one. While that function waits for an answer of the cloud, it runs an event loop of its own (`0x4D2383`). A stop that arrives then finds no connection to end, the cell shows state 2, and the camera connects all the same. That is certain for states 1 and 6, so Stop Play is not pressed in these. It is possible at the beginning of state 7.
 - That is why a camera is watched for 90 seconds after it was stopped. If it goes on to state 7, 9 or 10, Stop Play is pressed again, at most six times. The watch ends when the user clicks on the camera or has it connected in another way. The same is done for a camera that was opened for a download and did not connect in time.
