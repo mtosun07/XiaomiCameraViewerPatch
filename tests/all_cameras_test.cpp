@@ -13,6 +13,7 @@
 #include <QToolButton>
 #include <QTranslator>
 #include "fake_cell.h"
+#include "fake_widgets.h"
 #include "fake_window.h"
 #include <cstdio>
 
@@ -82,7 +83,10 @@ int main(int argc, char **argv)
     QHBoxLayout *line = new QHBoxLayout(area); line->setContentsMargins(0, 0, 0, 0); line->addStretch(0); QLabel *face = new QLabel, *name = new QLabel("Somebody Else"); face->setFixedSize(26, 26); name->setObjectName("user_name_"); name->setToolTip(name->text()); name->setFixedWidth(100); line->addWidget(face); line->addSpacing(6); line->addWidget(name);
     for (QWidget *w : { caption, name, face }) w->setStyleSheet("color:#aaaaaa"); u->box = new Box("v"); u->box->setObjectName("page_mode_cbx_"); u->box->setFixedSize(32, 32); line->addWidget(u->box);
     FakeCell *c[3]; for (int i = 0; i < 3; i++) { c[i] = new FakeCell(QString("90%1").arg(i), "n", 2); c[i]->setParent(u->page); c[i]->slow = true; u->all << c[i]; }
+    /* the app has a frame drawn while the window is resized, and the other choices stay as they are */
+    FramelessHelper *helper = new FramelessHelper(&window), *other = new FramelessHelper(&application); for (FramelessHelper *h : { helper, other }) { h->setRubberBandOnMove(true); h->setRubberBandOnResize(true); }
     window.show(); QCoreApplication::processEvents(); window.hide(); window.show();
+    CHECK(!helper->on_resize && helper->on_move && other->on_resize);
     QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
     CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
     const QString play_tr = QString::fromUtf8("T\xC3\xBCm\xC3\xBCne ba\xC4\x9Flan"), stop_tr = QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC durdur"), arrow = QString(" ") + QChar(0x25BE);

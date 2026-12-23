@@ -163,6 +163,8 @@ The app draws its title bar itself. Its class has the same code twice, at `0x487
 
 The module handles these mouse events before the app does, and presses the app's own buttons, `max_btn_` and `restore_btn_`. Nothing is changed in the EXE for this.
 
+While the window is resized, the app moves only a frame and changes the window at the end, because its constructor calls `FramelessHelper::setRubberBandOnResize(true)` of `IMIWidgets.dll` (`0x45A1E2`). The module calls the same function with `false`, so that the window follows the mouse.
+
 The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), and the window can be as narrow as 660. With the buttons of the module beside it, the name would be drawn below them. So the module makes the name narrower when there is not enough room, and gives it its width back later.
 
 ### Trouble mark

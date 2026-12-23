@@ -42,8 +42,9 @@ Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" `"$root\tests
 & $cmd 'app' "cl @f.rsp || exit /b 1`r`nlib /nologo /MACHINE:X86 /DEF:`"$root\src\forward.def`" /OUT:forward.lib || exit /b 1`r`ncl @a.rsp || exit /b 1"
 
 Copy-Item "$WorkDir\app\f.rsp" "$WorkDir\cameras"
-Set-Content "$WorkDir\cameras\a.rsp" "$qt `"$root\tests\all_cameras_test.cpp`" /Fe:test.exe forward.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
-& $cmd 'cameras' "cl @f.rsp || exit /b 1`r`nlib /nologo /MACHINE:X86 /DEF:`"$root\src\forward.def`" /OUT:forward.lib || exit /b 1`r`ncl @a.rsp || exit /b 1"
+Set-Content "$WorkDir\cameras\a.rsp" "$qt `"$root\tests\all_cameras_test.cpp`" /Fe:test.exe forward.lib IMIWidgets.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
+Set-Content "$WorkDir\cameras\w.rsp" "$qt /LD /DFAKE_WIDGETS `"$root\tests\fake_widgets.cpp`" /Fe:IMIWidgets.dll `"$QtDir\lib\Qt5Core.lib`""
+& $cmd 'cameras' "cl @f.rsp || exit /b 1`r`ncl @w.rsp || exit /b 1`r`nlib /nologo /MACHINE:X86 /DEF:`"$root\src\forward.def`" /OUT:forward.lib || exit /b 1`r`ncl @a.rsp || exit /b 1"
 
 $env:PATH = "$QtDir\bin;$env:PATH"
 $env:QT_QPA_PLATFORM = 'offscreen'

@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QScreen>
+#include <windows.h>
 
 /* The app maximizes on the screen that has the top left corner of the window, although most of the window can be on
  * another one. After a double click that restores the window, it also goes on as if the title was being dragged, so
@@ -32,6 +33,15 @@ static void dragOut(QWidget *bar, QAbstractButton *restore, const QPoint &from, 
     window->move(pointer.x() - int(part * window->width()), pointer.y() - below);
     QMouseEvent press(QEvent::MouseButtonPress, bar->mapFromGlobal(pointer), window->mapFromGlobal(pointer), pointer, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(bar, &press);
+}
+
+/* The app chooses the frame with this function of its own library, in the constructor of the main window. */
+void titlebar_resize_live(QWidget *window)
+{
+    typedef void (__thiscall *Set)(QObject *, bool);
+    const HMODULE library = GetModuleHandleW(L"IMIWidgets.dll");
+    const Set set = library ? reinterpret_cast<Set>(GetProcAddress(library, "?setRubberBandOnResize@FramelessHelper@@QAEX_N@Z")) : nullptr;
+    if (set) for (QObject *o : window->children()) if (o->inherits("FramelessHelper")) set(o, false);
 }
 
 /* The app gives the name of the account a fixed width, so in a narrow window the buttons would be drawn over it. */

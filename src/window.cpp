@@ -104,6 +104,7 @@ private:
         connect(m_button.data(), &QToolButton::clicked, this, [this] { open(); });
         line->insertWidget(line->indexOf(views), m_button);
         titlebar_fit(views);
+        titlebar_resize_live(views->window());
         showTrouble();
     }
 

@@ -23,7 +23,7 @@ The official app hides these cameras because their models are missing from the c
 | **[All cameras](#all-cameras)** | Connect or stop the cameras of a room together |
 | **Turkish** | As a language of the app |
 | **Full screen** | Works on every monitor. In the original app it works only on the primary one: on a monitor above or to the left of it, the window jumps to another monitor and does not fill the screen |
-| **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, and can be dragged while it is maximized |
+| **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, can be dragged while it is maximized, and follows the mouse while it is resized |
 
 > [!WARNING]
 > This is an unofficial modification, **not affiliated with or endorsed by Xiaomi**. You use it at your own risk. Read [Security notes](#security-notes) and [Legal notice](#legal-notice) first.
