@@ -7,16 +7,23 @@ Adds cameras that the Windows app **Xiaomi Camera Viewer 1.5.3.2** hides, so tha
 
 The official app hides these cameras because their models are missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the missing models added.
 
-It adds these features to the app:
+**[Install](#install)** · [Features](#features) · [Untested models](#untested-models) · [Security notes](#security-notes) · [Technical details](docs/TECHNICAL.md) · [Changelog](CHANGELOG.md)
 
-- **[SD card recordings](#sd-card-recordings):** download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos.
-- **[Camera layouts](#camera-layouts):** more arrangements for the main window, and cameras that you can move with the mouse.
-- **[All cameras](#all-cameras):** connect or stop the cameras of a room together.
-- **Turkish** as a language of the app.
+![The window with the recordings of three cameras: days on the left, recordings in the middle, a preview on the right](docs/images/recordings.png)
 
-It also fixes the title bar: the window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, and can be dragged while it is maximized.
+*Pictures on this page: the add-on with made-up cameras and recordings.*
 
-And it fixes full screen on PCs with more than one monitor. In the original app, full screen works only on the primary monitor. On a monitor above or to the left of it, the window jumps to another monitor instead and does not fill the screen.
+## Features
+
+| | |
+|---|---|
+| **[More cameras](#tested-with)** | The C201 and 36 other models appear in the app |
+| **[SD card recordings](#sd-card-recordings)** | Download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos |
+| **[Camera layouts](#camera-layouts)** | More arrangements for the main window, and cameras that you can move with the mouse |
+| **[All cameras](#all-cameras)** | Connect or stop the cameras of a room together |
+| **Turkish** | As a language of the app |
+| **Full screen** | Works on every monitor. In the original app it works only on the primary one: on a monitor above or to the left of it, the window jumps to another monitor and does not fill the screen |
+| **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, and can be dragged while it is maximized |
 
 > [!WARNING]
 > This is an unofficial modification, **not affiliated with or endorsed by Xiaomi**. You use it at your own risk. Read [Security notes](#security-notes) and [Legal notice](#legal-notice) first.
@@ -65,9 +72,13 @@ The recordings are saved to `Xiaomi Camera` in your Videos folder unless you cho
 
 The view button of the main window has more choices: all cameras at once, any number of the same size, and ready-made layouts with one or two large cameras. You can also draw your own layouts and save them. To move a camera, drag its title onto another one.
 
+![The editor for layouts, with one large camera and six small ones](docs/images/layout-editor.png)
+
 If the cameras do not fit on one page, the title bar shows the page and lets you turn it.
 
 ## All cameras
+
+![The buttons in the title bar, with the menu of All cameras open](docs/images/title-bar.png)
 
 Click **All cameras** in the title bar.
 
