@@ -191,16 +191,17 @@ So the module uses words such as `always` everywhere but in the requests. For a 
 A change goes like this:
 
 1. It is noted in `settings.ini` and sent at once if the camera is online. If not, it waits without a limit, until the camera is back or the change is cancelled. A later change of the same setting takes its place.
-2. Five seconds after the cloud has accepted it, the setting is read again. The change is only done if the camera has the new value.
+2. Two seconds after the cloud has accepted it, the setting is read again, and once more after another 3 and 5 seconds if the camera still has another value. The change is only done if the camera has the new value.
 3. If that fails, it is tried again after 30 seconds, 5 minutes and 30 minutes, and also when the app starts or the camera comes back. After the fourth failure it stays as failed.
 
 A camera is offline if its cell has state 11. In the states 0 and 1 the app does not know yet, so nothing is sent either. For a camera that is offline the cloud answers with code 0 and the last values it knows for some properties, and with `-704042011` for the others. So values that arrive in state 11 are not taken as read. The code `-704042011` does not count as a failed try; if the app shows the camera as online all the same, the next request is made after five minutes.
 
 #### Window for the settings
 
-The window looks at the state of the cells and at the changes once a second, so a camera that goes offline or comes back is shown without opening it again. The settings are read when a camera is chosen, when the window is opened and when the camera comes back.
+The window looks at the state of the cells once a second, and at the changes five times a second, so a camera that goes offline or comes back is shown without opening it again. The settings are read when a camera is chosen, when the window is opened and when the camera comes back.
 
 - For each setting there is the value that the camera had when it was last read, and the change that the user wants, if there is one. A change waits, is on its way, or was not applied. While a change exists, the control shows the wanted value and the line below it the known one with its time.
+- While a change is on its way, its control is locked, so that the next one begins only after the result of the last one is known. The other settings stay free. The control is free again if the camera goes offline or if there is no result after 30 seconds. A change that is made then takes the place of the last one.
 - The time in the head of the window is that of most settings. A setting that was read at another time shows its own.
 - A value that was never read is left empty. No default is shown in its place.
 - A number or a time is passed on 1.2 seconds after the last click on an arrow, or when what was typed is complete. The mouse wheel never changes a setting; it moves the page.

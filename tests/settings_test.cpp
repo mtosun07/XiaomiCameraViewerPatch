@@ -142,10 +142,10 @@ static void writing()
     fresh();
     Cam a("11", 2), fixed("12", 2, "chuangmi.camera.ipc019"); S s(models(), nullptr); cloud.values = { { "11/2.7", 1 } }; s.read("11"); settle();
     CHECK(!s.want("11", "card_status", "normal") && !s.want("11", "nothing", true) && !s.want("11", "card_recording", "sometimes") && !s.want("11", "card_recording", 0) && !s.want("12", "tracking", true)); settle(); CHECK(count() == 1 && !settings().childGroups().contains("wanted"));
-    /* "always" is 0 for this model; it counts once the camera has it, 5 s later */
+    /* "always" is 0 for this model; it counts once the camera has it, 2 s later */
     CHECK(s.want("11", "card_recording", "always") && s.change("11", "card_recording").state == S::Sending && stored("wanted/card_recording") == "always"); settle();
     CHECK(line(last()) == "set 2.7=0" && last().path == "/miotspec/prop/set" && s.change("11", "card_recording").state == S::Sending && s.known("11", "card_recording").value == QVariant("motion") && s.takeApplied().isEmpty());
-    step(s, 4); CHECK(count() == 2); step(s, 1); CHECK(count() == 3 && line(last()) == "get 2.7" && s.change("11", "card_recording").state == S::Settled && s.known("11", "card_recording").value == QVariant("always") && s.known("11", "card_recording").read == now && stored("wanted/card_recording").isEmpty() && stored("known/card_recording") == "always");
+    step(s, 1); CHECK(count() == 2); step(s, 1); CHECK(count() == 3 && line(last()) == "get 2.7" && s.change("11", "card_recording").state == S::Settled && s.known("11", "card_recording").value == QVariant("always") && s.known("11", "card_recording").read == now && stored("wanted/card_recording").isEmpty() && stored("known/card_recording") == "always");
     { const auto v = s.takeApplied(); CHECK(v.size() == 1 && v[0].did == "11" && v[0].name == "card_recording" && v[0].value == QVariant("always") && s.takeApplied().isEmpty()); }
     step(s, 100); CHECK(count() == 3);
     /* changed again while the first is on its way: only the last one counts */
@@ -159,6 +159,20 @@ static void writing()
     /* what is read because of an earlier change is no try of the next one */
     cloud.delay = 80; s.want("11", "flip", "180"); CHECK(wait([&] { return count() == n + 3; })); { QMutexLocker l(&cloud.lock); cloud.codes["11/2.2"] = -4003; } s.want("11", "flip", "0"); settle(); cloud.delay = 0; cloud.codes.clear(); cloud.values["11/2.2"] = 180;
     CHECK(stored("tries/flip") == "1 1 -4003"); step(s, 5); CHECK(line(last()) == "get 2.2" && stored("tries/flip") == "1 1 -4003" && s.change("11", "flip").state == S::Waiting); step(s, 25); step(s, 5); CHECK(s.known("11", "flip").value == QVariant("0") && s.takeApplied().size() == 1);
+}
+
+/* A camera that needs a while: it is asked again, and that is no failure. The next change begins with the first look again. */
+static void slow()
+{
+    fresh(); Cam a("11", 2); S s(models(), nullptr); cloud.values["11/2.5"] = false; cloud.keeps = true;
+    for (int i = 0; i < 2; i++) {
+        s.want("11", "hdr", true); settle(); step(s, 2); step(s, 3); CHECK(s.change("11", "hdr").state == S::Sending && s.change("11", "hdr").problem == S::NoProblem && s.known("11", "hdr").value == QVariant(false) && stored("tries/hdr").isEmpty() && s.takeApplied().isEmpty());
+        cloud.values["11/2.5"] = true; step(s, 5); CHECK(count() == 4 * (i + 1) && s.change("11", "hdr").state == S::Settled && s.known("11", "hdr").value == QVariant(true) && s.takeApplied().size() == 1); cloud.values["11/2.5"] = false;
+    }
+    /* the looks are counted anew for the next try */
+    s.want("11", "hdr", true); settle(); step(s, 2); step(s, 3); step(s, 5); CHECK(s.change("11", "hdr").state == S::Waiting && s.change("11", "hdr").problem == S::NotTaken); step(s, 30); step(s, 2); step(s, 3); CHECK(s.change("11", "hdr").state == S::Sending); cloud.values["11/2.5"] = true; step(s, 5); CHECK(s.change("11", "hdr").state == S::Settled); cloud.keeps = false; s.takeApplied();
+    /* that it cannot be read is a failure at once */
+    s.want("11", "hdr", false); settle(); cloud.codes["11/2.5"] = -4004; step(s, 2); CHECK(s.change("11", "hdr").state == S::Waiting && s.change("11", "hdr").problem == S::Refused && s.change("11", "hdr").code == -4004); cloud.codes.clear();
 }
 
 static void offline()
@@ -204,7 +218,7 @@ static void retries()
     /* 30 s, 5 min, 30 min, then it has failed; the user sees why, also after a restart */
     const auto run = [](S::Problem problem, int code, std::function<void()> begin, bool accepted) {
         fresh(); begin(); Cam a("11", 2); int n = 1;
-        const auto finish = [&](S &s) { if (accepted) { step(s, 5); n++; } };
+        const auto finish = [&](S &s) { if (accepted) for (int look : { 2, 3, 5 }) { CHECK(s.change("11", "power").state == S::Sending); step(s, look - 1); CHECK(count() == n); step(s, 1); n++; } };
         {
             S s(models(), nullptr); s.want("11", "power", false); settle(); finish(s);
             for (int wait : { 30, 300, 1800 }) {
@@ -262,7 +276,7 @@ int main(int argc, char **argv)
     CHECK(put_cloud(base(), cover, cover + sizeof cover)); if (fails) return 1;
     QApplication app(argc, argv);
     S::clock = [] { return now; };
-    definitions(); reading(); oneByOne(); writing(); offline(); retries(); otherVersion(); ending();
+    definitions(); reading(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); ending();
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

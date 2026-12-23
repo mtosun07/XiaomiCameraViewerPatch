@@ -252,8 +252,11 @@ static void start()
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
     t->start(10000);
     t = new QTimer(qApp);
-    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_settings->step(); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); hook->showSettingsNews(); });
+    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); hook->showSettingsNews(); });
     t->start(2000);
+    t = new QTimer(qApp);
+    QObject::connect(t, &QTimer::timeout, qApp, [] { g_settings->step(); });
+    t->start(500);                                              /* the user waits for the result of a change */
     g_library->loadQueue();
     Library::clearPreviews();
     t = new QTimer(qApp);

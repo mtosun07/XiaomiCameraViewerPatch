@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
@@ -27,6 +28,7 @@ typedef CameraSettings CS;
 static const char STYLE[] =
     "QSpinBox{background:#ffffff;border:1px solid #cccccc;border-radius:4px;padding:4px 6px}"
     "QComboBox:disabled,QSpinBox:disabled,QTimeEdit:disabled{color:#7f7f7f;background:#f2f2f2}"
+    "QCheckBox:disabled{color:#7f7f7f}"
     "QScrollArea,QWidget#page{background:#ffffff;border:0}"
     "QLabel#title{font-weight:bold}"
     "QLabel#group{color:#008770;font-weight:bold;border:0;border-bottom:1px solid #cccccc;padding:10px 0 4px 0}"
@@ -34,6 +36,7 @@ static const char STYLE[] =
     "QLabel#note[kind=\"bad\"]{color:#c62828}"
     "QLabel#applied{color:#008770}";
 static const int CARD_WIDTH = 196, CONTROL_WIDTH = 190;
+static const int LOCK_SECONDS = 30;                             /* the longest time that a control is locked for a change on its way */
 static const int COMMIT_MS = 1200;                              /* after a click on an arrow: the next one may follow */
 #ifndef LOOK_MS
 #define LOOK_MS 1000                                            /* shorter in the tests */
@@ -200,8 +203,8 @@ public:
             refresh();
         });
         QTimer *t = new QTimer(this);
-        connect(t, &QTimer::timeout, this, [this] { if (isVisible() && !isMinimized()) refresh(); });
-        t->start(LOOK_MS);
+        connect(t, &QTimer::timeout, this, [this] { if (isVisible() && !isMinimized() && (m_settings->version() != m_version || m_looked.elapsed() >= LOOK_MS)) refresh(); });
+        t->start(LOOK_MS / 5);                                  /* news of a change is shown at once, the state of the cameras less often */
         texts();
     }
 
@@ -241,6 +244,7 @@ private:
         QPushButton *again = nullptr, *cancel = nullptr;
         QTimer *timer = nullptr;                                /* a number or a time that is not passed on yet */
         QVariant shown;
+        QDateTime sent;                                         /* since then a change is on its way; else invalid */
         bool set = false;                                       /* shown has been put into the control */
     };
 
@@ -559,7 +563,14 @@ private:
         }
         const CS::Change c = m_settings->change(m_did, name);
         fill(r, c.state == CS::Settled ? k.value : c.value);
-        r.control->setEnabled(m_settings->available());
+        /* The next change of a setting has to wait for the result of the last one. If that takes too long, for example because
+         * the camera goes offline, it is free again: then only the last change counts. */
+        if (c.state != CS::Sending) r.sent = QDateTime();
+        else if (!r.sent.isValid()) r.sent = CS::clock();
+        const bool locked = r.sent.isValid() && reach == CS::Online && r.sent.secsTo(CS::clock()) < LOCK_SECONDS;
+        const bool enabled = m_settings->available() && !locked;
+        if (!enabled && r.control->hasFocus()) m_area->setFocus();      /* or the next key would change the setting below */
+        r.control->setEnabled(enabled);
         const QString before = T("The camera has: %1").arg(known ? valueText(name, k.value) + " (" + minute(k.read) + ")" : T("unknown"));
         const QString dot = QString(QChar(0x25CF)) + ' ';
         switch (c.state) {
@@ -576,6 +587,8 @@ private:
     {
         if (m_refreshing) return;
         m_refreshing = true;
+        m_looked.start();
+        m_version = m_settings->version();
         list();
         const QListWidgetItem *i = m_cameras->currentItem();
         const QByteArray did = i ? i->data(Qt::UserRole).toByteArray() : QByteArray();
@@ -657,6 +670,8 @@ private:
     QList<QByteArray> m_ids;
     QByteArray m_did, m_last;                                   /* the camera that is shown; the same after the window was closed */
     QVector<Row> m_rows;
+    QElapsedTimer m_looked;                                     /* since the last refresh() */
+    int m_version = -1;                                         /* of the settings, at that time */
     QDateTime m_asked;                                          /* invalid: there is an answer */
     bool m_online = false, m_building = false, m_filling = false, m_refreshing = false;
 };

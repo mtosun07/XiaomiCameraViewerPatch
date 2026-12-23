@@ -45,6 +45,7 @@ private:
         bool accepted = false;                                  /* by the cloud: the camera is to be asked again */
         bool failed = false;
         int tries = 0;
+        int looks = 0;                                          /* how often the camera still had another value after this try */
         Problem problem = NoProblem;
         int code = 0;
         QDateTime due;                                          /* invalid: now */

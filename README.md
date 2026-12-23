@@ -105,7 +105,7 @@ Every connected camera needs processor time and bandwidth. With many cameras, **
 Click **All cameras** in the title bar and choose **Camera settings**, or choose it in the user menu. The window shows all cameras of your account, whatever room is selected.
 
 - The settings of a camera are read when you choose it. The window shows when that was, and **Read again** reads them once more.
-- A change is sent at once. Five seconds later the camera is asked for the setting again, and only then the change counts as applied.
+- A change is sent at once. Two seconds after it was accepted, the camera is asked for the setting again, and only then the change counts as applied. Until then this setting cannot be changed again; the others can.
 - If the camera is offline, the change waits until it is back, also if you close the app in between. The window shows what waits and which value the camera has, and lets you cancel it. When it is applied, a note below the button **All cameras** tells you.
 - If a camera does not accept a change, it is tried again for about half an hour. After that, the window tells the reason, and you can try again or cancel.
 - **Apply to all cameras**, in the menu of the right mouse button, gives a setting to the other cameras too. Those that do not have it, or not with this value, are left out and named.
