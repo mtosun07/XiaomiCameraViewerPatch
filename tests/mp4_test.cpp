@@ -37,6 +37,9 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     if (argc < 2) return 2;
     const QString out = QDir(QString::fromLocal8Bit(argv[1])).filePath("out.mp4");
+    /* temporary files of its own: the app, or another run of this test, can have some in the usual folder */
+    const QString temp_folder = QDir(QString::fromLocal8Bit(argv[1])).filePath("temp"); QDir().mkpath(temp_folder); qputenv("TMP", QDir::toNativeSeparators(temp_folder).toLocal8Bit());
+    CHECK(QFileInfo(QDir::tempPath()) == QFileInfo(temp_folder));
     const auto join = [&](const QVector<Mp4File> &files, Mp4File *result) {
         Mp4Writer w; bool ok = w.open(out);
         for (const Mp4File &f : files) ok = ok && w.add(f, go_on);
