@@ -1,4 +1,5 @@
 #include "window.h"
+#include "all_cameras.h"
 #include "downloads.h"
 #include "text.h"
 #include "titlebar.h"
@@ -21,7 +22,8 @@ static const char TURKISH[] = "T\xC3\xBCrk\xC3\xA7" "e";
 static HINSTANCE g_module;
 static Library *g_library;
 static Connector *g_connector;
-static bool g_layouts;
+static bool g_layouts;                                          /* the main window is known, with its rooms */
+static AllCameras *g_all;
 
 /* ---- the app's own windows ---- */
 
@@ -40,7 +42,10 @@ protected:
             if (menu->objectName() == QLatin1String("QMenuMain")) extendMain(menu);
             else if (menu->objectName() == QLatin1String("QMenuLanguage")) extendLanguages(menu);
         }
-        else if (e->type() == QEvent::Show && o->objectName() == QLatin1String("page_mode_cbx_")) addButton(static_cast<QWidget *>(o));
+        else if (e->type() == QEvent::Show && o->objectName() == QLatin1String("page_mode_cbx_")) {
+            if (g_layouts) g_all->addButton(static_cast<QWidget *>(o));
+            addButton(static_cast<QWidget *>(o));
+        }
         else if (e->type() == QEvent::LanguageChange && o == m_button) { m_button->setText(T("SD card recordings")); showTrouble(); }
         if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
         return titlebar_event(o, e) || (g_layouts && view_event(o, e));
@@ -202,6 +207,7 @@ static void start()
     g_library = new Library;
     g_connector = new Connector(g_library, qApp);
     g_layouts = view_start();
+    g_all = new AllCameras(g_connector, qApp);
     Hook *hook = new Hook(qApp);
     qApp->installEventFilter(hook);
     QTimer *t = new QTimer(qApp);

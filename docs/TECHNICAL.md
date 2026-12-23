@@ -66,7 +66,7 @@ An entry of `0x0000` has type `IMAGE_REL_BASED_ABSOLUTE`, which Windows skips.
 
 ## Add-on module
 
-SD card downloads, the camera layouts and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
+SD card downloads, the camera layouts, the button for all cameras and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
 
 | File offset | Address | Before | After | Effect |
 |---|---|---|---|---|
@@ -121,6 +121,32 @@ For the layouts, five functions of the main window are redirected in memory. The
 | `0x45C8C0` | Turns the page |
 | `0x4900D0` | Called: marks the chosen entry of the view button |
 | `0x45FC30` | Called: fills the page |
+
+### All cameras
+
+The menu **All cameras** works on the list of the selected room, which the main window keeps at `+84h`. If the functions above are not the expected ones, the button is not shown, because the room is not known then.
+
+The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_` and `record_btn_off_`. The state of a camera is a number in the content of its cell (`+24h`, then `+2Ch`), which `0x40E3E0` sets:
+
+| State | Meaning | Connect all | Stop all |
+|---|---|---|---|
+| 1 | Reads the properties | Waits | Waits |
+| 2 | Stopped | Play | Nothing to do |
+| 3 | Asleep | Left out | Nothing to do |
+| 4 | Failed | Play, once | Nothing to do |
+| 5 | Wants the PIN code | Left out | Nothing to do |
+| 6, 7, 9 | Signs in, connects, waits for the video | Waits | Stop Play |
+| 8 | Disconnects | Waits, then Play | Waits |
+| 10 | Plays | Counts as connected | Stop Play |
+| 11 | Offline | Left out | Nothing to do |
+| 13 | Paused by the app after a long time without the user | Left out | Nothing to do |
+| 14 | Not supported | Left out | Nothing to do |
+
+- Play (`0x406FF0`) sets state 1 or 6 and Stop Play (`0x407E00`) state 8 before they return. After an error the app tries again up to ten times by itself, and sets state 4 only when it gives up (`0x4073F0`). So a camera that is in state 4 or 2 after Play has not connected.
+- At most two cameras are on their way at a time, because each one makes a request to the cloud and a handshake. A camera has 90 seconds to connect and 20 to stop. There is no limit for the number of connected cameras.
+- A camera records if `record_btn_off_` is not hidden. Stop Play is disabled during a recording, so the recording is ended first (`0x4159B0`) and Stop Play is pressed half a second later. The app counts its recordings in the handlers of these buttons, which is why they are never bypassed.
+
+For downloads, a camera that was connected this way counts as opened by the user and is not closed after the last download. One that was stopped this way counts as stopped by the user and is not opened again for the queue. A camera that was not connected at that moment is not affected.
 
 ### Title bar
 

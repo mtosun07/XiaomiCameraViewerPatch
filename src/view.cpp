@@ -162,9 +162,16 @@ bool view_start()
     return true;
 }
 
+QStringList view_room()
+{
+    QStringList ids;
+    if (g_ui && ready(g_ui)) for (const QWidget *w : room(g_ui)) if (cell_id_of(w)) ids << cell_id(w);
+    return ids;
+}
+
 /* ---- the menu ---- */
 
-static const char STYLE[] =
+const char MENU_STYLE[] =
     "QMenu{background:#ffffff;border:1px solid #cccccc}"
     "QMenu::item{color:#323232;font-size:12px;padding:6px 24px 6px 30px}"
     "QMenu::item:selected{background:#d5f3ed}"
@@ -179,7 +186,7 @@ void view_menu(const QPoint &where)
     QWidget *window = static_cast<QWidget *>(g_ui->parent());
     QMenu menu(window);
     menu.setObjectName("layouts_menu");
-    menu.setStyleSheet(STYLE);
+    menu.setStyleSheet(MENU_STYLE);
     const auto entry = [&](QMenu *m, const QString &text, const QString &active, const Layout &l) {
         QAction *a = m->addAction(QIcon(layout_picture(l, QSize(16, 12), active == g_active ? GREEN : GREY, window->devicePixelRatioF())), text, g_ui.data(), [active] { use(active); });
         if (active == g_active) { QFont f = a->font(); f.setBold(true); a->setFont(f); }

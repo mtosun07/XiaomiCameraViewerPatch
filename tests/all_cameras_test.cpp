@@ -1,0 +1,144 @@
+/* The button for all cameras in the title bar, with the module as it is installed and a main window like the
+ * app's. Usage: all_cameras_test <empty folder> */
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QHBoxLayout>
+#include <QMenu>
+#include <QPushButton>
+#include <QSettings>
+#include <QTimer>
+#include <QToolButton>
+#include <QTranslator>
+#include "fake_cell.h"
+#include "fake_window.h"
+#include <cstdio>
+
+extern "C" int __cdecl x_rpc(int);              /* so that the module is loaded */
+static int fails, checks;
+#define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+template <class F> static bool wait(F f, int ms = 8000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(10); } return f(); }
+
+/* The app installs its texts again for every change of the language. */
+class AppTexts : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char *, const char *s, const char *, int) const override { return strcmp(s, "Cancel") ? QString() : chinese ? QString::fromUtf8("\xE5\x8F\x96\xE6\xB6\x88") : QString("Cancel"); }
+    bool chinese = false;
+};
+/* QMessageBox::showEvent needs the Windows platform plugin; these tests run without a screen. */
+class NoShow : public QObject { bool eventFilter(QObject *o, QEvent *e) override { return e->type() == QEvent::Show && o->objectName() == "ask_stop"; } };
+
+static QWidget *top(const char *name) { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == name) return w; return nullptr; }
+static QLabel *notice() { return static_cast<QLabel *>(top("all_cameras_notice")); }
+static QString said() { return notice() && notice()->isVisible() ? notice()->text() : QString(); }
+
+struct Seen { QStringList entries; QList<bool> enabled; bool fits = false; };
+/* Opens the menu below the button and chooses an entry; -1: none. */
+static Seen choose(QToolButton *button, int entry)
+{
+    Seen s;
+    QTimer::singleShot(0, [&] {
+        QMenu *m = static_cast<QMenu *>(top("all_cameras_menu"));
+        if (!m) return;
+        for (QAction *a : m->actions()) { s.entries << a->text(); s.enabled << a->isEnabled(); }
+        s.fits = m->width() >= m->sizeHint().width();
+        if (entry < 0) { m->close(); return; }
+        m->setActiveAction(m->actions()[entry]);
+        QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(m, &e);
+    });
+    button->click();
+    return s;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) return 2;
+    cover[0] = 1;
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
+    QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
+    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); }
+    const std::initializer_list<BYTE> usual = { 0x55, 0x8B, 0xEC, 0x51, 0x89, 0x4D, 0xFC };
+    CHECK(put(0x45FF00, usual, a_count) && put(0x460450, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x64 }, a_place) && put(0x45C830, usual, a_setMode)
+          && put(0x45C770, { 0x55, 0x8B, 0xEC, 0x6A, 0xFF }, a_chosen) && put(0x4900D0, usual, a_box)
+          && put(0x45C8C0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20 }, a_turn) && put(0x45FC30, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x60, 0x56 }, a_fill));
+    if (fails) return 1;
+    QApplication application(argc, argv); application.setFont(QFont("Segoe UI", 9));
+    CHECK(x_rpc(1) == 76);
+    AppTexts texts; QCoreApplication::installTranslator(&texts);
+
+    /* the main window: three cameras in two rooms, the button at its place */
+    QWidget window; window.resize(1300, 800);
+    Ui *u = g = new Ui(&window);
+    u->bar = new QWidget(&window); u->bar->setObjectName("bar"); u->bar->setStyleSheet("QWidget#bar{background:#1e1e1e}"); u->bar->setGeometry(0, 0, 1300, 40); u->top = 40; u->bottom = 60; u->side = 20;
+    u->page = new QWidget(&window); u->page->setGeometry(10, 40, 1280, 700); u->pages = u->page;
+    QHBoxLayout *line = new QHBoxLayout(u->bar); line->setContentsMargins(4, 4, 4, 4); u->box = new Box("v"); u->box->setObjectName("page_mode_cbx_"); u->box->setFixedSize(32, 32); line->addStretch(); line->addWidget(u->box);
+    FakeCell *c[3]; for (int i = 0; i < 3; i++) { c[i] = new FakeCell(QString("90%1").arg(i), "n", 2); c[i]->setParent(u->page); c[i]->slow = true; u->all << c[i]; }
+    window.show(); QCoreApplication::processEvents(); window.hide(); window.show();
+    QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
+    CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
+    const QString play_tr = QString::fromUtf8("T\xC3\xBCm\xC3\xBCne ba\xC4\x9Flan"), stop_tr = QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC durdur"), arrow = QString(" ") + QChar(0x25BE);
+    CHECK(button->text() == QString::fromUtf8("T\xC3\xBCm kameralar") + arrow);
+    /* before the app has its main window ready there is nothing to choose */
+    { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr }) && s.enabled == QList<bool>({ false, false }) && s.fits); }
+    u->state = 7; u->room = u->all; app<CallInt>(0x45C830)(u, nullptr, 2);
+    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ true, true }) && c[0]->plays == 0 && !notice()); }
+
+    u->state = 3; CHECK(choose(button, -1).enabled == QList<bool>({ false, false })); u->state = 7;      /* the app gets its list of cameras again */
+
+    /* only the cameras of the selected room, also when they are on another page or not shown */
+    u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
+    choose(button, 0); CHECK(c[0]->plays == 0 && c[1]->plays == 1 && c[2]->plays == 1 && said() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor: 0 / 2"));
+    const QRect inside(window.mapToGlobal(QPoint(0, 0)), window.size()); CHECK(inside.contains(notice()->geometry()) && notice()->y() >= button->mapToGlobal(QPoint(0, button->height())).y() && !notice()->isActiveWindow());
+    window.grab().save(dir + "/window.png"); notice()->grab().save(dir + "/notice.png");
+    c[1]->con.state = 10; CHECK(wait([] { return said() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor: 1 / 2"); }));       /* by itself */
+    c[2]->con.state = 11; CHECK(wait([] { return said() == QString::fromUtf8("1 ba\xC4\x9Fland\xC4\xB1, 1 \xC3\xA7" "evrimd\xC4\xB1\xC5\x9F\xC4\xB1"); }));
+    CHECK(!wait([] { return said().isEmpty(); }, 6000) && wait([] { return said().isEmpty(); }, 4000));         /* and then it goes away */
+
+    /* stopping asks once if something is recorded in the room, whatever happens in another one */
+    NoShow no_show; application.installEventFilter(&no_show);
+    QString question; int asked = 0;
+    const auto stop = [&](const QString &answer) {
+        QTimer t; QObject::connect(&t, &QTimer::timeout, [&] {
+            QWidget *q = top("ask_stop"); if (!q) return;
+            t.stop(); asked++; for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) question = l->text(); q->grab().save(dir + "/ask.png");
+            for (QAbstractButton *b : q->findChildren<QAbstractButton *>()) if (b->text() == answer) { b->click(); return; }
+            CHECK(!"no such button"); q->close(); });
+        t.start(20); choose(button, 1); QCoreApplication::processEvents();
+    };
+    c[0]->con.state = 10; c[0]->record->click(); stop(""); CHECK(asked == 0 && c[1]->stops == 1 && c[0]->stops == 0 && c[0]->ends == 0);
+    c[1]->con.state = 2; CHECK(wait([] { return said() == "1 durduruldu"; }));
+    u->room = u->all; c[1]->con.state = c[2]->con.state = 10; c[2]->record->click();
+    stop(QString::fromUtf8("\xC4\xB0ptal")); CHECK(asked == 1 && question == QString::fromUtf8("Kay\xC4\xB1t yapan kamera: 2. T\xC3\xBCm\xC3\xBC durdurulursa kay\xC4\xB1tlar\xC4\xB1 da biter.") && c[1]->stops == 1 && c[0]->ends + c[2]->ends == 0);
+    stop(stop_tr); CHECK(asked == 2 && c[1]->stops == 2 && c[0]->ends == 1 && c[2]->ends == 1);
+    CHECK(wait([&] { return c[0]->stops == 1 && c[2]->stops == 1; })); for (FakeCell *f : c) f->con.state = 2; CHECK(wait([] { return said() == "3 durduruldu"; }) && c[0]->ends == 1);
+
+    /* the texts have room in each language, the longest result also in a narrow window */
+    const auto fits = [&](const QString &name, const QString &play, const QString &result, const char *picture) {
+        window.resize(1300, 800); QCoreApplication::processEvents();
+        CHECK(wait([&] { return button->text() == name + arrow && button->width() >= button->sizeHint().width(); }) && button->height() >= button->fontMetrics().height());
+        const Seen s = choose(button, -1); CHECK(s.fits && s.entries.value(0) == play);
+        const int states[] = { 13, 14, 5 }; for (int i = 0; i < 3; i++) c[i]->con.state = states[i];
+        choose(button, 0); CHECK(said() == result && notice()->width() >= notice()->sizeHint().width()); notice()->grab().save(dir + picture);
+        window.resize(320, 800); choose(button, 0); CHECK(said() == result && notice()->width() <= 320 && notice()->height() >= notice()->heightForWidth(notice()->width()) && notice()->x() >= window.mapToGlobal(QPoint(0, 0)).x());
+    };
+    fits(QString::fromUtf8("T\xC3\xBCm kameralar"), play_tr, QString::fromUtf8("1 PIN kodu bekliyor, 1 uygulama taraf\xC4\xB1ndan duraklat\xC4\xB1lm\xC4\xB1\xC5\x9F, 1 uygulamada desteklenmiyor"), "/notice-tr.png");
+    QMenu *languages = new QMenu; languages->setObjectName("QMenuLanguage"); QActionGroup group(languages);
+    for (const char *s : { "x", "English" }) { QAction *a = languages->addAction(s); a->setCheckable(true); a->setActionGroup(&group); }
+    languages->show(); languages->hide(); languages->actions()[1]->setChecked(true); QCoreApplication::installTranslator(&texts);
+    fits("All cameras", "Connect all", "1 waiting for the PIN code, 1 paused by the app, 1 not supported by the app", "/notice-en.png");
+    texts.chinese = true; QCoreApplication::installTranslator(&texts);
+    fits(QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE8\xBF\x9E\xE6\x8E\xA5"), QString::fromUtf8("1 \xE4\xB8\xAA\xE9\x9C\x80\xE8\xA6\x81 PIN \xE7\xA0\x81, 1 \xE4\xB8\xAA\xE8\xA2\xAB\xE5\xBA\x94\xE7\x94\xA8\xE6\x9A\x82\xE5\x81\x9C, 1 \xE4\xB8\xAA\xE4\xB8\x8D\xE5\x8F\x97\xE5\xBA\x94\xE7\x94\xA8\xE6\x94\xAF\xE6\x8C\x81"), "/notice-zh.png");
+
+    /* the main window goes away while cameras connect, for example when the user logs out */
+    c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; wait([] { return false; }, 1200);
+    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false })); }
+    printf("%d checks, %d failed\n", checks, fails);
+    fflush(stdout);
+    return fails != 0;
+}

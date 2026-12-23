@@ -167,7 +167,24 @@
     "Folder for the joined videos": "Birleşik videoların klasörü",
     "Videos that are still to be written: %1": "Yazılmayı bekleyen video: %1",
     "Joined videos written: %1": "Yazılan birleşik video: %1",
-    "A joined video could not be written: %1": "Birleşik video yazılamadı: %1"
+    "A joined video could not be written: %1": "Birleşik video yazılamadı: %1",
+    "All cameras": "Tüm kameralar",
+    "For the cameras of the selected room": "Seçili odadaki kameralar için",
+    "Connect all": "Tümüne bağlan",
+    "Stop all": "Tümünü durdur",
+    "Cameras that are recording: %1. Their recordings end when all are stopped.": "Kayıt yapan kamera: %1. Tümü durdurulursa kayıtları da biter.",
+    "Connecting: %1 of %2": "Bağlanıyor: %1 / %2",
+    "Stopping: %1 of %2": "Durduruluyor: %1 / %2",
+    "%1 connected": "%1 bağlandı",
+    "%1 stopped": "%1 durduruldu",
+    "%1 offline": "%1 çevrimdışı",
+    "%1 asleep": "%1 uykuda",
+    "%1 waiting for the PIN code": "%1 PIN kodu bekliyor",
+    "%1 paused by the app": "%1 uygulama tarafından duraklatılmış",
+    "%1 not supported by the app": "%1 uygulamada desteklenmiyor",
+    "%1 did not connect": "%1 bağlanamadı",
+    "%1 could not be stopped": "%1 durdurulamadı",
+    "No camera was connected": "Bağlı kamera yoktu"
   },
   "app": {
     "*": {

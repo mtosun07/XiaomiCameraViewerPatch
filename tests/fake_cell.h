@@ -19,8 +19,10 @@ public:
     const QMetaObject *metaObject() const override { return &cell_meta; }
     void *qt_metacast(const char *n) override { return !strcmp(n, "MiCameraWidget") ? this : QLabel::qt_metacast(n); }
     int pad[3] = {}; FakeContent *content = nullptr; FakeCamera *camera;     /* +18h, +24h, +28h */
-    FakeCamera cam; FakeContent con; int plays = 0, stops = 0, shows = 0, hides = 0;
-    QPushButton *play = nullptr, *stop = nullptr;
+    FakeCamera cam; FakeContent con; int plays = 0, stops = 0, shows = 0, hides = 0, ends = 0;
+    bool slow = false;                                          /* the connection ends a while after Stop Play, as it does in the app */
+    QPushButton *play = nullptr, *stop = nullptr, *record = nullptr, *end = nullptr;
+    void setRecording(bool on) { record->setVisible(!on); end->setVisible(on); stop->setEnabled(!on); }
 protected:
     void showEvent(QShowEvent *) override
     {
@@ -30,7 +32,11 @@ protected:
         play = new QPushButton(this); play->setObjectName("play_btn_");
         stop = new QPushButton(this); stop->setObjectName("stop_play_btn_");
         connect(play, &QPushButton::clicked, this, [this] { plays++; con.state = 6; });
-        connect(stop, &QPushButton::clicked, this, [this] { stops++; con.state = 2; });
+        connect(stop, &QPushButton::clicked, this, [this] { stops++; con.state = slow ? 8 : 2; });
+        record = new QPushButton(this); record->setObjectName("record_btn_on_");
+        end = new QPushButton(this); end->setObjectName("record_btn_off_"); end->hide();
+        connect(record, &QPushButton::clicked, this, [this] { setRecording(true); });
+        connect(end, &QPushButton::clicked, this, [this] { ends++; setRecording(false); });
     }
     void hideEvent(QHideEvent *) override { hides++; }
 private:

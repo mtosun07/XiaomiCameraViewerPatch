@@ -1,5 +1,8 @@
-/* Checks src/connect.cpp with cells like the app's. Usage: connect_test <empty folder> */
+/* Checks src/connect.cpp and src/all_cameras.cpp with cells like the app's. Usage: connect_test <empty folder> */
+#include "../src/all_cameras.h"
 #include "../src/connect.h"
+#include "../src/text.h"
+#include "../src/view.h"
 #include "fake_cell.h"
 #include <QApplication>
 #include <cstddef>
@@ -26,6 +29,108 @@ static void connected(const char *did, bool on)
     dl_camera c = {}; strcpy(c.did, did); c.connected = on; cams << c;
 }
 static void job(const char *did, dl_state s) { dl_job j = {}; j.id = 1; strcpy(j.did, did); j.state = s; queue = { j }; }
+
+/* ---- for all_cameras.cpp ---- */
+QString T(const char *s) { return QString::fromUtf8(s); }
+QStringList view_room() { return QStringList(); }
+const char MENU_STYLE[] = "";
+
+static void allCameras()
+{
+    const QDateTime t(QDate(2026, 12, 7), QTime(12, 0));
+    cams.clear(); queue.clear(); full = 0;
+    Library l; l.setAuto(AutoOff, QTime(3, 0), false); l.setAutoOpen(false);
+    Connector c(&l, nullptr);
+
+    /* two at a time; the next one begins when one of them is there or has failed for good */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 2), w("p1", "n", 4), x("p2", "n", 2), y("p3", "n", 2), z("p4", "n", 2);
+        const auto plays = [&] { return QList<int>{ v.plays, w.plays, x.plays, y.plays, z.plays }; }; typedef QList<int> P;
+        all.connectAll({ "p0", "p1", "p2", "p3", "p4" }, t); CHECK(plays() == P({ 1, 1, 0, 0, 0 }) && all.busy() && all.text() == "Connecting: 0 of 5");
+        CHECK(v.shows == 1 && v.hides == 1);                    /* never shown before: filled, and hidden again */
+        v.con.state = 7; w.con.state = 9; all.step(t.addSecs(1)); CHECK(plays() == P({ 1, 1, 0, 0, 0 }));
+        v.con.state = 10; all.step(t.addSecs(2)); CHECK(plays() == P({ 1, 1, 1, 0, 0 }) && all.text() == "Connecting: 1 of 5");
+        w.con.state = 4; all.step(t.addSecs(3)); CHECK(plays() == P({ 1, 1, 1, 1, 0 }));     /* the app has given up: not tried over and over */
+        x.con.state = 5; y.con.state = 10; all.step(t.addSecs(4)); CHECK(plays() == P({ 1, 1, 1, 1, 1 }) && all.busy());
+        all.step(t.addSecs(93)); CHECK(all.busy()); all.step(t.addSecs(94)); CHECK(!all.busy() && plays() == P({ 1, 1, 1, 1, 1 }) && z.stops == 0);    /* 90 s for each, from its own beginning */
+        CHECK(all.text() == "2 connected, 1 waiting for the PIN code, 2 did not connect");
+    }
+    /* what cannot be connected, or is already, is left alone and counted */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 11), x("p2", "n", 3), y("p3", "n", 5), z("p4", "n", 13), u("p5", "n", 14);
+        all.connectAll({ "p0", "p1", "p2", "p3", "p4", "p5", "gone" }, t); CHECK(!all.busy() && v.plays + w.plays + x.plays + y.plays + z.plays + u.plays == 0);
+        CHECK(all.text() == "1 connected, 1 offline, 1 asleep, 1 waiting for the PIN code, 1 paused by the app, 1 not supported by the app, 1 did not connect");
+    }
+    /* those that connect already count for the two; one that is being disconnected is waited for */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 7), w("p1", "n", 1), x("p2", "n", 2), y("p3", "n", 8);
+        all.connectAll({ "p2", "p0", "p1", "p3" }, t); CHECK(v.plays + w.plays + x.plays + y.plays == 0);
+        v.con.state = 10; all.step(t.addSecs(1)); CHECK(x.plays == 1 && y.plays == 0);
+        w.con.state = 2; all.step(t.addSecs(2)); CHECK(w.plays == 1);        /* its properties were read, nobody had played it */
+        w.con.state = x.con.state = 10; all.step(t.addSecs(3)); CHECK(all.busy() && y.plays == 0 && all.text() == "Connecting: 3 of 4");
+        y.con.state = 2; all.step(t.addSecs(4)); CHECK(y.plays == 1); y.con.state = 10; all.step(t.addSecs(5)); CHECK(all.text() == "4 connected");
+    }
+    /* stopping: what plays, connects or records */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 7), x("p2", "n", 1), y("p3", "n", 10), z("p4", "n", 4), u("p5", "n", 11);
+        const QStringList ids = { "p0", "p1", "p2", "p3", "p4", "p5", "gone" };
+        for (FakeCell *f : { &v, &w, &x, &y, &z, &u }) { f->show(); f->hide(); f->slow = true; }
+        CHECK(AllCameras::recording(ids) == 0); y.record->click(); CHECK(AllCameras::recording(ids) == 1 && AllCameras::recording({ "p0" }) == 0);
+        all.stopAll(ids, t); CHECK(v.stops == 1 && w.stops == 1 && x.stops == 0 && z.stops == 0 && u.stops == 0 && y.stops == 0 && y.ends == 1 && all.text() == "Stopping: 0 of 4");
+        all.step(t.addSecs(1)); CHECK(y.stops == 1 && y.ends == 1 && v.stops == 1);         /* its file is closed first */
+        v.con.state = w.con.state = y.con.state = 2; x.con.state = 6; all.step(t.addSecs(2)); CHECK(x.stops == 1 && all.text() == "Stopping: 3 of 4");
+        x.con.state = 4; all.step(t.addSecs(3)); CHECK(!all.busy() && all.text() == "4 stopped" && !AllCameras::recording(ids));
+        all.stopAll(ids, t.addSecs(4)); CHECK(!all.busy() && all.text() == "No camera was connected" && v.stops == 1);
+        /* one that does not stop */
+        v.con.state = 10; all.stopAll({ "p0" }, t); all.step(t.addSecs(19)); CHECK(all.busy() && v.stops == 2); all.step(t.addSecs(20)); CHECK(!all.busy() && all.text() == "1 could not be stopped");
+        /* a recording whose camera has failed meanwhile is ended too */
+        z.setRecording(true); all.stopAll({ "p4" }, t); CHECK(z.ends == 1); all.step(t.addSecs(1)); CHECK(!all.busy() && z.stops == 0 && all.text() == "1 stopped");
+    }
+    /* the last wish counts, and what runs for other cameras goes on */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("p0", "n", 2), w("p1", "n", 2), x("p2", "n", 2), y("p3", "n", 2);
+        all.connectAll({ "p0", "p1", "p2", "p3" }, t); all.stopAll({ "p0", "p2" }, t.addSecs(1)); CHECK(v.stops == 1 && x.stops == 0 && w.stops == 0 && y.plays == 1);
+        w.con.state = y.con.state = 10; all.step(t.addSecs(2)); CHECK(!all.busy() && x.plays == 0 && all.text() == "2 connected, 1 stopped");
+        all.connectAll({ "p1" }, t.addSecs(3)); CHECK(all.text() == "1 connected");           /* a new count */
+    }
+    /* a camera that is opened for a download belongs to the user from then on, also if it is not its turn yet */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("r0", "n", 2), w("r1", "n", 2), x("r2", "n", 2);
+        cams.clear(); connected("r2", false); job("r2", DL_QUEUED); c.step(t); CHECK(x.plays == 1);
+        all.connectAll({ "r0", "r1", "r2" }, t.addSecs(1)); CHECK(x.plays == 1); x.con.state = 10; connected("r2", true); c.step(t.addSecs(2)); all.step(t.addSecs(2));
+        queue.clear(); c.step(t.addSecs(100)); c.step(t.addSecs(900)); CHECK(x.stops == 0);
+        /* the queue does not open it a second time meanwhile */
+        connected("r2", false); x.con.state = 2; const QDateTime n = t.addSecs(9000); c.step(n); job("r2", DL_QUEUED); all.connectAll({ "r2" }, n); x.con.state = 2; const int plays = x.plays; c.step(n.addSecs(1)); CHECK(x.plays == plays); queue.clear();
+    }
+    /* the same for one that plays already, and for one that takes too long for the download: the app goes on trying */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("r5", "n", 2), w("r6", "n", 2); const QDateTime n = t.addSecs(40000);
+        cams.clear(); c.step(n); CHECK(c.open("r5", n) && c.open("r6", n)); v.con.state = 10; connected("r5", true); c.step(n.addSecs(1));
+        all.connectAll({ "r5", "r6" }, n.addSecs(2)); CHECK(all.text() == "Connecting: 1 of 2"); connected("r6", false); c.step(n.addSecs(91)); CHECK(v.stops == 0 && w.stops == 0);
+    }
+    /* what was stopped is not opened again for the queue, but it is when the user wants something from it */
+    {
+        AllCameras all(&c, nullptr); FakeCell v("s0", "n", 10), w("s1", "n", 11); v.slow = true; v.show(); v.hide(); const QDateTime n = t.addDays(1);
+        cams.clear(); connected("s0", true); connected("s1", false);
+        const auto jobs = [&] { dl_job a = {}, b = {}; a.id = 1; b.id = 2; strcpy(a.did, "s0"); strcpy(b.did, "s1"); queue = { a, b }; }; jobs(); c.step(n);
+        all.stopAll({ "s0", "s1" }, n.addSecs(1)); CHECK(v.stops == 1);
+        for (int s = 2; s < 16; s++) { all.step(n.addSecs(s)); c.step(n.addSecs(s)); } CHECK(all.busy());       /* that took long */
+        v.con.state = 2; all.step(n.addSecs(16)); CHECK(!all.busy()); c.step(n.addSecs(17)); connected("s0", false); c.step(n.addSecs(19));       /* the cell knows of the end first */
+        for (int s = 20; s < 20000; s += 60) c.step(n.addSecs(s)); CHECK(v.plays == 0);
+        w.con.state = 2; c.step(n.addSecs(20100)); CHECK(w.plays == 1);          /* it was offline, not stopped: its downloads go on */
+        CHECK(c.open("s0", n.addSecs(20101)) && v.plays == 1);
+        /* stopped while it connects for the queue: given up without a complaint */
+        all.stopAll({ "s0" }, n.addSecs(20102)); v.con.state = 2; all.step(n.addSecs(20103)); CHECK(c.state("s0") == Connector::Idle && v.stops == 2);
+        for (int s = 20110; s < 30000; s += 60) c.step(n.addSecs(s)); CHECK(v.plays == 1 && !c.blocked().contains("s0"));
+        /* connected again by the user: lost connections are taken up again as before */
+        all.connectAll({ "s0" }, n.addSecs(30000)); v.con.state = 10; connected("s0", true); all.step(n.addSecs(30002)); c.step(n.addSecs(30002));
+        connected("s0", false); v.con.state = 2; const int plays = v.plays; c.step(n.addSecs(30400)); CHECK(v.plays == plays + 1); queue.clear();
+        /* the connection can also end before the cell knows of it */
+        { FakeCell y("s3", "n", 10); y.slow = true; y.show(); y.hide(); const QDateTime m = n.addSecs(50000); cams.clear(); connected("s3", true); job("s3", DL_QUEUED); c.step(m); all.stopAll({ "s3" }, m); connected("s3", false); c.step(m.addSecs(1)); CHECK(y.con.state == 8 && c.state("s3") == Connector::Idle); queue.clear(); }
+        /* a former failure is not shown any longer once the user has it connected again */
+        FakeCell x("s2", "n", 11); CHECK(!c.open("s2", n) && c.reason("s2") == Connector::Offline); x.con.state = 2; all.connectAll({ "s2" }, n); CHECK(c.state("s2") == Connector::Idle && c.reason("s2") == Connector::NoReason);
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -114,6 +219,7 @@ int main(int argc, char **argv)
     /* one that the user played and stopped again is left alone until the next turn */
     FakeCell g("6", "Gamma", 2); connected("6", true); c.step(n.addSecs(1900)); c.touched(&g, n.addSecs(1901)); connected("6", false);
     c.step(n.addSecs(1902)); c.step(n.addSecs(3701)); CHECK(g.plays == 0); c.step(n.addSecs(3702)); CHECK(g.plays == 1);
+    allCameras();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

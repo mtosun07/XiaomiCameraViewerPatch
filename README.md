@@ -11,6 +11,7 @@ It adds these features to the app:
 
 - **[SD card recordings](#sd-card-recordings):** download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos.
 - **[Camera layouts](#camera-layouts):** more arrangements for the main window, and cameras that you can move with the mouse.
+- **[All cameras](#all-cameras):** connect or stop the cameras of a room together.
 - **Turkish** as a language of the app.
 
 It also fixes the title bar: the window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, and can be dragged while it is maximized.
@@ -65,6 +66,19 @@ The recordings are saved to `Xiaomi Camera` in your Videos folder unless you cho
 The view button of the main window has more choices: all cameras at once, any number of the same size, and ready-made layouts with one or two large cameras. You can also draw your own layouts and save them. To move a camera, drag its title onto another one.
 
 If the cameras do not fit on one page, the title bar shows the page and lets you turn it.
+
+## All cameras
+
+Click **All cameras** in the title bar.
+
+- **Connect all** plays the cameras of the selected room, or all of them if **All Rooms** is selected, also those on other pages. Two connect at a time. Cameras that are offline, asleep or waiting for their PIN code are left out.
+- **Stop all** stops them. If any of them is recording, you are asked first, because the recording ends too.
+
+A note below the button tells how many cameras were connected or stopped, and why others were not.
+
+A camera that you connect this way stays connected after downloads from it. One that you stop is not opened again for downloads that wait, until you play it or download something from it. Cameras that were not connected when you stopped the others can still be opened for downloads.
+
+Every connected camera needs processor time and bandwidth. With many cameras, **Hardware Acceleration** in the settings of the app may help.
 
 ## Untested models
 
@@ -190,7 +204,7 @@ Your recordings stay where they are, and so do the settings of the add-on. To re
 
 - 93 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list, 67 for the full screen fix and 3 to load the add-on module. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
 - One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
-- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras.
+- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras.
 
 Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 

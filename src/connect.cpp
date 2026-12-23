@@ -1,5 +1,4 @@
 #include "connect.h"
-#include <QAbstractButton>
 #include <QApplication>
 #include <QHideEvent>
 #include <QShowEvent>
@@ -23,13 +22,17 @@ static bool isCell(const QObject *o) { return o->inherits("MiCameraWidget"); }
 bool cell_id_of(const QWidget *w) { return isCell(w) && camera(w); }
 QString cell_id(const QWidget *cell) { return at<QString>(camera(cell), 0x2C); }
 
-enum CellState { Stopped = 2, Sleeping = 3, PlayFailed = 4, PinWanted = 5, CellOffline = 11 };
-
-static QWidget *findCell(const QByteArray &did)
+QWidget *cell_find(const QByteArray &did)
 {
     for (QWidget *w : QApplication::allWidgets())
         if (isCell(w) && camera(w) && at<QString>(camera(w), 0x2C).toUtf8() == did) return w;
     return nullptr;
+}
+
+int cell_state(const QWidget *cell)
+{
+    const void *content = at<const void *>(cell, 0x24);
+    return content ? at<int>(content, 0x2C) : 0;
 }
 
 static QVector<dl_camera> knownCameras()
@@ -48,14 +51,14 @@ static QVector<dl_camera> knownCameras()
 }
 
 /* The app fills a cell when it is shown for the first time. */
-static QAbstractButton *playButton(QWidget *cell)
+QAbstractButton *cell_button(QWidget *cell, const char *name)
 {
-    QAbstractButton *b = cell->findChild<QAbstractButton *>("play_btn_");
+    QAbstractButton *b = cell->findChild<QAbstractButton *>(name);
     if (b) return b;
     QShowEvent show;
     QCoreApplication::sendEvent(cell, &show);
     if (!cell->isVisible()) { QHideEvent hide; QCoreApplication::sendEvent(cell, &hide); }
-    return cell->findChild<QAbstractButton *>("play_btn_");
+    return cell->findChild<QAbstractButton *>(name);
 }
 
 /* ---- opening and closing ---- */
@@ -75,16 +78,16 @@ bool Connector::open(const QByteArray &did, const QDateTime &now)
     i.left = false;
     if (i.state == Opening) return true;
     i.tried = i.since = now;
-    QWidget *cell = findCell(did);
-    QAbstractButton *play = cell ? playButton(cell) : nullptr;
+    QWidget *cell = cell_find(did);
+    QAbstractButton *play = cell ? cell_button(cell, "play_btn_") : nullptr;
     if (!play) return fail(i, NoAnswer);
-    switch (at<int>(at<const void *>(cell, 0x24), 0x2C)) {
-    case CellOffline: return fail(i, Offline);
-    case Sleeping:    return fail(i, Asleep);
-    case PinWanted:   return fail(i, NeedsPin);
-    case Stopped:
-    case PlayFailed:  i.ours = true; break;
-    default:          i.ours = false;                           /* already on its way, by the user */
+    switch (cell_state(cell)) {
+    case CellOffline:  return fail(i, Offline);
+    case CellSleeping: return fail(i, Asleep);
+    case CellPinWanted: return fail(i, NeedsPin);
+    case CellStopped:
+    case CellPlayFailed: i.ours = true; break;
+    default:           i.ours = false;                           /* already on its way, by the user */
     }
     i.state = Opening;
     i.reason = NoReason;
@@ -98,20 +101,36 @@ QHash<QByteArray, Connector::Reason> Connector::blocked() const
     QHash<QByteArray, Reason> h;
     for (auto i = m_items.cbegin(); i != m_items.cend(); ++i) {
         if (i->failed != NeedsPin && i->failed != NoAnswer) continue;
-        const QWidget *cell = findCell(i.key());
+        const QWidget *cell = cell_find(i.key());
         if (!cell) continue;                                    /* the user has logged out, for example */
-        const void *content = at<const void *>(cell, 0x24);
-        const int state = content ? at<int>(content, 0x2C) : 0;
-        if (state != CellOffline && state != Sleeping) h.insert(i.key(), i->failed);     /* the app can notice that later */
+        const int state = cell_state(cell);
+        if (state != CellOffline && state != CellSleeping) h.insert(i.key(), i->failed);     /* the app can notice that later */
     }
     return h;
 }
 
 void Connector::close(const QByteArray &did)
 {
-    QWidget *cell = findCell(did);
+    QWidget *cell = cell_find(did);
     QAbstractButton *stop = cell ? cell->findChild<QAbstractButton *>("stop_play_btn_") : nullptr;
     if (stop) stop->click();
+}
+
+void Connector::started(const QByteArray &did, const QDateTime &now)
+{
+    Item &i = m_items[did];
+    i.ours = i.left = false;
+    i.tried = now;
+    if (i.state == Failed) { i.state = Idle; i.reason = NoReason; m_version++; }
+}
+
+void Connector::stopped(const QByteArray &did, const QDateTime &now)
+{
+    Item &i = m_items[did];
+    i.ours = false;
+    i.left = true;
+    i.touched = i.tried = now;                                  /* the connection ends a little later, see step() */
+    if (i.state == Opening) { i.state = Idle; i.reason = NoReason; m_version++; }
 }
 
 void Connector::touched(QWidget *w, const QDateTime &now)

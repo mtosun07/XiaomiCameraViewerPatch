@@ -2,12 +2,21 @@
 #ifndef CONNECT_H
 #define CONNECT_H
 #include "library.h"
+#include <QAbstractButton>
 #include <QDateTime>
 #include <QObject>
 #include <QWidget>
 
 bool cell_id_of(const QWidget *w);              /* w is the cell of a camera in the main window */
 QString cell_id(const QWidget *cell);           /* and that is the camera */
+
+enum CellState {                                /* the numbers of the app */
+    CellReading = 1, CellStopped, CellSleeping, CellPlayFailed, CellPinWanted, CellAuthing, CellConnecting, CellStopping, CellWaiting,
+    CellPlaying, CellOffline, CellUnattended = 13, CellUnsupported
+};
+QWidget *cell_find(const QByteArray &did);
+int cell_state(const QWidget *cell);            /* 0: it was never shown */
+QAbstractButton *cell_button(QWidget *cell, const char *name);      /* one of the app's, also in a cell that was never shown */
 
 class Connector : public QObject {
 public:
@@ -17,6 +26,8 @@ public:
     Connector(Library *library, QObject *parent) : QObject(parent), m_library(library) {}
     bool open(const QByteArray &did, const QDateTime &now);     /* false: reason() tells why */
     void needed(const QByteArray &did) { m_items[did].left = false; }   /* the user wants something from a camera that is playing */
+    void started(const QByteArray &did, const QDateTime &now);  /* the user has it played: it is not closed after a download */
+    void stopped(const QByteArray &did, const QDateTime &now);  /* the user has it stopped: it is not opened again for the queue */
     State state(const QByteArray &did) const { return m_items.value(did).state; }
     Reason reason(const QByteArray &did) const { return m_items.value(did).reason; }
     void touched(QWidget *w, const QDateTime &now);                                   /* the user clicked there: a camera in it is theirs */

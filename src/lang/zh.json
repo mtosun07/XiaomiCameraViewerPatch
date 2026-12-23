@@ -167,6 +167,23 @@
     "Folder for the joined videos": "合并视频的文件夹",
     "Videos that are still to be written: %1": "待写入的视频：%1",
     "Joined videos written: %1": "已写入的合并视频：%1",
-    "A joined video could not be written: %1": "无法写入合并的视频：%1"
+    "A joined video could not be written: %1": "无法写入合并的视频：%1",
+    "All cameras": "全部摄像机",
+    "For the cameras of the selected room": "用于所选房间的摄像机",
+    "Connect all": "全部连接",
+    "Stop all": "全部停止",
+    "Cameras that are recording: %1. Their recordings end when all are stopped.": "正在录制的摄像机：%1。全部停止后，录制也会结束。",
+    "Connecting: %1 of %2": "正在连接：%1 / %2",
+    "Stopping: %1 of %2": "正在停止：%1 / %2",
+    "%1 connected": "%1 个已连接",
+    "%1 stopped": "%1 个已停止",
+    "%1 offline": "%1 个离线",
+    "%1 asleep": "%1 个休眠",
+    "%1 waiting for the PIN code": "%1 个需要 PIN 码",
+    "%1 paused by the app": "%1 个被应用暂停",
+    "%1 not supported by the app": "%1 个不受应用支持",
+    "%1 did not connect": "%1 个连接失败",
+    "%1 could not be stopped": "%1 个无法停止",
+    "No camera was connected": "没有已连接的摄像机"
   }
 }
