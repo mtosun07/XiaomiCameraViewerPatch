@@ -28,7 +28,7 @@ Xiaomi Camera Viewer 1.5.3.2 on Windows 10 (64-bit).
 
 | Model | Live video | SD card downloads | Import from the card |
 |---|---|---|---|
-| `xiaomi.camera.c201` | Works | Works | Not tested |
+| `xiaomi.camera.c201` | Works | Works | Works |
 | `chuangmi.camera.026c02` | Still works | Works | Not tested |
 | `chuangmi.camera.ipc019` | Still works | Works | Works |
 
