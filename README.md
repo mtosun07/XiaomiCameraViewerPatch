@@ -20,7 +20,7 @@ The official app hides these cameras because their models are missing from the c
 | **[More cameras](#tested-with)** | The C201 and 36 other models appear in the app |
 | **[SD card recordings](#sd-card-recordings)** | Download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos |
 | **[Camera layouts](#camera-layouts)** | More arrangements for the main window, and cameras that you can move with the mouse |
-| **[All cameras](#all-cameras)** | Connect or stop the cameras of a room together |
+| **[All cameras](#all-cameras)** | Connect, stop or record the cameras of a room together |
 | **Turkish** | As a language of the app |
 | **Full screen** | Works on every monitor. In the original app it works only on the primary one: on a monitor above or to the left of it, the window jumps to another monitor and does not fill the screen |
 | **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, can be dragged while it is maximized, follows the mouse while it is resized, at every edge and corner, and opens where it was the last time |
@@ -84,10 +84,14 @@ Click **All cameras** in the title bar.
 
 - **Connect all** plays the cameras of the selected room, or all of them if **All Rooms** is selected, also those on other pages. Two connect at a time. Cameras that are offline, asleep or waiting for their PIN code are left out.
 - **Stop all** stops them. If any of them is recording, you are asked first, because the recording ends too.
+- **Record all** records each of these cameras in a file of its own, in the folder that the app uses for its recordings. Cameras that are not playing are connected first, and each one begins as soon as its video is there. Those that already record go on.
+- **Stop recording** ends the recordings in the selected room, also those that you started yourself. The cameras stay connected.
+
+While cameras are recording, a red dot in the title bar shows how many, in all rooms.
 
 If you stop a camera while it is still connecting, it can appear for a moment before it stops.
 
-A note below the button tells how many cameras were connected or stopped, and why others were not.
+A note below the button tells how many cameras were connected, stopped or recorded, and why others were not.
 
 A camera that you connect this way stays connected after downloads from it. One that you stop is not opened again for downloads that wait, until you play it or download something from it. Cameras that were not connected when you stopped the others can still be opened for downloads.
 

@@ -1,6 +1,7 @@
 /* A camera cell laid out like the app's MiCameraWidget, filled when it is first shown. */
 #ifndef FAKE_CELL_H
 #define FAKE_CELL_H
+#include <QFrame>
 #include <QLabel>
 #include <QPushButton>
 #include <QShowEvent>
@@ -19,10 +20,11 @@ public:
     const QMetaObject *metaObject() const override { return &cell_meta; }
     void *qt_metacast(const char *n) override { return !strcmp(n, "MiCameraWidget") ? this : QLabel::qt_metacast(n); }
     int pad[3] = {}; FakeContent *content = nullptr; FakeCamera *camera;     /* +18h, +24h, +28h */
-    FakeCamera cam; FakeContent con; int plays = 0, stops = 0, shows = 0, hides = 0, ends = 0;
+    FakeCamera cam; FakeContent con; int plays = 0, stops = 0, shows = 0, hides = 0, begins = 0, ends = 0, refused = 0;
     bool asking = false;                                        /* the thread of the camera waits for the cloud: Stop Play is lost */
     bool slow = false;                                          /* the connection ends a while after Stop Play, as it does in the app */
     QPushButton *play = nullptr, *stop = nullptr, *record = nullptr, *end = nullptr;
+    QFrame *buffering = nullptr;                                /* visible: the app does not begin to record */
     void setRecording(bool on) { record->setVisible(!on); end->setVisible(on); stop->setEnabled(!on); }
 protected:
     void showEvent(QShowEvent *) override
@@ -36,7 +38,8 @@ protected:
         connect(stop, &QPushButton::clicked, this, [this] { stops++; con.state = slow && !asking ? 8 : 2; });
         record = new QPushButton(this); record->setObjectName("record_btn_on_");
         end = new QPushButton(this); end->setObjectName("record_btn_off_"); end->hide();
-        connect(record, &QPushButton::clicked, this, [this] { setRecording(true); });
+        buffering = new QFrame(this); buffering->setObjectName("status_info_frame"); buffering->hide();
+        connect(record, &QPushButton::clicked, this, [this] { if (buffering->isVisible()) refused++; else { begins++; setRecording(true); } });
         connect(end, &QPushButton::clicked, this, [this] { ends++; setRecording(false); });
     }
     void hideEvent(QHideEvent *) override { hides++; }

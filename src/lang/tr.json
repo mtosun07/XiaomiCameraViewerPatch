@@ -184,7 +184,15 @@
     "%1 not supported by the app": "%1 uygulamada desteklenmiyor",
     "%1 did not connect": "%1 bağlanamadı",
     "%1 could not be stopped": "%1 durdurulamadı",
-    "No camera was connected": "Bağlı kamera yoktu"
+    "No camera was connected": "Bağlı kamera yoktu",
+    "Starting to record: %1 of %2": "Kayıt başlatılıyor: %1 / %2",
+    "%1 recording": "%1 kayıtta",
+    "%1 no longer recording": "%1 kayıt durduruldu",
+    "%1 did not start to record": "%1 kayda başlayamadı",
+    "No camera was recording": "Kayıt yapan kamera yoktu",
+    "Cameras that are recording, in all rooms: %1": "Bütün odalarda kayıt yapan kamera: %1",
+    "Record all": "Tümünü kaydet",
+    "Stop recording": "Kaydı durdur"
   },
   "app": {
     "*": {

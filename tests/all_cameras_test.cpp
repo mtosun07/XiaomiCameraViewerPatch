@@ -144,11 +144,11 @@ int main(int argc, char **argv)
     bar(640); CHECK(apart() && name->width() == 0); u->bar->grab().save(dir + "/bar-640.png");
     bar(1300); CHECK(name->width() == 100 && name->text() == "Somebody Else");
     /* before the app has its main window ready there is nothing to choose */
-    { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr }) && s.enabled == QList<bool>({ false, false }) && s.fits); }
+    { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur") }) && s.enabled == QList<bool>({ false, false, false, false }) && s.fits); }
     u->state = 7; u->room = u->all; app<CallInt>(0x45C830)(u, nullptr, 2);
-    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ true, true }) && c[0]->plays == 0 && !notice()); }
+    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ true, true, true, true }) && c[0]->plays == 0 && !notice()); }
 
-    u->state = 3; CHECK(choose(button, -1).enabled == QList<bool>({ false, false })); u->state = 7;      /* the app gets its list of cameras again */
+    u->state = 3; CHECK(choose(button, -1).enabled == QList<bool>({ false, false, false, false })); u->state = 7;      /* the app gets its list of cameras again */
 
     /* only the cameras of the selected room, also when they are on another page or not shown */
     u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
@@ -180,26 +180,43 @@ int main(int argc, char **argv)
     CHECK(wait([] { return said().isEmpty(); }, 10000)); const int before = c[1]->stops; c[1]->con.state = 10; CHECK(wait([&] { return c[1]->stops == before + 1; }) && said().isEmpty()); c[1]->con.state = 2;
     { const QPoint p(5, 5); QMouseEvent e(QEvent::MouseButtonPress, p, c[1]->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(c[1]->play, &e); } c[1]->con.state = 10; CHECK(!wait([&] { return c[1]->stops > before + 1; }, 1500));
 
+    /* recording: the cameras of the room begin, and the number in the title bar is that of all rooms, at once and also for a camera that the user records */
+    QLabel *count = window.findChild<QLabel *>("recording_count"); CHECK(count && count->isHidden() && line->indexOf(count) == line->indexOf(button) - 1); if (!count) return 1;
+    CHECK(wait([] { return said().isEmpty(); }, 10000)); const auto number = [&] { return count->isHidden() ? QString() : count->text(); }; const QString dot = QString(QChar(0x25CF)) + ' ';
+    for (FakeCell *f : c) f->con.state = 10; c[1]->con.state = 2; const int began = c[0]->begins, played = c[1]->plays; u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
+    c[0]->record->click(); CHECK(number() == dot + "1" && count->toolTip() == QString::fromUtf8("B\xC3\xBCt\xC3\xBCn odalarda kay\xC4\xB1t yapan kamera: 1"));
+    choose(button, 2); CHECK(number() == dot + "2" && c[1]->plays == played + 1 && said() == QString::fromUtf8("Kay\xC4\xB1t ba\xC5\x9Flat\xC4\xB1l\xC4\xB1yor: 1 / 2")); c[1]->con.state = 10; CHECK(wait([&] { return number() == dot + "3"; }) && said() == QString::fromUtf8("2 kay\xC4\xB1tta") && c[0]->begins == began + 1);
+    /* in the narrowest window of the app all has room, and with the pages, too, at least the number has */
+    const auto narrow = [&](const QString &picture) {
+        const auto whole = [](QWidget *w) { return w->width() >= w->sizeHint().width(); };
+        bar(660); CHECK(apart() && whole(count)); app<CallInt>(0x45C830)(u, nullptr, 2); bar(660); CHECK(apart() && whole(count) && whole(button) && whole(recordings)); u->bar->grab().save(dir + picture); app<CallInt>(0x45C830)(u, nullptr, 1); bar(1300);
+    };
+    narrow("/bar-recording.png");
+    choose(button, 3); CHECK(number() == dot + "1" && said() == QString::fromUtf8("2 kay\xC4\xB1t durduruldu") && c[1]->ends && c[1]->stop->isEnabled() && c[1]->con.state == 10);
+    choose(button, 3); CHECK(said() == QString::fromUtf8("Kay\xC4\xB1t yapan kamera yoktu") && number() == dot + "1"); c[0]->end->click(); CHECK(number().isEmpty() && count->isHidden()); u->room = u->all; c[2]->record->click(); CHECK(number() == dot + "1");
+
     /* the texts have room in each language, the longest result also in a narrow window */
-    const auto fits = [&](const QString &name, const QString &play, const QString &result, const char *picture) {
+    const auto fits = [&](const QString &name, const QString &play, const QString &result, const char *picture, const QString &record, const QString &end, const QString &tip) {
         window.resize(1300, 800); QCoreApplication::processEvents();
         CHECK(wait([&] { return button->text() == name + arrow && button->width() >= button->sizeHint().width(); }) && button->height() >= button->fontMetrics().height());
-        const Seen s = choose(button, -1); CHECK(s.fits && s.entries.value(0) == play);
+        const Seen s = choose(button, -1); CHECK(s.fits && s.entries.value(0) == play && s.entries.value(2) == record && s.entries.value(3) == end && count->toolTip() == tip);
+        narrow(QString(picture).replace("notice", "bar"));
         const int states[] = { 13, 14, 5 }; for (int i = 0; i < 3; i++) c[i]->con.state = states[i];
         choose(button, 0); CHECK(said() == result && notice()->width() >= notice()->sizeHint().width()); notice()->grab().save(dir + picture);
         window.resize(320, 800); choose(button, 0); CHECK(said() == result && notice()->width() <= 320 && notice()->height() >= notice()->heightForWidth(notice()->width()) && notice()->x() >= window.mapToGlobal(QPoint(0, 0)).x());
     };
-    fits(QString::fromUtf8("T\xC3\xBCm kameralar"), play_tr, QString::fromUtf8("1 PIN kodu bekliyor, 1 uygulama taraf\xC4\xB1ndan duraklat\xC4\xB1lm\xC4\xB1\xC5\x9F, 1 uygulamada desteklenmiyor"), "/notice-tr.png");
+    fits(QString::fromUtf8("T\xC3\xBCm kameralar"), play_tr, QString::fromUtf8("1 PIN kodu bekliyor, 1 uygulama taraf\xC4\xB1ndan duraklat\xC4\xB1lm\xC4\xB1\xC5\x9F, 1 uygulamada desteklenmiyor"), "/notice-tr.png", QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur"), QString::fromUtf8("B\xC3\xBCt\xC3\xBCn odalarda kay\xC4\xB1t yapan kamera: 1"));
     QMenu *languages = new QMenu; languages->setObjectName("QMenuLanguage"); QActionGroup group(languages);
     for (const char *s : { "x", "English" }) { QAction *a = languages->addAction(s); a->setCheckable(true); a->setActionGroup(&group); }
     languages->show(); languages->hide(); languages->actions()[1]->setChecked(true); QCoreApplication::installTranslator(&texts);
-    fits("All cameras", "Connect all", "1 waiting for the PIN code, 1 paused by the app, 1 not supported by the app", "/notice-en.png");
+    fits("All cameras", "Connect all", "1 waiting for the PIN code, 1 paused by the app, 1 not supported by the app", "/notice-en.png", "Record all", "Stop recording", "Cameras that are recording, in all rooms: 1");
     texts.chinese = true; QCoreApplication::installTranslator(&texts);
-    fits(QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE8\xBF\x9E\xE6\x8E\xA5"), QString::fromUtf8("1 \xE4\xB8\xAA\xE9\x9C\x80\xE8\xA6\x81 PIN \xE7\xA0\x81, 1 \xE4\xB8\xAA\xE8\xA2\xAB\xE5\xBA\x94\xE7\x94\xA8\xE6\x9A\x82\xE5\x81\x9C, 1 \xE4\xB8\xAA\xE4\xB8\x8D\xE5\x8F\x97\xE5\xBA\x94\xE7\x94\xA8\xE6\x94\xAF\xE6\x8C\x81"), "/notice-zh.png");
+    fits(QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE8\xBF\x9E\xE6\x8E\xA5"), QString::fromUtf8("1 \xE4\xB8\xAA\xE9\x9C\x80\xE8\xA6\x81 PIN \xE7\xA0\x81, 1 \xE4\xB8\xAA\xE8\xA2\xAB\xE5\xBA\x94\xE7\x94\xA8\xE6\x9A\x82\xE5\x81\x9C, 1 \xE4\xB8\xAA\xE4\xB8\x8D\xE5\x8F\x97\xE5\xBA\x94\xE7\x94\xA8\xE6\x94\xAF\xE6\x8C\x81"), "/notice-zh.png", QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE5\x81\x9C\xE6\xAD\xA2\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE6\x89\x80\xE6\x9C\x89\xE6\x88\xBF\xE9\x97\xB4\xE4\xB8\xAD\xE6\xAD\xA3\xE5\x9C\xA8\xE5\xBD\x95\xE5\x88\xB6\xE7\x9A\x84\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA\xEF\xBC\x9A" "1"));
 
     /* the main window goes away while cameras connect, for example when the user logs out */
-    c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; wait([] { return false; }, 1200);
-    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false })); }
+    CHECK(!count->isHidden()); c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; wait([] { return false; }, 1200);
+    { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false, false, false })); }
+    CHECK(wait([&] { return count->isHidden(); }, 3000));        /* its cells are gone */
     { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); frame(s); }
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);

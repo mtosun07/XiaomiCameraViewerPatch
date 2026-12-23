@@ -184,6 +184,14 @@
     "%1 not supported by the app": "%1 个不受应用支持",
     "%1 did not connect": "%1 个连接失败",
     "%1 could not be stopped": "%1 个无法停止",
-    "No camera was connected": "没有已连接的摄像机"
+    "No camera was connected": "没有已连接的摄像机",
+    "Starting to record: %1 of %2": "正在开始录制：%1 / %2",
+    "%1 recording": "%1 个正在录制",
+    "%1 no longer recording": "%1 个录制已停止",
+    "%1 did not start to record": "%1 个无法开始录制",
+    "No camera was recording": "没有正在录制的摄像机",
+    "Cameras that are recording, in all rooms: %1": "所有房间中正在录制的摄像机：%1",
+    "Record all": "全部录制",
+    "Stop recording": "停止录制"
   }
 }

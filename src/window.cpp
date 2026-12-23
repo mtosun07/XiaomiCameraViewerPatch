@@ -49,6 +49,8 @@ protected:
             frame_watch(static_cast<QWidget *>(o)->window());
         }
         else if (e->type() == QEvent::LanguageChange && o == m_button) { m_button->setText(T("SD card recordings")); showTrouble(); }
+        /* Sent whenever the app shows or hides a widget, also in a cell that is not on the page. */
+        if ((e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) && o->objectName() == QLatin1String("record_btn_off_")) g_all->showRecording();
         if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) {
             g_connector->touched(static_cast<QWidget *>(o), QDateTime::currentDateTime());
             g_all->touched(static_cast<QWidget *>(o));
@@ -221,7 +223,7 @@ static void start()
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
     t->start(10000);
     t = new QTimer(qApp);
-    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); });
+    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); });
     t->start(2000);
     g_library->loadQueue();
     Library::clearPreviews();

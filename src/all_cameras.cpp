@@ -1,6 +1,7 @@
 #include "all_cameras.h"
 #include "text.h"
 #include "view.h"
+#include <QApplication>
 #include <QBoxLayout>
 #include <QEvent>
 #include <QMenu>
@@ -12,6 +13,7 @@ static const int OPEN_SECONDS = 90;                             /* the app itsel
 static const int STOP_SECONDS = 75;                             /* the app waits up to 10 s for the cloud and 60 s for the camera before it looks at the request */
 static const int WATCH_SECONDS = 90;                            /* the same, and the time until the video plays */
 static const int WATCH_PRESSES = 6;
+static const int RECORD_SECONDS = 60;                           /* for the first pictures of a camera that plays */
 static const int NOTICE_MS = 8000;
 
 /* Play and Stop Play change the state of the cell before click() returns. The app begins again by itself after an
@@ -29,6 +31,14 @@ static bool isRecording(QWidget *cell)
     return off && !off->isHidden();                             /* also in a cell that is not on the page */
 }
 
+/* The button of the app only shows a message while this frame, "Buffering", is visible. isVisible() is what the app asks,
+ * too: in a cell that is not on the page the frame is never hidden again, but the app records there all the same. */
+static bool isBuffering(QWidget *cell)
+{
+    const QWidget *frame = cell->findChild<QWidget *>("status_info_frame");
+    return frame && frame->isVisible();
+}
+
 AllCameras::AllCameras(Connector *connector, QObject *parent) : QObject(parent), m_connector(connector)
 {
     m_timer.setInterval(500);
@@ -38,7 +48,7 @@ AllCameras::AllCameras(Connector *connector, QObject *parent) : QObject(parent),
     connect(&m_hide, &QTimer::timeout, this, [this] { if (m_notice) m_notice->hide(); });
 }
 
-/* ---- connecting and stopping ---- */
+/* ---- connecting, recording and stopping ---- */
 
 int AllCameras::recording(const QStringList &ids)
 {
@@ -53,18 +63,22 @@ bool AllCameras::busy() const
     return false;
 }
 
-/* What still runs for other cameras goes on, and all of it is counted together. The last wish for a camera is the one that counts. */
-void AllCameras::begin(const QStringList &ids, bool play, const QDateTime &now)
+/* What still runs for other cameras goes on, and all of it is counted together. The last wish for a camera is the one that counts,
+ * unless the one before includes it: a recording needs the connection, and a stop ends the recording. */
+void AllCameras::begin(const QStringList &ids, Wish wish, const QDateTime &now)
 {
+    m_wish = wish;
     if (!busy()) for (int i = m_items.size() - 1; i >= 0; i--) {
         if (m_items[i].watch.isValid()) m_items[i].outcome = Nothing;       /* not counted any more */
         else m_items.remove(i);
     }
     for (const QString &id : ids) {
         const QByteArray did = id.toUtf8();
-        Item item{ did, play, Pending, false, QDateTime(), QDateTime(), 0 };
+        Item item{ did, wish, Pending, false, QDateTime(), QDateTime(), QDateTime(), 0 };
         for (int i = m_items.size() - 1; i >= 0; i--) if (m_items[i].did == did) {
-            if (!play) item.watch = m_items[i].watch;           /* stopped a second time */
+            const Item &old = m_items[i];
+            if (old.outcome == Pending && ((wish == Play && old.wish == Record) || (wish == End && old.wish == Stop))) item = old;
+            else if (!connects(item)) item.watch = old.watch;   /* it was stopped before */
             m_items.remove(i);
         }
         m_items << item;
@@ -72,8 +86,10 @@ void AllCameras::begin(const QStringList &ids, bool play, const QDateTime &now)
     step(now);
 }
 
-void AllCameras::connectAll(const QStringList &ids, const QDateTime &now) { begin(ids, true, now); }
-void AllCameras::stopAll(const QStringList &ids, const QDateTime &now) { begin(ids, false, now); }
+void AllCameras::connectAll(const QStringList &ids, const QDateTime &now) { begin(ids, Play, now); }
+void AllCameras::stopAll(const QStringList &ids, const QDateTime &now) { begin(ids, Stop, now); }
+void AllCameras::recordAll(const QStringList &ids, const QDateTime &now) { begin(ids, Record, now); }
+void AllCameras::endAll(const QStringList &ids, const QDateTime &now) { begin(ids, End, now); }
 
 void AllCameras::stepStop(Item &i, const QDateTime &now)
 {
@@ -99,6 +115,14 @@ void AllCameras::stepStop(Item &i, const QDateTime &now)
     }
 }
 
+void AllCameras::stepEnd(Item &i)
+{
+    QWidget *cell = cell_find(i.did);
+    if (!cell || !isRecording(cell)) { i.outcome = Nothing; return; }
+    cell_button(cell, "record_btn_off_")->click();
+    i.outcome = isRecording(cell) ? NotStopped : Ended;
+}
+
 void AllCameras::stepWatch(Item &i, const QDateTime &now)
 {
     QWidget *cell = cell_find(i.did);
@@ -118,18 +142,33 @@ void AllCameras::touched(QWidget *w)
     if (w) for (Item &i : m_items) if (i.did == cell_id(w).toUtf8()) i.watch = QDateTime();
 }
 
+/* The app counts its recordings in the handler of the button, and does not look whether the camera plays or records already. */
+void AllCameras::stepRecord(Item &i, QWidget *cell, const QDateTime &now)
+{
+    if (isRecording(cell)) { i.outcome = Recording; return; }
+    if (!i.plays.isValid()) i.plays = now;
+    QAbstractButton *on = cell_button(cell, "record_btn_on_");
+    if (on && on->isEnabled() && !isBuffering(cell)) {
+        on->click();
+        i.outcome = isRecording(cell) ? Recording : NotRecorded;
+    } else if (i.plays.secsTo(now) >= RECORD_SECONDS) i.outcome = NotRecorded;
+}
+
 void AllCameras::stepPlay(const QDateTime &now)
 {
     int opening = 0;
     QVector<int> ready;
     for (int n = 0; n < m_items.size(); n++) {
         Item &i = m_items[n];
-        if (!i.play || i.outcome != Pending) continue;
+        if (!connects(i) || i.outcome != Pending) continue;
         QWidget *cell = cell_find(i.did);
         if (!cell || !cell_button(cell, "play_btn_")) { i.outcome = NoAnswer; continue; }
         const int state = cell_state(cell);
         switch (state) {
-        case CellPlaying:     m_connector->started(i.did, now); i.outcome = Connected; continue;
+        case CellPlaying:
+            m_connector->started(i.did, now);
+            if (i.wish == Record) stepRecord(i, cell, now); else i.outcome = Connected;
+            continue;
         case CellOffline:     i.outcome = Offline; continue;
         case CellSleeping:    i.outcome = Asleep; continue;
         case CellPinWanted:   i.outcome = NeedsPin; continue;
@@ -161,7 +200,8 @@ void AllCameras::step(const QDateTime &now)
     bool watching = false, news = false;
     for (Item &i : m_items) {
         const Outcome before = i.outcome;
-        if (!i.play && i.outcome == Pending) stepStop(i, now);
+        if (i.wish == Stop && i.outcome == Pending) stepStop(i, now);
+        else if (i.wish == End && i.outcome == Pending) stepEnd(i);
         else if (i.watch.isValid()) stepWatch(i, now);
         watching |= i.watch.isValid();
         news |= i.outcome != before;
@@ -174,27 +214,33 @@ void AllCameras::step(const QDateTime &now)
 
 QString AllCameras::text() const
 {
-    int count[Nothing + 1] = {}, play = 0, stop = 0, playing = 0, stopping = 0;
+    int count[Nothing + 1] = {}, all[End + 1] = {}, pending[End + 1] = {};
     for (const Item &i : m_items) {
         if (i.outcome == Nothing) continue;
         count[i.outcome]++;
-        (i.play ? play : stop)++;
-        if (i.outcome == Pending) (i.play ? playing : stopping)++;
+        all[i.wish]++;
+        if (i.outcome == Pending) pending[i.wish]++;
     }
-    if (playing) return T("Connecting: %1 of %2").arg(play - playing).arg(play);
-    if (stopping) return T("Stopping: %1 of %2").arg(stop - stopping).arg(stop);
+    const auto progress = [&](Wish w, const QString &s) { return s.arg(all[w] - pending[w]).arg(all[w]); };
+    if (pending[Record]) return progress(Record, T("Starting to record: %1 of %2"));
+    if (pending[Play]) return progress(Play, T("Connecting: %1 of %2"));
+    if (pending[Stop]) return progress(Stop, T("Stopping: %1 of %2"));
     QStringList l;
     const auto add = [&](Outcome o, const QString &s) { if (count[o]) l << s.arg(count[o]); };
     add(Connected, T("%1 connected"));
+    add(Recording, T("%1 recording"));
     add(Stopped, T("%1 stopped"));
+    add(Ended, T("%1 no longer recording"));
     add(Offline, T("%1 offline"));
     add(Asleep, T("%1 asleep"));
     add(NeedsPin, T("%1 waiting for the PIN code"));
     add(Paused, T("%1 paused by the app"));
     add(Unsupported, T("%1 not supported by the app"));
     add(NoAnswer, T("%1 did not connect"));
+    add(NotRecorded, T("%1 did not start to record"));
     add(NotStopped, T("%1 could not be stopped"));
-    return l.isEmpty() ? T("No camera was connected") : l.join(", ");
+    if (!l.isEmpty()) return l.join(", ");
+    return m_wish == End ? T("No camera was recording") : T("No camera was connected");
 }
 
 /* ---- the button ---- */
@@ -211,6 +257,12 @@ void AllCameras::addButton(QWidget *views)
     m_button->installEventFilter(this);
     connect(m_button.data(), &QToolButton::clicked, this, [this] { menu(); });
     line->insertWidget(line->indexOf(views), m_button);
+    m_count = new QLabel(views->parentWidget());
+    m_count->setObjectName("recording_count");
+    m_count->setTextFormat(Qt::PlainText);
+    m_count->setStyleSheet("QLabel{color:#ff5252;background:transparent;font-size:12px}");
+    m_count->hide();
+    line->insertWidget(line->indexOf(m_button), m_count);
     QEvent e(QEvent::LanguageChange);
     eventFilter(m_button, &e);
 }
@@ -221,8 +273,21 @@ bool AllCameras::eventFilter(QObject *o, QEvent *e)
         m_button->setText(T("All cameras") + ' ' + QChar(0x25BE));
         m_button->setToolTip(T("For the cameras of the selected room"));
         if (m_notice) m_notice->hide();
+        showRecording();
     }
     return false;
+}
+
+void AllCameras::showRecording()
+{
+    if (!m_count) return;
+    int n = 0;
+    for (QWidget *w : QApplication::allWidgets()) n += cell_id_of(w) && isRecording(w);
+    if (n) {
+        m_count->setText(QString(QChar(0x25CF)) + ' ' + QString::number(n));
+        m_count->setToolTip(T("Cameras that are recording, in all rooms: %1").arg(n));
+    }
+    m_count->setVisible(n);
 }
 
 void AllCameras::menu()
@@ -231,12 +296,15 @@ void AllCameras::menu()
     QMenu m(m_button->window());
     m.setObjectName("all_cameras_menu");
     m.setStyleSheet(MENU_STYLE);
-    QAction *play = m.addAction(T("Connect all")), *stop = m.addAction(T("Stop all"));
-    play->setEnabled(!ids.isEmpty());
-    stop->setEnabled(!ids.isEmpty());
+    const QAction *play = m.addAction(T("Connect all")), *stop = m.addAction(T("Stop all"));
+    const QAction *record = m.addAction(T("Record all")), *end = m.addAction(T("Stop recording"));
+    for (QAction *a : m.actions()) a->setEnabled(!ids.isEmpty());
     const QAction *chosen = m.exec(m_button->mapToGlobal(QPoint(0, m_button->height())));
+    if (!chosen) return;
     if (chosen == play) connectAll(ids, QDateTime::currentDateTime());
     else if (chosen == stop) askStop(ids);
+    else if (chosen == record) recordAll(ids, QDateTime::currentDateTime());
+    else if (chosen == end) endAll(ids, QDateTime::currentDateTime());
 }
 
 void AllCameras::askStop(const QStringList &ids)

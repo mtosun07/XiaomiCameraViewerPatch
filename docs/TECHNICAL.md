@@ -126,7 +126,7 @@ For the layouts, five functions of the main window are redirected in memory. The
 
 The menu **All cameras** works on the list of the selected room, which the main window keeps at `+84h`. If the functions above are not the expected ones, the button is not shown, because the room is not known then.
 
-The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_` and `record_btn_off_`. The state of a camera is a number in the content of its cell (`+24h`, then `+2Ch`), which `0x40E3E0` sets:
+The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_`, `record_btn_on_` and `record_btn_off_`. The state of a camera is a number in the content of its cell (`+24h`, then `+2Ch`), which `0x40E3E0` sets. **Record all** connects the cameras in the same way as **Connect all**:
 
 | State | Meaning | Connect all | Stop all |
 |---|---|---|---|
@@ -148,6 +148,12 @@ The module only presses the app's own buttons, `play_btn_`, `stop_play_btn_` and
 - The app can lose a stop. Stop Play only leaves a message for the thread of the camera, and the function that connects (`0x4A1AA0`) never looks for one. While that function waits for an answer of the cloud, it runs an event loop of its own (`0x4D2383`). A stop that arrives then finds no connection to end, the cell shows state 2, and the camera connects all the same. That is certain for states 1 and 6, so Stop Play is not pressed in these. It is possible at the beginning of state 7.
 - That is why a camera is watched for 90 seconds after it was stopped. If it goes on to state 7, 9 or 10, Stop Play is pressed again, at most six times. The watch ends when the user clicks on the camera or has it connected in another way. The same is done for a camera that was opened for a download and did not connect in time.
 - A camera records if `record_btn_off_` is not hidden. Stop Play is disabled during a recording, so the recording is ended first (`0x4159B0`) and Stop Play is pressed half a second later. The app counts its recordings in the handlers of these buttons, which is why they are never bypassed.
+- The handler of `record_btn_on_` (`0x4157D0`) does not check whether the camera plays or records already. So the button is only pressed in state 10, once, and only if `record_btn_off_` is hidden.
+- The handler does nothing but show a message while the frame "Buffering" is visible. That frame is `status_info_frame`, at `+C8h` in the content of the cell; `loading_widget_` is another one, for the states 1 and 6 to 9. The app shows it as soon as the video has started (`0x4072CD`) and hides it a second after the first pictures, but only if it is visible (`0x40F06B`). In a cell that is not on the page it is not visible, so it is never hidden there, and the app records all the same. That is why the module asks `isVisible()`, as the app does, and not `isHidden()`.
+- A camera that plays has 60 seconds until it can record. It does not count as one of the two that are on their way.
+- **Stop recording** presses `record_btn_off_` and nothing else. A camera that still connects for **Record all** then stays connected and does not record.
+
+The number of recordings in the title bar is that of all cells whose `record_btn_off_` is not hidden, in every room. It is counted again when the app shows or hides one of these buttons, and every two seconds, because cells can also go away.
 
 For downloads, a camera that was connected this way counts as opened by the user and is not closed after the last download. One that was stopped this way counts as stopped by the user and is not opened again for the queue. A camera that was not connected at that moment is not affected.
 
