@@ -10,6 +10,7 @@
 #define MAX_REQUEST   64
 #define MAX_LIST      (4u << 20)
 #define MAX_FILE      (128u << 20)
+#define MAX_BLIND     (32u << 20)          /* the same if the camera does not say how long the file is */
 #define MAX_TRIES     3
 #define MAX_DROPS     10                   /* lost connections during one clip that do not count as tries */
 #define CMD_FILE      1u
@@ -23,21 +24,27 @@
 #define T_RETRY       5000                 /* pause after a failed try */
 #define T_SPACE       5000                 /* first look for new space on a full disk */
 #define T_LATE        60000                /* time for a reply that is overdue */
+#define T_FILE        (15 * 60 * 1000)     /* for one file. The slowest camera took 31 seconds for a minute of video */
+#define T_CHECKED     30000                /* what was seen of the target is true for so long */
 #endif
 #define MAX_SPACE     (30 * 60 * 1000)     /* the longest time between two looks */
-#define SPARE         (100u << 20)         /* free space to go on, besides the file itself */
+#define SPARE         (100u << 20)         /* stays free on the disk */
+#define UNSEEN        (16u << 20)          /* room for a file of a camera that has not sent any yet: a minute of video has 4 to 7 MB */
 
 #ifdef DL_TEST                              /* the tests have a disk of their own */
 BOOL dl_test_write(HANDLE f, const void *p, DWORD n, DWORD *done);
 ULONGLONG dl_test_free(const WCHAR *path);
 int dl_test_gone(const WCHAR *path);
+void *dl_test_grow(void *p, size_t n);
 #define write_file(f, p, n, done) dl_test_write(f, p, n, done)
 #define free_space dl_test_free
 #define root_gone dl_test_gone
+#define grow dl_test_grow
 #define flush_file(f) 0                     /* a slow disk would take longer than the short times of the tests */
 #else
 #define write_file(f, p, n, done) WriteFile(f, p, n, done, NULL)
 #define flush_file(f) dl_flush(f)
+#define grow realloc
 static ULONGLONG free_space(const WCHAR *path)
 {
     WCHAR root[MAX_PATH];
@@ -57,9 +64,18 @@ static int root_gone(const WCHAR *path)
 
 typedef struct { BYTE *p; unsigned n, cap; } buf_t;
 
-typedef struct { char did[DL_ID_LEN], model[DL_ID_LEN]; WCHAR name[DL_NAME_LEN]; dl_clip *clips; unsigned count, list; } camera_t;
+typedef struct { char did[DL_ID_LEN], model[DL_ID_LEN]; WCHAR name[DL_NAME_LEN]; dl_clip *clips; unsigned count, list; DWORD largest; } camera_t;      /* largest: file that came from it */
 
-typedef struct { dl_job j; WCHAR *path; int tries, drops; DWORD not_before; int delayed; int checked; } job_t;
+typedef struct {
+    dl_job j;
+    WCHAR *path;
+    int   tries, drops;
+    DWORD not_before;
+    int   delayed;
+    int   checked;                         /* the target can be written to; seen at that time */
+    DWORD checked_tick;
+    int   ignored;                         /* the camera did not answer a request for it */
+} job_t;
 
 typedef struct {
     void *handle;                          /* NULL: free */
@@ -82,12 +98,12 @@ typedef struct {
     enum { F_NONE, F_ASKED, F_RECEIVING, F_COMPLETE } file;
     unsigned job;                          /* 0: cancelled, the data is thrown away */
     int   used;                            /* a file was requested on this session */
-    DWORD file_tick, want, got;            /* got counts the word in front of the video too */
+    DWORD file_since, file_tick, want, got;    /* since the request; got counts the word in front of the video too */
     BYTE  first[4];
     unsigned lead;                         /* length of that word: 4, or 0 if there is none */
     buf_t data;
     int   too_large;                       /* 2: no memory for it now */
-    int   late;                            /* 1: a reply is overdue and can still come; 2: it is coming, and thrown away */
+    int   late;                            /* 1: a reply is overdue and can still come; 2: it is coming, and thrown away; 3: overdue for too long */
     DWORD late_tick;
     int   hold;                            /* a send failed: a short pause */
     DWORD hold_tick;
@@ -107,7 +123,8 @@ static HANDLE g_wake;
  * be wrong, e.g. for a cloud drive, so the time to the next try doubles while saving fails. */
 static int g_full;
 static WCHAR *g_full_path;
-static DWORD g_full_size, g_full_tick, g_full_wait = T_SPACE;
+static ULONGLONG g_full_size;
+static DWORD g_full_tick, g_full_wait = T_SPACE;
 
 static volatile LONG g_version;
 
@@ -128,16 +145,20 @@ static void changed(void) { InterlockedIncrement(&g_version); }
 static DWORD u32(const BYTE *p) { DWORD v; memcpy(&v, p, 4); return v; }
 static void copy_id(char *to, const char *from) { strncpy(to, from, DL_ID_LEN - 1); to[DL_ID_LEN - 1] = 0; }
 
+static int buf_room(buf_t *b, unsigned cap)
+{
+    BYTE *q = (BYTE *)grow(b->p, cap);
+    if (!q) return 0;
+    b->p = q; b->cap = cap;
+    return 1;
+}
 static int buf_add(buf_t *b, const BYTE *p, unsigned n, unsigned limit)
 {
     if (n > limit || b->n > limit - n) return 0;
     if (b->n + n > b->cap) {
         unsigned cap = b->cap ? b->cap : 65536;
-        BYTE *q;
         while (cap < b->n + n) cap *= 2;
-        q = (BYTE *)realloc(b->p, cap);
-        if (!q) return 0;
-        b->p = q; b->cap = cap;
+        if (!buf_room(b, cap < limit ? cap : limit)) return 0;
     }
     memcpy(b->p + b->n, p, n);
     b->n += n;
@@ -191,7 +212,9 @@ static void retry_job(job_t *k, dl_error error)
 
 #define PREVIEW 2                          /* of "first": goes to another folder, so a full disk of the others does not hold it up */
 
-/* In the order they were added, those with a higher "first" before the others. */
+/* In the order they were added, those with a higher rank before the others. One that the camera did not answer goes last,
+ * so that it does not hold up the rest again and again. */
+static int rank(const job_t *k) { return k->j.first == PREVIEW ? 3 : k->ignored ? 0 : k->j.first ? 2 : 1; }
 static job_t *next_job(const char *did)
 {
     job_t *best = NULL;
@@ -202,9 +225,32 @@ static job_t *next_job(const char *did)
         if (k->j.state != DL_QUEUED || strcmp(k->j.did, did)) continue;
         if (g_full && k->j.first != PREVIEW) continue;
         if (k->delayed && (LONG)(now - k->not_before) < 0) continue;
-        if (!best || k->j.first > best->j.first) best = k;
+        if (!best || rank(k) > rank(best)) best = k;
     }
     return best;
+}
+
+static int is_checked(const job_t *k) { return k->checked && GetTickCount() - k->checked_tick <= T_CHECKED; }
+
+/* How long the file will be, more or less. */
+static DWORD expected(const job_t *k)
+{
+    const camera_t *c = find_camera(k->j.did);
+    return k->j.size && k->j.size <= MAX_FILE ? k->j.size : c && c->largest ? c->largest : UNSEEN;
+}
+
+/* Free space for this job, with what is coming in for the others. A preview goes to another folder, which has its own rules. */
+static ULONGLONG space_for(const job_t *k)
+{
+    ULONGLONG n;
+    int i;
+    if (k->j.first == PREVIEW) return 0;
+    n = (ULONGLONG)SPARE + expected(k);
+    for (i = 0; i < MAX_SESSIONS; i++) {
+        const job_t *other = g_sessions[i].file == F_NONE ? NULL : find_job(g_sessions[i].job);
+        if (other && other->j.first != PREVIEW) n += expected(other);
+    }
+    return n;
 }
 
 /* ---- sessions (g_cs held) ----------------------------------------------- */
@@ -297,7 +343,7 @@ static int app_chunk(session_t *s, const BYTE *d, unsigned n)
 static void file_chunk(session_t *s, const BYTE *d, unsigned n)
 {
     job_t *k;
-    unsigned i, total;
+    unsigned i, total, most;
 
     if (s->file == F_ASKED) {
         if (n < 8 || u32(d) != CMD_FILE) return;
@@ -305,16 +351,18 @@ static void file_chunk(session_t *s, const BYTE *d, unsigned n)
         s->file = F_RECEIVING;
         d += 8; n -= 8;
         if (s->want > MAX_FILE) s->too_large = 1;
+        else if (s->want && s->job && !buf_room(&s->data, s->want + 4)) s->too_large = 2;
     }
     s->file_tick = GetTickCount();
     for (i = 0; i < n && s->got + i < 4; i++) s->first[s->got + i] = d[i];
     if (s->got < 4 && s->got + n >= 4) s->lead = u32(s->first) ? 0 : 4;
     total = s->want + s->lead;
     if (s->want && s->got + n >= 4 && n > total - s->got) n = total - s->got;
-    if (s->job && !s->too_large && !buf_add(&s->data, d, n, MAX_FILE + 4)) s->too_large = s->data.n > MAX_FILE + 4 - n ? 1 : 2;
+    most = (s->want ? s->want : MAX_BLIND) + 4;
+    if (s->job && !s->too_large && !buf_add(&s->data, d, n, most)) s->too_large = n > most || s->data.n > most - n ? 1 : 2;
     if (!s->job || s->too_large) buf_free(&s->data);
     s->got += n;
-    if ((k = find_job(s->job)) != NULL) { k->j.received = s->got - s->lead; k->j.size = s->want; changed(); }
+    if ((k = find_job(s->job)) != NULL) { k->j.received = s->got - s->lead; k->j.size = s->want; k->ignored = 0; changed(); }
     if (s->want && s->got >= 4 && s->got >= total) { s->file = F_COMPLETE; SetEvent(g_wake); }
 }
 
@@ -384,7 +432,7 @@ static DWORD save(WCHAR *path, const BYTE *p, unsigned n)
 
 static int is_full(DWORD e) { return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL || e == ERROR_DISK_QUOTA_EXCEEDED; }
 
-static void set_full(int what, const WCHAR *path, DWORD size)
+static void set_full(int what, const WCHAR *path, ULONGLONG size)
 {
     g_full = what; g_full_size = size; g_full_tick = GetTickCount();
     free(g_full_path);
@@ -401,7 +449,7 @@ static void look_for_space(void)
     if (g_full && GetTickCount() - g_full_tick > (g_full == 1 ? g_full_wait : T_SPACE)) {
         what = g_full;
         g_full_tick = GetTickCount();
-        need = (ULONGLONG)g_full_size + SPARE;
+        need = g_full_size + SPARE;
         path = g_full_path ? _wcsdup(g_full_path) : NULL;
     }
     LeaveCriticalSection(&g_cs);
@@ -455,7 +503,7 @@ static void ask(session_t *s, job_t *k)
     memcpy(m, &v, 4); memcpy(m + 4, &len, 4); memcpy(m + 8, &k->j.clip.start, 4);
     k->tries++; k->j.state = DL_ACTIVE; k->j.error = DL_OK; k->j.received = 0;
     s->job = id; s->file = F_ASKED; s->used = 1; s->want = s->got = s->lead = 0;
-    s->file_tick = GetTickCount();
+    s->file_since = s->file_tick = GetTickCount();
     changed();
     if (send_unlocked(s, m, sizeof m)) {
         /* k may have moved while the lock was released. */
@@ -466,17 +514,19 @@ static void ask(session_t *s, job_t *k)
     }
 }
 
-/* Looks at the target before the camera is asked. No lock is held: that can take long on a network drive. */
-static void check_target(unsigned id, WCHAR *path)
+/* Looks at the target before the camera is asked: whether the file is there already, and whether the disk has room for it.
+ * No lock is held: that can take long on a network drive. */
+static void check_target(unsigned id, WCHAR *path, ULONGLONG need)
 {
-    int there = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, gone = !there && root_gone(path);
+    int there = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, gone = !there && root_gone(path), full = !there && !gone && need && free_space(path) < need;
     job_t *k;
     EnterCriticalSection(&g_cs);
     if ((k = find_job(id)) != NULL && k->j.state == DL_QUEUED && !wcscmp(k->path, path)) {
         if (there) end_job(k, DL_SKIPPED, DL_OK, 0);
         else if (gone && k->j.first == PREVIEW) end_job(k, DL_FAILED, DL_E_DISK, ERROR_PATH_NOT_FOUND);
         else if (gone) set_full(2, path, 0);
-        else k->checked = 1;
+        else if (full) set_full(1, path, need - SPARE);
+        else { k->checked = 1; k->checked_tick = GetTickCount(); }
         SetEvent(g_wake);
     }
     LeaveCriticalSection(&g_cs);
@@ -490,6 +540,7 @@ static void step(session_t *s)
     unsigned id = 0, saved = 0, lead = 0;
     int cut = 0;
     DWORD now;
+    ULONGLONG need = 0;
     job_t *k;
 
     EnterCriticalSection(&s->send_cs);
@@ -503,13 +554,18 @@ static void step(session_t *s)
         else { s->list_on = s->app_busy = 0; buf_free(&s->list); }
     }
     if (s->file == F_ASKED && now - s->file_tick > T_NO_REPLY) {
-        if ((k = find_job(s->job)) != NULL) retry_job(k, DL_E_NO_REPLY);
+        if ((k = find_job(s->job)) != NULL) { k->ignored = 1; retry_job(k, DL_E_NO_REPLY); }
         end_file(s);
         /* A reply does not say which clip it is. Nothing else is asked for while this one can still come. */
         s->late = 1; s->late_tick = now;
+    } else if (s->file == F_RECEIVING && now - s->file_since > T_FILE && now - s->file_tick <= T_IDLE) {      /* not after a sleep of the computer */
+        if ((k = find_job(s->job)) != NULL) end_job(k, DL_FAILED, DL_E_TOO_SLOW, 0);
+        end_file(s);
+        s->late = 2; s->late_tick = now;                   /* the rest is still coming */
     } else if (s->file == F_COMPLETE || (s->file == F_RECEIVING && now - s->file_tick > T_IDLE)) {
         int whole = s->file == F_COMPLETE || !s->want;
         k = find_job(s->job);
+        if (k && whole && !s->too_large && s->data.n > s->cam->largest) s->cam->largest = s->data.n;
         if (!k) ;
         else if (s->too_large == 1) end_job(k, DL_FAILED, DL_E_TOO_LARGE, 0);
         else if (!whole || s->too_large) retry_job(k, DL_E_INCOMPLETE);
@@ -520,7 +576,9 @@ static void step(session_t *s)
         else { saved = s->job; lead = s->lead; data = s->data; memset(&s->data, 0, sizeof s->data); }
         end_file(s);
     }
-    if (s->late && now - s->late_tick > (DWORD)(s->late == 2 ? T_IDLE : T_LATE)) s->late = 0;
+    if (s->late == 2 && now - s->late_tick > T_IDLE) s->late = 0;
+    /* It can come later still, and would be taken for the next clip. Only a new connection is safe. */
+    if (s->late == 1 && now - s->late_tick > T_LATE) { s->late = 3; changed(); }
     if (s->hold && now - s->hold_tick > T_RETRY) s->hold = 0;
     if (s->file == F_NONE && !s->app_busy) {
         if (s->waiting_n) {
@@ -531,12 +589,12 @@ static void step(session_t *s)
             app_request(s, m, n);
             if (send_unlocked(s, m, n)) s->app_busy = 0;
         } else if (s->ready && !s->late && !s->hold && !other_transfer(s) && (k = next_job(s->cam->did)) != NULL) {
-            if (k->checked) ask(s, k);
-            else { id = k->j.id; target = _wcsdup(k->path); }
+            if (is_checked(k)) ask(s, k);
+            else { id = k->j.id; need = space_for(k); target = _wcsdup(k->path); }
         }
     }
     /* During a transfer the next target is looked at already, so that its request can follow at once. */
-    if (s->file != F_NONE && (k = next_job(s->cam->did)) != NULL && !k->checked) { id = k->j.id; target = _wcsdup(k->path); }
+    if (s->file != F_NONE && (k = next_job(s->cam->did)) != NULL && !is_checked(k)) { id = k->j.id; need = space_for(k); target = _wcsdup(k->path); }
 out:
     LeaveCriticalSection(&g_cs);
     LeaveCriticalSection(&s->send_cs);
@@ -564,7 +622,7 @@ out:
         buf_free(&data);
     }
     free(name);
-    if (target) check_target(id, target);
+    if (target) check_target(id, target, need);
 }
 
 static DWORD WINAPI worker(void *unused)
@@ -678,7 +736,11 @@ int dl_received(void *handle, const void *data, unsigned len)
     s = find_session(handle);
     if (s && !s->closing) {
         if (s->file == F_ASKED || s->file == F_RECEIVING) { file_chunk(s, (const BYTE *)data, len); mine = 1; }
-        else if ((mine = app_chunk(s, (const BYTE *)data, len)) != 0 && s->late) { s->late = 2; s->late_tick = GetTickCount(); }
+        else if ((mine = app_chunk(s, (const BYTE *)data, len)) != 0 && s->late) {
+            /* Leftovers of an earlier file have no command in front. */
+            if (s->late != 2 && len >= 8 && u32((const BYTE *)data) == CMD_FILE) { s->late = 2; changed(); }
+            if (s->late == 2) s->late_tick = GetTickCount();
+        }
     }
     LeaveCriticalSection(&g_cs);
     return mine;
@@ -689,7 +751,7 @@ int dl_received(void *handle, const void *data, unsigned len)
 unsigned dl_cameras(dl_camera *out, unsigned max)
 {
     unsigned i, n;
-    int k;
+    int k, usable;
     enter();
     n = g_camera_n;
     for (i = 0; i < n && i < max; i++) {
@@ -698,9 +760,14 @@ unsigned dl_cameras(dl_camera *out, unsigned max)
         memcpy(out[i].name, g_cameras[i].name, sizeof out[i].name);
         out[i].clips = g_cameras[i].count;
         out[i].list = g_cameras[i].list;
-        out[i].connected = out[i].listed = 0;
-        for (k = 0; k < MAX_SESSIONS; k++)
-            if (g_sessions[k].handle && g_sessions[k].cam == &g_cameras[i]) { out[i].connected |= g_sessions[k].ready; out[i].listed |= g_sessions[k].listed; }
+        out[i].connected = out[i].listed = usable = 0;
+        for (k = 0; k < MAX_SESSIONS; k++) {
+            const session_t *s = &g_sessions[k];
+            if (!s->handle || s->cam != &g_cameras[i]) continue;
+            out[i].connected |= s->ready; out[i].listed |= s->listed;
+            usable |= s->ready && s->late != 3;
+        }
+        out[i].stuck = out[i].connected && !usable;
     }
     LeaveCriticalSection(&g_cs);
     return n;
@@ -756,15 +823,17 @@ unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first, int
     return id;
 }
 
-void dl_move(unsigned id, const WCHAR *path)
+int dl_move(unsigned id, const WCHAR *path)
 {
     WCHAR *copy = path && path[0] ? _wcsdup(path) : NULL;
     job_t *k;
-    if (!copy) return;
+    int moved = 0;
+    if (!copy) return 0;
     enter();
     if ((k = find_job(id)) != NULL && (k->j.state == DL_QUEUED || k->j.state == DL_ACTIVE)) {
         WCHAR *old = k->path;
         k->path = copy; copy = old; k->checked = 0;
+        moved = 1;
         if (g_full) {                                      /* look at the new place, and soon */
             free(g_full_path);
             g_full_path = _wcsdup(path);
@@ -773,6 +842,7 @@ void dl_move(unsigned id, const WCHAR *path)
     }
     LeaveCriticalSection(&g_cs);
     free(copy);
+    return moved;
 }
 
 int dl_paused(void)

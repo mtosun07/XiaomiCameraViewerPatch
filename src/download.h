@@ -31,14 +31,16 @@ typedef enum {
     DL_E_REFUSED,               /* the answer was not a video, e.g. the clip was overwritten */
     DL_E_INCOMPLETE,            /* the transfer stopped before the end */
     DL_E_TOO_LARGE,
+    DL_E_TOO_SLOW,              /* it was not complete after a time that is enough for every camera */
     DL_E_DAMAGED,               /* all of it came, but it ends inside one of its parts: the camera has no more of it.
                                  * With DL_DONE and DL_SKIPPED: that is what the file has, see dl_add */
     DL_E_DISK                   /* os_error has the Windows error code */
 } dl_error;
 
 typedef struct { DWORD start; DWORD seconds; } dl_clip;     /* start: Unix time, UTC */
-typedef struct { char did[DL_ID_LEN], model[DL_ID_LEN]; WCHAR name[DL_NAME_LEN]; int connected, listed; unsigned clips, list; } dl_camera;
-                                /* listed: the list is from this connection; list: another number for every changed list */
+typedef struct { char did[DL_ID_LEN], model[DL_ID_LEN]; WCHAR name[DL_NAME_LEN]; int connected, listed, stuck; unsigned clips, list; } dl_camera;
+                                /* listed: the list is from this connection; list: another number for every changed list
+                                 * stuck: a request was never answered, so nothing more is asked for on this connection, see dl_received() */
 typedef struct {
     unsigned id;
     char     did[DL_ID_LEN];
@@ -47,7 +49,7 @@ typedef struct {
     dl_error error;
     DWORD    os_error;
     DWORD    received, size;    /* bytes; size is 0 while unknown */
-    int      first;             /* 1 goes before the others of the camera, 2 before those */
+    int      first;             /* 1 goes before the others of the camera, 2 before those and is a preview */
     int      keep;              /* also what is damaged is saved */
 } dl_job;
 
@@ -60,7 +62,9 @@ void dl_opened(void *session, const char *did, const char *model, const WCHAR *n
 void dl_disconnected(void *session);
 void dl_closing(void *session);                             /* before the real close; waits for a running send */
 int  dl_app_send(void *session, const void *data, unsigned len);
-int  dl_received(void *session, const void *data, unsigned len);    /* 1: keep it from the app */
+/* 1: keep it from the app. A reply does not say which recording it is. So after a request that was not answered, nothing is
+ * asked for until its reply has come after all, or there is a new connection. */
+int  dl_received(void *session, const void *data, unsigned len);
 
 /* For the window. The list functions return the total count, which can exceed max. */
 unsigned dl_cameras(dl_camera *out, unsigned max);
@@ -69,8 +73,8 @@ unsigned dl_jobs(dl_job *out, unsigned max);
 /* Returns the ID of the job, or 0. With keep, a recording that is damaged on the card is saved as it is, and DL_DAMAGED is
  * added to the name. One that turns out to be whole gets the path as it is given. A transfer that stopped early fails all the same. */
 unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first, int keep);
-void     dl_move(unsigned id, const WCHAR *path);                   /* another target for a job that is not over */
-int      dl_paused(void);                                           /* 1: the disk is full, 2: its drive is gone; goes on by itself */
+int      dl_move(unsigned id, const WCHAR *path);                   /* another target for a job. 0: it is over, and what it saved is where it was */
+int      dl_paused(void);                                           /* 1: the disk is full, or would be with less than 100 MB left, 2: its drive is gone; goes on by itself */
 void     dl_cancel(unsigned id);                                    /* 0: all jobs */
 void     dl_forget(const char *did, DWORD start, unsigned before);  /* drops what is done up to that clip, with a smaller ID, and with it what failed before for the same clips */
 LONG     dl_version(void);                                          /* changes when any of the above changes */

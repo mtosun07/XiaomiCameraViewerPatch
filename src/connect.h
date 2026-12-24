@@ -45,6 +45,9 @@ private:
         bool pressed = false;                                   /* while it is opened: Play, or it was on its way already */
         int cell = 0;                                           /* its state at the last look */
         bool on = false;                                        /* connected at the last look */
+        bool renewing = false;                                  /* Stop Play was pressed for a new connection: Opening until that is there */
+        bool owed = false;                                      /* it was the user's camera when that began, so it is opened again whatever happens */
+        QDateTime renewed;                                      /* the last time */
         bool left = false;                                      /* stopped by the user: not opened again for the queue */
         QDateTime touched;
         QDateTime since;                                        /* of the state, or of the last download */
@@ -52,6 +55,7 @@ private:
     };
     bool press(const QByteArray &did, const QDateTime &now);
     void close(const QByteArray &did);
+    void renew(const QByteArray &did, const QWidget *cell, const QDateTime &now);
     bool fail(Item &i, Reason r);
 
     Library *m_library;

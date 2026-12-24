@@ -31,7 +31,7 @@ private:
     void stop();
     void setPlaying(bool on);
     void frame(const QImage &image, qint64 time, qint64 length);
-    void ended(bool readable);
+    void ended(bool readable, bool foreign);
     void draw();
 
     std::function<void()> m_action, m_keep;                     /* of the button in place of a video, and of the one below it */

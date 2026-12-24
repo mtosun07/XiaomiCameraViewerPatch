@@ -111,6 +111,26 @@ A reply is only saved if as much came as it says, and if it is a video whose par
 | Fewer bytes than its size says, or a part of the video is not complete and the size is 0 | The transfer was interrupted. Tried again, three times in all |
 | As many bytes as its size says, but the last part of the video is not complete | The recording is damaged on the card. Tried again, three times in all |
 | Not a video | Not tried again |
+| Larger than allowed | Not tried again |
+| Not complete after 15 minutes | Failed. An automatic download tries it again after 30 minutes, as after other failures |
+| None | See [No answer](#no-answer) |
+
+The size of a file may be 128 MB. The memory for it is reserved once, when the reply begins. If the camera gives 0 as the size, the memory grows with what comes, up to 32 MB. The slowest camera examined needs 31 seconds for a recording of 6.6 MB, so the 15 minutes are only reached if something is wrong. The camera cannot be told to stop, so after them the rest is received and thrown away, and nothing else is requested before it has ended.
+
+Before a recording is requested, the module checks that 100 MB stay free on the drive. It counts with the size from an earlier try, or that of the largest file of this camera so far, or 16 MB if there was none yet, and adds what is still coming from the other cameras. If there is not enough space, nothing is requested and nothing fails: the queue waits as for a full disk, looks every few seconds, and goes on by itself once there is enough. The result of the check is used for 30 seconds. Previews are not part of this, because they go to the temporary folder.
+
+If the folder is changed while a recording is coming, it is saved in the new one. If it is being written at that moment, the file stays in the old folder and the recording is requested again for the new one. If it was complete already, it stays in the old folder and is not shown as downloaded in the new one.
+
+#### No answer
+
+A reply does not say which recording it is. So a reply that comes very late could be taken for that of the next request, and be saved under a wrong name.
+
+1. A request has 20 seconds to be answered, and then another 60 in which nothing else is requested. If the reply comes in that time, it is thrown away and the queue goes on.
+2. After that, no file is requested on this connection any more (`stuck` in `src/download.h`). The app's own requests go on. Two things end this: the late reply, which is thrown away, or a new connection, on which it can no longer come.
+3. If something waits for the camera, the module makes the new connection: it presses Stop Play and, once the camera is in state 2, Play. For each camera it does so at most every 30 minutes, only in state 10, not while Stop Play is off because of a recording, and not within 10 seconds after a click on the camera.
+4. The recording that was not answered is requested again, three times in all, but after the others that wait. Otherwise it could stop them again and again. A preview keeps its place.
+
+A camera that the user opened is not closed after the last download, as before. If it does not connect again, Play is pressed again after 5 minutes, or 2 minutes after the last look if it was offline or asleep, until it is connected, or the user clicks on it or closes it.
 
 #### Damaged recordings
 
@@ -133,7 +153,7 @@ To open a camera for a download, it presses the app's own Play and Stop Play but
 - A camera has 90 seconds to connect. The app asks for the list of recordings right after the connection and then about every 90 seconds, and the module can ask for files only after such a list. So if the video is there, but no list, it waits up to 180 seconds.
 - **Connect** is not shown while the video of the camera is there, and cannot be pressed while the camera is on its way (states 6, 7 and 9). Until the list comes, the window says that it waits for it.
 
-For the layouts, five functions of the main window are redirected in memory. The file on disk is not changed for this. If the first bytes of any function are not the expected ones, the layouts stay off and the rest works.
+For the layouts, five functions of the main window are redirected in memory. The file on disk is not changed for this. If the first bytes of any function are not the expected ones, or the memory of any of them cannot be made writable, none is redirected: the layouts stay off and the rest works.
 
 | Address | Role |
 |---|---|
@@ -290,9 +310,11 @@ This applies to all downloads in the queue, not only to automatic ones. A camera
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
 | `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
 | `*.part`, `*.import`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
-| `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved |
+| `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved. It is written under another name first and then replaced, so it is never incomplete |
 
 The app runs as administrator, but the temporary folder and usually the folder of the recordings can be written to without these rights. The preview folder has a random name, and links in its place are not followed. In the folder of the recordings links are followed, because some people keep their videos on another drive that way.
+
+For a preview, the module uses the FFmpeg libraries that the app ships with. FFmpeg would choose the reader and the decoder by the content of the file. Here the file must begin with the box `ftyp`, only the reader for MP4 is used, and only the decoders `hevc` and `h264`, also while FFmpeg looks for the properties of the sound (`format_whitelist` and `codec_whitelist`). For another format the preview says that it does not show it.
 
 Videos and folders are opened through the Windows Explorer of the desktop, so that the player does not run as administrator. **Show in folder** starts `explorer.exe /select,"<path>"` in the same way, for videos in the folder of the recordings only. If that is not possible, or the path is longer than Explorer accepts (259 characters), they are not opened and the window shows where they are.
 
@@ -354,7 +376,7 @@ For a tag that begins with `v`, GitHub builds and tests the module and puts it i
 gh attestation verify libmiss.rec --repo mtosun07/XiaomiCameraViewerPatch
 ```
 
-`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera. No test sends anything to the cloud.
+`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera, and with stand-ins for the libraries of the app. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera. No test sends anything to the cloud.
 
 ## Camera profiles
 

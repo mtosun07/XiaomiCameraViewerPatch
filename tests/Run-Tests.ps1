@@ -13,7 +13,7 @@ $root = Split-Path $PSScriptRoot
 $QtDir = (Resolve-Path $QtDir).Path
 if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
 $WorkDir = (New-Item -ItemType Directory $WorkDir).FullName
-foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
+foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'video', 'renew') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
 
 & "$PSScriptRoot\check-texts.ps1"
 & "$PSScriptRoot\check-source.ps1"
@@ -28,7 +28,7 @@ $cmd = {
     param($name, $body)
     Set-Content "$WorkDir\$name\b.cmd" "@echo off`r`ncall `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul 2>nul`r`n$body" -Encoding Default
 }
-Set-Content "$WorkDir\core\a.rsp" "/nologo /W4 /O2 /MT /DT_NO_REPLY=250 /DT_IDLE=150 /DT_RETRY=100 /DT_SPACE=200 /DT_LATE=400 /DDL_TEST `"$root\src\download.c`" `"$root\tests\download_test.c`" /Fe:test.exe"
+Set-Content "$WorkDir\core\a.rsp" "/nologo /W4 /O2 /MT /DT_NO_REPLY=250 /DT_IDLE=150 /DT_RETRY=100 /DT_SPACE=200 /DT_LATE=400 /DT_FILE=1500 /DT_CHECKED=150 /DDL_TEST `"$root\src\download.c`" `"$root\tests\download_test.c`" /Fe:test.exe"
 & $cmd 'core' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\mp4\a.rsp" "$qt `"$root\src\mp4.cpp`" `"$root\tests\mp4_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`""
 & $cmd 'mp4' 'cl @a.rsp || exit /b 1'
@@ -42,6 +42,13 @@ Set-Content "$WorkDir\settings\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src
 & $cmd 'settings' "copy /y `"$root\src\settings\models.json`" models.json >nul || exit /b 1`r`ncl @a.rsp || exit /b 1"
 Set-Content "$WorkDir\panel\a.rsp" "$qt /DLOOK_MS=100 `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\src\text.cpp`" `"$root\src\settings_window.cpp`" `"$root\tests\settings_window_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'panel' "copy /y `"$root\src\settings\models.json`" models.json >nul || exit /b 1`r`nrc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @a.rsp || exit /b 1"
+# One stand-in under the five names of the FFmpeg libraries.
+Set-Content "$WorkDir\video\f.rsp" "/nologo /W3 /O2 /MD /LD `"$root\tests\fake_ffmpeg.c`" /Fe:avformat-58.dll"
+Set-Content "$WorkDir\video\a.rsp" "$qt `"$root\src\video.cpp`" `"$root\src\preview.cpp`" `"$root\tests\video_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
+& $cmd 'video' "cl @f.rsp || exit /b 1`r`nfor %%n in (avcodec-58 avutil-56 swresample-3 swscale-5) do copy /y avformat-58.dll %%n.dll >nul || exit /b 1`r`ncopy /y `"$root\src\lang\*.json`" . >nul || exit /b 1`r`ncl @a.rsp || exit /b 1"
+Set-Content "$WorkDir\renew\c.rsp" "/nologo /c /W4 /O2 /MD /DUNICODE /DT_NO_REPLY=200 /DT_IDLE=150 /DT_RETRY=50 /DT_SPACE=200 /DT_LATE=300 /DT_FILE=10000 /DT_CHECKED=1000 `"$root\src\download.c`""
+Set-Content "$WorkDir\renew\a.rsp" "$qt download.obj `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\text.cpp`" `"$root\src\video.cpp`" `"$root\src\preview.cpp`" `"$root\src\open_file.cpp`" `"$root\src\downloads.cpp`" `"$root\tests\renew_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib"
+& $cmd 'renew' "rc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @c.rsp || exit /b 1`r`ncl @a.rsp || exit /b 1"
 Set-Content "$WorkDir\app\f.rsp" "/nologo /W3 /O2 /MT /LD `"$root\tests\fake_camera.c`" /Fe:libmiss.dll /link /DEF:`"$root\tests\fake_camera.def`" /IMPLIB:fake.lib"
 Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" `"$root\tests\fake_shell.c`" `"$root\src\open_file.cpp`" /Fe:test.exe forward.lib ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
 & $cmd 'app' "cl @f.rsp || exit /b 1`r`nlib /nologo /MACHINE:X86 /DEF:`"$root\src\forward.def`" /OUT:forward.lib || exit /b 1`r`ncl @a.rsp || exit /b 1"
@@ -65,7 +72,7 @@ $run = {
     if (-not $p.WaitForExit(240000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
     [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
 }
-$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel'
+$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'video', 'renew'
 $results = @($groups | Where-Object { $_ -ne 'core' } | ForEach-Object -Parallel $run)
 $results += @($groups | Where-Object { $_ -eq 'core' } | ForEach-Object -Parallel $run)      # alone: its times are very short
 $results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }

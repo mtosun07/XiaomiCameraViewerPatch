@@ -60,13 +60,15 @@ Click **SD card recordings** in the title bar of the app, or in the user menu.
 - **Save anyway**, in the same menu, is for a recording that failed because it is damaged on the card, for example after a power failure. What the camera has of it is saved, and the file name ends in `-damaged`. Your player may show only a part of it, or nothing. Such a file is marked in the list and is left out of joined videos. This is never done automatically.
 - If downloads need your attention while the window is closed, the button in the title bar gets a red frame and a dot. Point at it to see why.
 - What you have downloaded stays in the list when the camera is offline or no longer in the app.
-- A small preview, without sound.
+- A small preview, without sound. It shows MP4 videos with HEVC or H.264, which is what the tested cameras send. Recordings of another kind can still be downloaded and played in your player if they are MP4 files.
 
 Good to know:
 
 - A camera sends its recordings only while it is connected. The app opens it in the main window for a download and closes it afterwards. A camera that you open yourself, there or with **Connect**, stays open.
 - **Delete** moves the downloaded file to the Recycle Bin. The add-on never deletes anything on the SD card, but the camera itself overwrites its oldest recordings when the card is full.
-- Speed depends on the camera. In a test, recordings of one minute took between 1 and 31 seconds.
+- Speed depends on the camera. In a test, recordings of one minute took between 1 and 31 seconds. A recording that is not complete after 15 minutes counts as failed.
+- 100 MB stay free on the drive. Downloads wait before they would need that space, and go on by themselves once there is more.
+- If a camera does not answer a request for a recording, its connection is renewed: the add-on stops the camera and plays it again. Otherwise a late answer could be saved as another recording. The video in the main window is away for a few seconds, and if you were watching a recording from the SD card there, it goes back to live. This happens only while something waits for the camera, at most every 30 minutes, and never while the app records the camera. Until then its downloads wait, and the window says so. A camera that you opened stays open.
 
 The recordings are saved to `Xiaomi Camera` in your Videos folder unless you choose another one.
 

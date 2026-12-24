@@ -27,7 +27,15 @@ void dl_cancel(unsigned id) { for (dl_job &j : queue) if (j.state == DL_QUEUED &
 static int paused; int dl_paused() { return paused; }
 static QVector<QPair<QByteArray, DWORD>> forgotten; static unsigned forgot_before;
 void dl_forget(const char *d, DWORD s, unsigned b) { forgotten << qMakePair(QByteArray(d), s); forgot_before = b; }
-void dl_move(unsigned id, const WCHAR *p) { paths[int(id) - 1] = QString::fromWCharArray(p); }
+static QVector<unsigned> ends;                                  /* these jobs end just before they get another target: their files are written to the old one */
+int dl_move(unsigned id, const WCHAR *p)
+{
+    dl_job &j = queue[int(id) - 1];
+    if (ends.contains(id)) { j.state = DL_DONE; QString old = paths[int(id) - 1]; if (j.keep) { j.error = DL_E_DAMAGED; old.insert(old.size() - 4, "-damaged"); } QDir().mkpath(QFileInfo(old).path()); QFile f(old); f.open(QIODevice::WriteOnly); }
+    if (j.state != DL_QUEUED && j.state != DL_ACTIVE) return 0;
+    paths[int(id) - 1] = QString::fromWCharArray(p);
+    return 1;
+}
 unsigned dl_add(const char *d, dl_clip c, const WCHAR *p, int first, int keep)
 {
     dl_job j = {}; j.id = unsigned(queue.size()) + 1; strcpy(j.did, d); j.clip = c; j.first = first; j.keep = keep;
@@ -109,6 +117,23 @@ static void queueing()
     CHECK(!l.inBatch(queue[0]) && l.inBatch(queue[1]));    /* ... and counts from there */
     l.refreshJobs(); CHECK(l.add(c, { 1790000060, 60 }) && l.inBatch(queue[1]) && l.inBatch(queue[2]));
     restart();
+}
+
+/* The folder is changed while a recording comes: it counts where its file really is. */
+static void folderChanged(const QString &dir)
+{
+    const DWORD h = 1790000000; cams = { camera("m1", L"Move") }; const dl_camera c = cams[0]; const auto clip = [&](int i) { return dl_clip{ h + DWORD(i) * 60, 60 }; }; const auto in = [](const QString &p) { return QDir::fromNativeSeparators(p); };
+    const QString one = dir + "/move1", two = dir + "/move2"; restart(); Library l; l.setFolder(one);
+    for (int i = 0; i < 4; i++) l.add(c, clip(i)); l.addDamaged(c, clip(4)); queue[0].state = queue[1].state = queue[4].state = DL_ACTIVE; const QStringList before = paths.toList();
+    ends = { 1, 5 }; l.setFolder(two); ends.clear();             /* the first and the damaged one end meanwhile, the second is still coming */
+    CHECK(paths[0] == before[0] && paths[4] == before[4]); for (int i : { 1, 2, 3 }) CHECK(in(paths[i]).startsWith(two + "/"));
+    for (int again = 0; again < 2; again++) { l.saved(c); l.refreshJobs(); CHECK(l.saved(c).isEmpty() && l.damaged(c).isEmpty() && !QFile::exists(l.path(c, clip(0))) && l.path(c, clip(0)).startsWith(two + "/")); }
+    touch(in(paths[1])); queue[1].state = DL_DONE; l.refreshJobs(); CHECK(l.saved(c) == QSet<DWORD>{ clip(1).start } && l.path(c, clip(1)) == in(paths[1]) && QFile::exists(in(paths[1])));
+    l.lookAgain(); CHECK(l.saved(c) == QSet<DWORD>{ clip(1).start });
+    { Library m; m.setFolder(one); CHECK(m.saved(c) == QSet<DWORD>({ clip(0).start, clip(4).start }) && m.damaged(c) == QSet<DWORD>{ clip(4).start }); m.setFolder(two); }
+    /* the folders of a camera are arranged in another way: the file that has just come is found in its place */
+    ends = { 3 }; l.setOneFolder(true); ends.clear(); l.refreshJobs(); CHECK(in(paths[2]).contains("/" + stamp(clip(2).start)) && l.saved(c).contains(clip(2).start) && l.path(c, clip(2)) == in(paths[2]) && QFile::exists(l.path(c, clip(2))));
+    CHECK(!in(paths[3]).contains("/" + stamp(clip(3).start)) && !l.saved(c).contains(clip(3).start)); l.setOneFolder(false); l.cancelAll(); restart();
 }
 
 static void keptQueue(const QString &dir)
@@ -941,7 +966,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     hours();                                                    /* first: the C library keeps the difference of the summer time that it has found before */
-    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); damagedOnes(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); joinsAlone(dir); exports(dir); troubles(dir);
+    names(dir); savedFiles(dir); queueing(); folderChanged(dir); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); damagedOnes(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); joinsAlone(dir); exports(dir); troubles(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

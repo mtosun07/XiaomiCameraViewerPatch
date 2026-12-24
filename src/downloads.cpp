@@ -1042,7 +1042,7 @@ private:
                 const bool here = g_library->saved(c).contains(r.clip.start);
                 if (here || coming(r)) m_preview->offer(nullptr, here); else m_preview->offer([this, c, r] { keep(c, r.clip); }, false);
             } else if (this_one && (j.state == DL_QUEUED || j.state == DL_ACTIVE)) {
-                text = j.state == DL_ACTIVE ? T("Loading the preview: %1").arg(progress(j)) : c.connected ? T("Waiting: the camera sends one recording at a time.") : T("Connecting...");
+                text = j.state == DL_ACTIVE ? T("Loading the preview: %1").arg(progress(j)) : c.stuck ? noAnswer(c) : c.connected ? T("Waiting: the camera sends one recording at a time.") : T("Connecting...");
                 button = T("Cancel");
                 action = [this] { m_play = false; g_library->cancelPreview(); refresh(); };
             } else if (r.did == m_did && m_inVideo.contains(r.clip.start)) text = T("Part of a joined video. A double click opens it.");
@@ -1137,12 +1137,14 @@ private:
         case DL_E_INCOMPLETE: return T("Failed: the transfer was interrupted");
         case DL_E_DAMAGED:    return T("Failed: the recording is damaged on the card");
         case DL_E_TOO_LARGE:  return T("Failed: the recording is too large");
+        case DL_E_TOO_SLOW:   return T("Failed: the transfer took too long");
         default:              return T("Failed: the file could not be written (%1)").arg(reason(int(j.os_error)));
         }
     }
 
     static QString failedLine(const dl_job &last, const QString &camera, int n = 1) { return QString("%1, %2 - %3").arg(camera, at(last.clip.start).toString("yyyy-MM-dd HH:mm:ss"), failure(last)) + (n > 1 ? "  -  " + T("%1 failed").arg(n) : QString()); }
     static QString badFolder(const QString &folder) { return T("The folder cannot be used: %1").arg(QDir::toNativeSeparators(folder)); }
+    static QString noAnswer(const dl_camera &c) { return T("The camera did not answer. It is connected again, but at most every 30 minutes: %1").arg(Library::cameraName(c)); }
     static QString paused(int why) { return why == 2 ? T("The folder cannot be reached. The downloads go on by themselves once it is back.") : T("The disk is full. The downloads go on by themselves once there is space."); }
     static QString notJoined(int error) { return T("A joined video could not be written and is tried again: %1").arg(reason(error)); }
     static QString notWritten(int error) { return T("A joined video could not be written: %1").arg(reason(error)); }
@@ -1219,7 +1221,9 @@ private:
             lines << l;
         }
         if (!dl_paused()) for (const dl_camera &k : cameras())
-            if (!k.connected && left.contains(k.did)) lines << T("Waiting for the connection: %1").arg(Library::cameraName(k));
+            if (!left.contains(k.did)) continue;
+            else if (!k.connected) lines << T("Waiting for the connection: %1").arg(Library::cameraName(k));
+            else if (k.stuck) lines << noAnswer(k);
         if (join.percent >= 0) lines << T("Joining: %1").arg(QString("%1, %2 - %3  -  %4%").arg(m_names.value(join.did), at(join.first).toString("yyyy-MM-dd HH:mm"), at(join.last).toString(at(join.first).date() == at(join.last).date() ? "HH:mm" : "yyyy-MM-dd HH:mm")).arg(join.percent));
         if (join.waiting) lines << T("Videos to be joined once their clips are here: %1").arg(join.waiting);
         const Library::ExportState &written = g_library->exportState();

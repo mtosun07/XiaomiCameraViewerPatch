@@ -10,6 +10,7 @@ static const int LINGER_SECONDS = 60;                           /* time for a ne
 static const int RETRY_SECONDS = 30 * 60;                       /* between two automatic openings of a camera */
 static const int QUEUE_SECONDS = 5 * 60;                        /* the same while clips of it wait, and it did connect last time */
 static const int TOUCH_SECONDS = 10;                            /* a connection that ends this soon after a click was stopped by the user */
+static const int RENEW_SECONDS = 30 * 60;                       /* between two new connections, because the video stops for a moment */
 static const int OFFLINE_SECONDS = 2 * 60;                      /* the same for one that was offline or asleep */
 
 /* ---- the camera cells of the app ---- */
@@ -70,7 +71,7 @@ bool Connector::fail(Item &i, Reason r)
 {
     i.state = Failed;
     i.reason = i.failed = r;
-    i.ours = false;
+    i.ours = i.renewing = false;
     m_version++;
     return false;
 }
@@ -131,10 +132,30 @@ void Connector::close(const QByteArray &did)
     if (stop) stop->click();
 }
 
+/* The camera did not answer a request for a recording. The answer can still come, and would be taken for that of the next one, but
+ * not after the connection has ended. So the camera is stopped, and played again by step(). */
+void Connector::renew(const QByteArray &did, const QWidget *cell, const QDateTime &now)
+{
+    Item &i = m_items[did];
+    const auto lately = [&now](const QDateTime &t) { return t.isValid() && t.secsTo(now) <= TOUCH_SECONDS; };
+    if (i.renewed.isValid() && i.renewed.secsTo(now) < RENEW_SECONDS) return;
+    if (!cell || cell_state(cell) != CellPlaying || lately(i.touched) || lately(i.tried)) return;      /* the user is doing something with it */
+    const QAbstractButton *end = cell->findChild<QAbstractButton *>("record_btn_off_"), *stop = cell->findChild<QAbstractButton *>("stop_play_btn_");
+    if ((end && !end->isHidden()) || !stop || !stop->isEnabled()) return;       /* it records: that comes first */
+    i.renewed = i.since = i.tried = now;
+    i.renewing = true;
+    i.owed = !i.ours;
+    i.pressed = false;
+    i.state = Opening;
+    i.reason = NoReason;
+    m_version++;
+    close(did);
+}
+
 void Connector::started(const QByteArray &did, const QDateTime &now)
 {
     Item &i = m_items[did];
-    i.ours = i.left = false;
+    i.ours = i.left = i.owed = false;
     i.tried = now;
     if (i.state == Failed) { i.state = Idle; i.reason = NoReason; m_version++; }
 }
@@ -142,7 +163,7 @@ void Connector::started(const QByteArray &did, const QDateTime &now)
 void Connector::stopped(const QByteArray &did, const QDateTime &now)
 {
     Item &i = m_items[did];
-    i.ours = false;
+    i.ours = i.renewing = i.owed = false;
     i.left = true;
     i.touched = i.tried = now;                                  /* the connection ends a little later, see step() */
     if (i.state == Opening) { i.state = Idle; i.reason = NoReason; m_version++; }
@@ -153,7 +174,7 @@ void Connector::touched(QWidget *w, const QDateTime &now)
     while (w && !isCell(w)) w = w->parentWidget();
     if (!w || !camera(w)) return;
     Item &i = m_items[at<QString>(camera(w), 0x2C).toUtf8()];
-    i.ours = false;
+    i.ours = i.owed = false;
     i.touched = now;
     if (i.state == Opening) i.left = true;                      /* unless it does connect */
 }
@@ -171,7 +192,8 @@ void Connector::step(const QDateTime &now)
     for (const dl_camera &c : m_library->cameras()) {
         const QByteArray did = c.did;
         Item &seen = m_items[did];
-        if (c.connected) { seen.on = true; seen.left = false; seen.failed = NoReason; }
+        const bool there = c.connected && !(seen.renewing && c.stuck);      /* not the connection that is being ended */
+        if (there) { seen.on = true; seen.left = seen.renewing = seen.owed = false; seen.failed = NoReason; }
         else if (seen.on) {
             seen.on = false;
             if (seen.touched.isValid() && seen.touched.secsTo(now) <= TOUCH_SECONDS) { seen.left = true; seen.tried = now; }
@@ -181,14 +203,14 @@ void Connector::step(const QDateTime &now)
         if (seen.cell != shown) { seen.cell = shown; m_version++; }     /* the window shows it */
         const Item last = seen;
         const bool waiting = busy.contains(did) && !last.left;
-        if (!c.connected && (waiting || m_library->autoDue(did, now))) {
+        if (!there && (waiting || last.owed || m_library->autoDue(did, now))) {
             const int pause = last.reason == Offline || last.reason == Asleep ? OFFLINE_SECONDS
-                              : waiting && last.state == Idle ? QUEUE_SECONDS : RETRY_SECONDS;
-            if (!last.tried.isValid() || last.tried.secsTo(now) >= pause) open(did, now);
+                              : last.owed || (waiting && last.state == Idle) ? QUEUE_SECONDS : RETRY_SECONDS;
+            if (!last.tried.isValid() || last.tried.secsTo(now) >= pause) open(did, now, last.owed);
         }
-        if (!c.connected && last.state == Opening && !last.pressed) press(did, now);
+        if (!there && last.state == Opening && !last.pressed) press(did, now);
         Item &i = m_items[did];
-        if (c.connected && i.state != Idle) { i.state = Idle; i.reason = NoReason; i.since = now; m_version++; }
+        if (there && i.state != Idle) { i.state = Idle; i.reason = NoReason; i.since = now; m_version++; }
         else if (i.state == Opening && i.since.secsTo(now) >= (shown == CellPlaying ? LIST_SECONDS : OPEN_SECONDS)) {
             const bool ours = i.ours && i.pressed;
             fail(i, NoAnswer);
@@ -199,9 +221,10 @@ void Connector::step(const QDateTime &now)
             if (i.since.secsTo(now) >= OPEN_SECONDS + LATE_SECONDS) i.ours = false;
             else if (state == CellConnecting || state == CellWaiting || state == CellPlaying) close(did);
         } else if (i.state == Idle && i.ours) {
-            if (!c.connected) i.ours = false;                   /* stopped by the user or by the app */
+            if (!there) i.ours = false;                         /* stopped by the user or by the app */
             else if (busy.contains(did)) i.since = now;
             else if (i.since.secsTo(now) >= LINGER_SECONDS) { i.ours = false; close(did); }
         }
+        if (there && c.stuck && busy.contains(did)) renew(did, cell, now);
     }
 }

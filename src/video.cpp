@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <cstddef>
 
 /* The beginnings of the FFmpeg 4 structures (32-bit), up to the last field that is used here.
@@ -23,9 +24,14 @@ struct Frame {
 };
 static_assert(offsetof(Stream, start) == 24 && offsetof(Stream, parameters) == 176 && offsetof(Packet, stream) == 32 && offsetof(Frame, pts) == 104, "layout");
 enum { VideoType = 0, Backward = 1, Again = -11, Bgra = 28, Bilinear = 2 };
+static const char READER[] = "mov,mp4,m4a,3gp,3g2,mj2", DECODERS[] = "hevc,h264";
 
 struct Libraries {
     int (__cdecl *open)(Format **, const char *, void *, void **);
+    void *(__cdecl *reader)(const char *);
+    int (__cdecl *setOption)(void **, const char *, const char *, int);
+    void (__cdecl *freeOptions)(void **);
+    const char *(__cdecl *codecName)(int);
     int (__cdecl *info)(Format *, void **);
     int (__cdecl *best)(Format *, int, int, int, void **, int);
     int (__cdecl *read)(Format *, Packet *);
@@ -57,6 +63,10 @@ struct Libraries {
         get(version, format, "avformat_version");
         ok = ok && version() >> 16 == 58;
         get(open, format, "avformat_open_input");
+        get(reader, format, "av_find_input_format");
+        get(setOption, util, "av_dict_set");
+        get(freeOptions, util, "av_dict_free");
+        get(codecName, codec, "avcodec_get_name");
         get(info, format, "avformat_find_stream_info");
         get(best, format, "av_find_best_stream");
         get(read, format, "av_read_frame");
@@ -112,18 +122,37 @@ void Video::close()
     m_scaler = nullptr;
 }
 
+/* The box that every recording begins with. */
+static bool isMp4(const QString &path, bool *readable)
+{
+    QFile f(path);
+    *readable = f.open(QIODevice::ReadOnly);
+    return *readable && f.read(8).mid(4) == "ftyp";
+}
+
+/* The app runs as administrator, and a file can come from anywhere. So neither the reader nor the decoder is chosen by its
+ * content: FFmpeg has some for very many formats, and also tries the decoders of the sound to find out about it. */
 bool Video::open(const QString &path)
 {
-    void *decoder = nullptr;
+    void *decoder = nullptr, *options = nullptr;
+    bool readable;
     close();
-    m_end = false;
+    m_end = m_foreign = false;
     m_skip = m_last = -1;
-    if (!ff().ok || ff().open(&m_format, QDir::toNativeSeparators(path).toUtf8(), nullptr, nullptr) < 0) return false;
-    if (ff().info(m_format, nullptr) < 0) return false;
-    m_stream = ff().best(m_format, VideoType, -1, -1, &decoder, 0);
-    if (m_stream < 0 || !decoder) return false;
+    if (!ff().ok) return false;
+    void *const reader = ff().reader("mp4");
+    if (!isMp4(path, &readable)) { m_foreign = readable; return false; }
+    if (!reader) return false;
+    const bool set = ff().setOption(&options, "format_whitelist", READER, 0) >= 0 && ff().setOption(&options, "codec_whitelist", DECODERS, 0) >= 0;
+    const int opened = set ? ff().open(&m_format, QDir::toNativeSeparators(path).toUtf8(), reader, &options) : -1;
+    ff().freeOptions(&options);
+    if (opened < 0 || ff().info(m_format, nullptr) < 0) return false;
+    m_stream = ff().best(m_format, VideoType, -1, -1, nullptr, 0);
+    if (m_stream < 0) return false;
     const Stream *s = m_format->streams[m_stream];
     if (s->index != m_stream || s->den <= 0 || s->num <= 0 || !s->parameters || s->parameters[0] != VideoType) return false;
+    m_foreign = !QByteArray(DECODERS).split(',').contains(ff().codecName(s->parameters[1]));
+    if (m_foreign || ff().best(m_format, VideoType, m_stream, -1, &decoder, 0) != m_stream || !decoder) return false;
     m_num = s->num;
     m_den = s->den;
     m_first = s->start > 0 ? s->start : 0;

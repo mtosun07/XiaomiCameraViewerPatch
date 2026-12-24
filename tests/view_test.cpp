@@ -39,6 +39,24 @@ QString T(const char *s) { return QString::fromUtf8(s); }
 bool cell_id_of(const QWidget *w) { return w->inherits("MiCameraWidget"); }
 QString cell_id(const QWidget *w) { return static_cast<const FakeCell *>(w)->cam.did; }
 
+/* VirtualProtect of this program, which can fail. */
+static int protect_fails = -1;                                  /* that many calls for a page of the app work before one fails */
+static BOOL (WINAPI *real_protect)(void *, SIZE_T, DWORD, DWORD *);
+static BOOL WINAPI fake_protect(void *p, SIZE_T n, DWORD how, DWORD *old)
+{
+    if (how == PAGE_EXECUTE_READWRITE && protect_fails >= 0 && protect_fails-- == 0) { SetLastError(ERROR_INVALID_ADDRESS); return FALSE; }
+    return real_protect(p, n, how, old);
+}
+static bool replace_protect()
+{
+    BYTE *exe = reinterpret_cast<BYTE *>(GetModuleHandleW(nullptr)); const IMAGE_NT_HEADERS *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(exe + reinterpret_cast<IMAGE_DOS_HEADER *>(exe)->e_lfanew);
+    const IMAGE_IMPORT_DESCRIPTOR *d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(exe + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    void *const real = reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "VirtualProtect")); real_protect = reinterpret_cast<BOOL (WINAPI *)(void *, SIZE_T, DWORD, DWORD *)>(real);
+    for (; d->Name; d++) for (void **f = reinterpret_cast<void **>(exe + d->FirstThunk); *f; f++) if (*f == real) { DWORD old; if (!real_protect(f, sizeof *f, PAGE_READWRITE, &old)) return false; *f = reinterpret_cast<void *>(fake_protect); return true; }
+    return false;
+}
+static DWORD protection(DWORD address) { MEMORY_BASIC_INFORMATION m; return VirtualQuery(base() + address, &m, sizeof m) ? m.Protect : 0; }
+
 /* ---- the test ---- */
 
 class Filter : public QObject { public: int kept = 0; bool eventFilter(QObject *o, QEvent *e) override { const bool k = view_event(o, e); kept += k; return k; } };
@@ -164,7 +182,15 @@ int main(int argc, char **argv)
     if (fails) { printf("%d checks, %d failed\n", checks, fails); return 1; }
     { BYTE was[16]; memcpy(was, base() + 0x45FF00, 16); CHECK(!view_start() && !memcmp(was, base() + 0x45FF00, 16)); }  /* one byte differs */
     base()[0x45C770 + 4] = 0xFF;
-    CHECK(view_start());
+    /* one of the functions cannot be changed: all of them stay as they are */
+    {
+        const DWORD functions[] = { 0x45FF00, 0x460450, 0x45C830, 0x45C770, 0x45C8C0 }; BYTE was[5][16]; DWORD old;
+        for (int i = 0; i < 5; i++) { memcpy(was[i], base() + functions[i], 16); CHECK(VirtualProtect(base() + functions[i], 16, PAGE_EXECUTE_READ, &old)); }
+        const auto same = [&] { for (int i = 0; i < 5; i++) if (memcmp(was[i], base() + functions[i], 16) || protection(functions[i]) != PAGE_EXECUTE_READ) return false; return true; };
+        CHECK(replace_protect());
+        for (int n = 0; n < 5; n++) { protect_fails = n; CHECK(!view_start() && protect_fails == -1 && same()); }
+        CHECK(view_start()); for (DWORD f : functions) CHECK(base()[f] == 0xE9 && protection(f) == PAGE_EXECUTE_READ);
+    }
 
     Filter filter; application.installEventFilter(&filter);
     QWidget window; window.resize(1300, 800);
@@ -262,6 +288,12 @@ int main(int argc, char **argv)
     mouse(c[0], QEvent::MouseButtonRelease, title(c[2]));
     CHECK(order(u->all) == "cbadefg" && order(u->room) == "cbadefg" && order(u->shown) == "cbadefg" && c[2]->geometry() == first && !frame()->isVisible() && filter.kept == 2 && !QApplication::overrideCursor());
     CHECK(file() == "c,b,a,d,e,f,g,z");
+    /* the new order cannot be stored: the old one is still there as a whole */
+    {
+        const HANDLE h = CreateFileW(L"DevicesSort.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); CHECK(h != INVALID_HANDLE_VALUE);
+        move(c[2], title(c[0])); CHECK(order(u->all) == "abcdefg" && file() == "c,b,a,d,e,f,g,z" && QDir().entryList(QStringList("DevicesSort*"), QDir::Files) == QStringList("DevicesSort.txt"));
+        CloseHandle(h); move(c[0], title(c[2])); CHECK(order(u->all) == "cbadefg" && file() == "c,b,a,d,e,f,g,z" && QDir().entryList(QStringList("DevicesSort*"), QDir::Files).size() == 1);
+    }
     { QPoint p = c[0]->mapToGlobal(QPoint(20, 60)); mouse(c[0], QEvent::MouseButtonPress, p); mouse(c[0], QEvent::MouseMove, title(c[1])); mouse(c[0], QEvent::MouseButtonRelease, title(c[1])); CHECK(order(u->all) == "cbadefg"); }  /* the picture has its own uses */
     move(c[0], title(c[1]), false); { QKeyEvent k(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier); QCoreApplication::sendEvent(&window, &k); } mouse(c[0], QEvent::MouseButtonRelease, title(c[1])); CHECK(order(u->all) == "cbadefg" && !frame()->isVisible());
     { QWidget popup(c[0], Qt::Popup); popup.setGeometry(QRect(c[0]->mapToGlobal(QPoint(0, -40)), QSize(100, 80))); popup.show();     /* a menu of a camera is not its title */

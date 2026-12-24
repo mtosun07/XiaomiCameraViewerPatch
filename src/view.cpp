@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QSaveFile>
 #include <QTimer>
 #include <QToolButton>
 #include <cstring>
@@ -153,13 +154,16 @@ bool view_start()
     g_box = reinterpret_cast<void (__fastcall *)(QWidget *, void *, int, bool)>(base + 0x4900D0);
     g_fill = reinterpret_cast<void (__fastcall *)(Ui, void *)>(base + 0x45FC30);
     g_active = settings().value("view/layout").toString();
-    for (const Patch &p : patches) {
-        if (!VirtualProtect(base + p.address, size_t(p.size), PAGE_EXECUTE_READWRITE, &old)) return false;
-        jump(base + p.address, p.ours);
-        VirtualProtect(base + p.address, size_t(p.size), old, &old);
-        FlushInstructionCache(GetCurrentProcess(), base + p.address, size_t(p.size));
-    }
-    return true;
+    const int n = int(sizeof patches / sizeof *patches);
+    DWORD before[n];
+    int open = 0;                                               /* all of them can be written to, or none is changed */
+    while (open < n && VirtualProtect(base + patches[open].address, size_t(patches[open].size), PAGE_EXECUTE_READWRITE, &before[open])) open++;
+    const bool ok = open == n;
+    if (ok) for (const Patch &p : patches) jump(base + p.address, p.ours);
+    while (open--) VirtualProtect(base + patches[open].address, size_t(patches[open].size), before[open], &old);     /* backwards: some are on the same page */
+    if (ok) FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    else VirtualFree(spare, 0, MEM_RELEASE);
+    return ok;
 }
 
 QStringList view_room()
@@ -327,12 +331,13 @@ static void storeOrder()
 {
     QStringList ids;
     for (QWidget *w : all(g_ui)) ids << cell_id(w);
-    QFile f("DevicesSort.txt");
-    if (f.open(QIODevice::ReadOnly)) {
-        for (const QString &id : QString::fromUtf8(f.readAll()).split(',', QString::SkipEmptyParts)) if (!ids.contains(id)) ids << id;
-        f.close();
+    const QString name = "DevicesSort.txt";
+    {
+        QFile before(name);
+        if (before.open(QIODevice::ReadOnly)) for (const QString &id : QString::fromUtf8(before.readAll()).split(',', QString::SkipEmptyParts)) if (!ids.contains(id)) ids << id;
     }
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(ids.join(',').toUtf8());
+    QSaveFile f(name);                                          /* the old order stays until the new one is complete */
+    if (f.open(QIODevice::WriteOnly)) { f.write(ids.join(',').toUtf8()); f.commit(); }
 }
 
 /* Two cameras change places. On an empty place, the camera goes behind the last one. */

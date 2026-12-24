@@ -34,7 +34,7 @@ unsigned dl_jobs(dl_job *, unsigned) { return 0; }
 int dl_paused() { return 0; }
 void dl_cancel(unsigned) {}
 void dl_forget(const char *, DWORD, unsigned) {}
-void dl_move(unsigned, const WCHAR *) {}
+int dl_move(unsigned, const WCHAR *) { return 1; }
 unsigned dl_add(const char *, dl_clip, const WCHAR *, int, int) { return 0; }
 
 static BYTE cover[0x200000];

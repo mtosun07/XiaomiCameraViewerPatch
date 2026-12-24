@@ -21,12 +21,12 @@ static int full;
 int dl_paused() { return full; }
 void dl_cancel(unsigned) {}
 void dl_forget(const char *, DWORD, unsigned) {}
-void dl_move(unsigned, const WCHAR *) {}
+int dl_move(unsigned, const WCHAR *) { return 1; }
 unsigned dl_add(const char *, dl_clip, const WCHAR *, int, int) { return 0; }
-static void connected(const char *did, bool on)
+static void connected(const char *did, bool on, bool stuck = false)
 {
-    for (dl_camera &c : cams) if (!strcmp(c.did, did)) { c.connected = on; return; }
-    dl_camera c = {}; strcpy(c.did, did); c.connected = on; cams << c;
+    for (dl_camera &c : cams) if (!strcmp(c.did, did)) { c.connected = on; c.stuck = stuck; return; }
+    dl_camera c = {}; strcpy(c.did, did); c.connected = on; c.stuck = stuck; cams << c;
 }
 static void job(const char *did, dl_state s) { dl_job j = {}; j.id = 1; strcpy(j.did, did); j.state = s; queue = { j }; }
 
@@ -263,6 +263,51 @@ static void opening()
     cams.clear();
 }
 
+/* A request was not answered: the camera gets a new connection, if something waits for it. */
+static void renewing()
+{
+    typedef Connector C; const QDateTime t(QDate(2026, 12, 8), QTime(12, 0)); cams.clear(); queue.clear(); full = 0;
+    Library l; l.setAuto(AutoOff, QTime(3, 0), false); l.setAutoOpen(false); C c(&l, nullptr);
+    /* the whole way: Stop Play once, then Play once, as soon as the app takes it */
+    const auto through = [&](FakeCell &f, const char *id, const QDateTime &n) {
+        const int stops = f.stops, plays = f.plays; f.slow = true; connected(id, true, true); job(id, DL_QUEUED); c.step(n); CHECK(f.stops == stops + 1 && f.plays == plays && c.state(id) == C::Opening && f.con.state == 8);
+        c.step(n.addSecs(2)); CHECK(f.stops == stops + 1 && f.plays == plays && c.state(id) == C::Opening); connected(id, false); c.step(n.addSecs(4)); CHECK(f.plays == plays);
+        f.con.state = 2; c.step(n.addSecs(6)); CHECK(f.plays == plays + 1); f.con.state = 7; c.step(n.addSecs(8)); f.con.state = 10; c.step(n.addSecs(10)); CHECK(c.state(id) == C::Opening);
+        connected(id, true); c.step(n.addSecs(12)); CHECK(f.stops == stops + 1 && f.plays == plays + 1 && c.state(id) == C::Idle && c.blocked().isEmpty());
+    };
+    /* played in the main window, or with "Connect": it stays open afterwards, whatever is downloaded */
+    { FakeCell v("n1", "n", 10), w("n2", "n", 2); v.show(); connected("n1", true); c.step(t); through(v, "n1", t.addSecs(100)); queue.clear(); for (int s = 120; s < 2000; s += 60) c.step(t.addSecs(s)); CHECK(v.stops == 1);
+      connected("n1", false); connected("n2", false); CHECK(c.open("n2", t, true)); w.con.state = 10; connected("n2", true); c.step(t.addSecs(2)); through(w, "n2", t.addSecs(100)); queue.clear(); for (int s = 120; s < 2000; s += 60) c.step(t.addSecs(s)); CHECK(w.stops == 1); cams.clear(); }
+    /* opened for a download: closed a minute after the last one, as before */
+    { FakeCell v("n3", "n", 2); connected("n3", false); job("n3", DL_QUEUED); c.step(t); CHECK(v.plays == 1); v.con.state = 10; connected("n3", true); c.step(t.addSecs(5)); through(v, "n3", t.addSecs(100)); c.step(t.addSecs(300)); CHECK(v.stops == 1);
+      queue.clear(); c.step(t.addSecs(359)); CHECK(v.stops == 1); c.step(t.addSecs(360)); CHECK(v.stops == 2); cams.clear(); }
+    /* once in half an hour for each camera; the wait does not close it */
+    { FakeCell v("n4", "n", 10), w("n5", "n", 10); v.show(); w.show(); connected("n4", true); connected("n5", true); c.step(t); through(v, "n4", t.addSecs(100)); connected("n4", true, true); bool idle = true; for (int s = 114; s < 1900; s += 2) { c.step(t.addSecs(s)); idle = idle && c.state("n4") == C::Idle; } CHECK(v.stops == 1 && idle);
+      through(w, "n5", t.addSecs(1000)); job("n4", DL_QUEUED); v.con.state = 10; c.step(t.addSecs(1900)); CHECK(v.stops == 2); cams.clear(); queue.clear(); }
+    /* the app does not stop it: given up for now, and the camera is as connected as before */
+    { FakeCell v("nc", "n", 10); v.show(); connected("nc", true); c.step(t); connected("nc", true, true); job("nc", DL_QUEUED); c.step(t.addSecs(20)); CHECK(v.stops == 1); v.con.state = 10; for (int s = 22; s < 230; s += 2) c.step(t.addSecs(s)); CHECK(c.state("nc") == C::Idle && v.stops == 1 && v.plays == 0); c.step(t.addSecs(1820)); CHECK(v.stops == 2); cams.clear(); queue.clear(); }
+    /* not while nothing waits for it, or nothing can be saved */
+    { FakeCell v("n6", "n", 10); v.show(); connected("n6", true, true); c.step(t); job("n6", DL_DONE); c.step(t.addSecs(2)); job("n6", DL_QUEUED); full = 1; c.step(t.addSecs(4)); CHECK(v.stops == 0); full = 0; c.step(t.addSecs(6)); CHECK(v.stops == 1); cams.clear(); queue.clear(); }
+    /* nor during a recording, right after a click of the user, or in another state */
+    { FakeCell v("n7", "n", 10); v.show(); connected("n7", true, true); job("n7", DL_QUEUED); v.setRecording(true); c.step(t); v.stop->setEnabled(true); c.step(t.addSecs(600)); CHECK(v.stops + v.ends == 0); v.setRecording(false); c.touched(v.end, t.addSecs(601)); c.step(t.addSecs(602)); c.step(t.addSecs(611)); CHECK(v.stops == 0);
+      v.con.state = 13; c.step(t.addSecs(620)); CHECK(v.stops == 0); v.con.state = 10; c.step(t.addSecs(622)); CHECK(v.stops == 1); cams.clear(); queue.clear(); }
+    /* it does not come back at once: the camera of the user is opened again later, also if nothing waits any more */
+    { FakeCell v("n8", "n", 10); v.show(); connected("n8", true); c.step(t); connected("n8", true, true); job("n8", DL_QUEUED); c.step(t.addSecs(20)); connected("n8", false); v.con.state = 2; c.step(t.addSecs(22)); CHECK(v.plays == 1); queue.clear();
+      v.con.state = 4; c.step(t.addSecs(112)); CHECK(c.state("n8") == C::Failed && v.plays == 1 && v.stops == 1); c.step(t.addSecs(319)); CHECK(v.plays == 1); c.step(t.addSecs(320)); CHECK(v.plays == 2);
+      v.con.state = 11; c.step(t.addSecs(410)); c.step(t.addSecs(620)); CHECK(c.reason("n8") == C::Offline); v.con.state = 2; c.step(t.addSecs(739)); CHECK(v.plays == 2); c.step(t.addSecs(740)); CHECK(v.plays == 3);
+      v.con.state = 10; connected("n8", true); c.step(t.addSecs(750)); c.step(t.addSecs(5000)); CHECK(v.stops == 1); connected("n8", false); v.con.state = 2; c.step(t.addSecs(5002)); c.step(t.addSecs(9000)); CHECK(v.plays == 3); cams.clear(); }
+    /* but not if the user does something else with it, or if it was only opened for a download */
+    for (int how = 0; how < 3; how++) { const QByteArray id = "n9" + QByteArray::number(how); FakeCell v(id, "n", how == 2 ? 2 : 10); v.show(); connected(id, how != 2); c.step(t); if (how == 2) { CHECK(c.open(id, t)); v.con.state = 10; connected(id, true); c.step(t.addSecs(2)); }
+      v.plays = 0; connected(id, true, true); job(id, DL_QUEUED); c.step(t.addSecs(20)); CHECK(v.stops == 1); connected(id, false); v.con.state = 2; if (how == 0) c.stopped(id, t.addSecs(21)); c.step(t.addSecs(22)); CHECK(v.plays == (how ? 1 : 0)); queue.clear();
+      v.con.state = 4; if (how == 1) c.touched(v.play, t.addSecs(30)); c.step(t.addSecs(130)); for (int s = 140; s < 9000; s += 60) c.step(t.addSecs(s)); CHECK(v.plays == (how ? 1 : 0)); cams.clear(); }
+    /* "Close all cameras" meanwhile: it stays closed, although downloads wait */
+    { AllCameras all(&c, nullptr); FakeCell v("na", "n", 10); v.show(); v.slow = true; connected("na", true); c.step(t); connected("na", true, true); job("na", DL_QUEUED); c.step(t.addSecs(20)); CHECK(v.con.state == 8); all.stopAll({ "na" }, t.addSecs(21)); v.con.state = 2; connected("na", false); c.step(t.addSecs(22)); all.step(t.addSecs(22));
+      for (int s = 24; s < 9000; s += 60) { c.step(t.addSecs(s)); all.step(t.addSecs(s)); } CHECK(v.plays == 0 && !all.busy()); }
+    /* "Open all cameras" meanwhile: played once, by whoever comes first */
+    { AllCameras all(&c, nullptr); FakeCell v("nb", "n", 10); v.show(); v.slow = true; cams.clear(); connected("nb", true); c.step(t); connected("nb", true, true); job("nb", DL_QUEUED); c.step(t.addSecs(20)); all.connectAll({ "nb" }, t.addSecs(21)); v.con.state = 2; connected("nb", false); all.step(t.addSecs(22)); c.step(t.addSecs(22)); CHECK(v.plays == 1); v.con.state = 10; connected("nb", true); all.step(t.addSecs(24)); c.step(t.addSecs(24)); CHECK(!all.busy() && all.text() == "1 connected" && v.plays == 1 && v.stops == 1); }
+    cams.clear(); queue.clear();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -351,6 +396,7 @@ int main(int argc, char **argv)
     FakeCell g("6", "Gamma", 2); connected("6", true); c.step(n.addSecs(1900)); c.touched(&g, n.addSecs(1901)); connected("6", false);
     c.step(n.addSecs(1902)); c.step(n.addSecs(3701)); CHECK(g.plays == 0); c.step(n.addSecs(3702)); CHECK(g.plays == 1);
     opening();
+    renewing();
     allCameras();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -37,7 +37,7 @@ protected:
         QElapsedTimer clock;
         qint64 time = 0, base = 0;                              /* clock 0 stands for that time of the video */
         bool one = true, running = false;                       /* one: show a picture although it is not playing */
-        if (!v.open(m_file)) { ended(false); return; }
+        if (!v.open(m_file)) { ended(false, v.foreign()); return; }
         for (;;) {
             {
                 QMutexLocker l(&s.lock);
@@ -82,13 +82,13 @@ protected:
     }
 
 private:
-    void ended(bool readable)
+    void ended(bool readable, bool foreign = false)
     {
         Preview *owner = m_owner;
         const std::shared_ptr<Shared> shared = m_shared;
         QMetaObject::invokeMethod(qApp, [=] {
             { QMutexLocker k(&shared->lock); if (shared->stop) return; }
-            owner->ended(readable);
+            owner->ended(readable, foreign);
         }, Qt::QueuedConnection);
     }
     Preview *m_owner;
@@ -229,11 +229,11 @@ void Preview::draw()
     m_picture->setPixmap(p);
 }
 
-void Preview::ended(bool readable)
+void Preview::ended(bool readable, bool foreign)
 {
     if (!readable) {
         const QString file = m_file;
-        say(T("The video cannot be shown"));
+        say(foreign ? T("The preview only shows MP4 videos with HEVC or H.264") : T("The video cannot be shown"));
         m_file = file;                                          /* do not try again and again */
     }
     texts();

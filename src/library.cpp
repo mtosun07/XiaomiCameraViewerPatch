@@ -71,7 +71,10 @@ void Library::retarget(bool active)
     for (const dl_job &j : m_jobs) if ((j.state == DL_QUEUED || (active && j.state == DL_ACTIVE)) && by_id.contains(j.did)) { jobs << j; m_targets.remove(ClipKey(j.did, j.clip.start)); }
     std::sort(jobs.begin(), jobs.end(), [](const dl_job &a, const dl_job &b) { return a.id < b.id; });
     m_saved.clear();
-    for (const dl_job &j : jobs) dl_move(j.id, reinterpret_cast<const WCHAR *>(nativePath(target(by_id[j.did], j.clip)).utf16()));
+    QVector<ClipKey> late;
+    for (const dl_job &j : jobs) if (!dl_move(j.id, reinterpret_cast<const WCHAR *>(nativePath(target(by_id[j.did], j.clip)).utf16()))) late << ClipKey(j.did, j.clip.start);
+    /* These ended since the last look, which can be a while ago if the drive is slow. Their files are in the old place, wherever that is. */
+    for (const ClipKey &k : late) { m_targets.remove(k); m_saved.remove(k.first); }
 }
 
 QString Library::cameraName(const dl_camera &c)
