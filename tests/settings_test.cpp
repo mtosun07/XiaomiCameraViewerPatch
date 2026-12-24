@@ -68,7 +68,7 @@ static void definitions()
         return l.join(' ');
     };
     CHECK(m.size() == 3);
-    CHECK(text("chuangmi.camera.ipc019") == "card_recording:2.7,1=never,2=always,3=motion flip:2.2,0=0,180=180 hdr:2.5,bool low_light_colour:2.6,bool "
+    CHECK(text("chuangmi.camera.ipc019") == "card_recording:2.7,1=never,2=motion,3=always flip:2.2,0=0,180=180 hdr:2.5,bool low_light_colour:2.6,bool "
           "night_vision:2.3,0=auto,1=off,2=on power:2.1,bool time_stamp:2.4,bool tracking:2.8,bool,ro");
     CHECK(text("chuangmi.camera.026c02") == "card_free:4.3,0-134217728,ro card_recording:2.7,0=always,1=motion,2=never "
           "card_status:4.1,0=normal,1=missing,2=full,3=broken,4=formatting,5=ejected,6=repairing,7=ejecting,ro card_total:4.2,0-134217728,ro card_used:4.4,0-134217728,ro "

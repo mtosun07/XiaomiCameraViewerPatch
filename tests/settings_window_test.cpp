@@ -163,7 +163,7 @@ int main(int argc, char **argv)
     CHECK(said("applied").isEmpty() && said("error").isEmpty());
     QStringList hints; for (QLabel *l : w->findChildren<QLabel *>("hint")) if (l->isVisible()) hints << l->text(); CHECK(hints.contains("Son okuma: 2026-12-07 12:00"));
     CHECK(control<QCheckBox>("power")->isChecked() && control<QCheckBox>("power")->text() == U("A\xC3\xA7\xC4\xB1k") && !control<QCheckBox>("hdr")->isChecked() && control<QCheckBox>("hdr")->text() == U("Kapal\xC4\xB1") && control<QCheckBox>("hdr")->checkState() == Qt::Unchecked);
-    CHECK(control<QComboBox>("night_vision")->currentText() == "Otomatik" && control<QComboBox>("card_recording")->currentText() == U("S\xC3\xBCrekli") && control<QComboBox>("flip")->currentText() == U("0\xC2\xB0") && control<QComboBox>("flip")->count() == 2);
+    CHECK(control<QComboBox>("night_vision")->currentText() == "Otomatik" && control<QComboBox>("card_recording")->currentText() == U("Yaln\xC4\xB1zca hareket olunca") && control<QComboBox>("flip")->currentText() == U("0\xC2\xB0") && control<QComboBox>("flip")->count() == 2);
     CHECK(fixed("tracking") == U("Kapal\xC4\xB1") && note("tracking") == U("Buradan de\xC4\x9Fi\xC5\x9Ftirilemez") && !row("tracking")->findChild<QWidget *>("control") && !in("tracking", "cancel") && menu("tracking", false).isEmpty() && note("power").isEmpty() && !row("status_light") && !row("card_status"));
     { QStringList l; for (int i = 0; i < 3; i++) l << control<QComboBox>("card_recording")->itemText(i); CHECK(l == QStringList({ U("S\xC3\xBCrekli"), U("Yaln\xC4\xB1zca hareket olunca"), U("Kapal\xC4\xB1") })); }
     /* the camera itself is not taken for its live video */
@@ -188,7 +188,7 @@ int main(int argc, char **argv)
     step(6); CHECK(settings_news(&library, s, w).isEmpty()); look(); CHECK(said("applied") == U("Uyguland\xC4\xB1: Bah\xC3\xA7" "e <b> - Saat damgas\xC4\xB1: Kapal\xC4\xB1") && note("time_stamp") == "Okuma: 2026-12-07 12:10" && !card(0).contains("bekliyor") && settings_news(&library, s, w).isEmpty() && control<QCheckBox>("time_stamp")->isEnabled());
     control<QCheckBox>("time_stamp")->click(); settle(); CHECK(sent() == QStringList("11 2.4=true")); step(6);
     /* a list: the number is that of the model */
-    pick("night_vision", "on"); settle(); CHECK(sent() == QStringList("11 2.3=2")); step(6); pick(1); pick("night_vision", "on"); settle(); CHECK(sent() == QStringList("22 2.3=0")); step(6); pick("card_recording", "always"); settle(); CHECK(sent() == QStringList("22 2.7=0")); step(6);
+    pick("night_vision", "on"); settle(); CHECK(sent() == QStringList("11 2.3=2")); step(6); pick("card_recording", "always"); settle(); CHECK(sent() == QStringList("11 2.7=3")); step(6); pick("card_recording", "motion"); settle(); CHECK(sent() == QStringList("11 2.7=2")); step(6); pick(1); pick("night_vision", "on"); settle(); CHECK(sent() == QStringList("22 2.3=0")); step(6); pick("card_recording", "always"); settle(); CHECK(sent() == QStringList("22 2.7=0")); step(6);
 
     /* nor for ever: it is free again when the camera goes offline or does not come to a result, and then the last change counts */
     { QMutexLocker l(&cloud.lock); cloud.sent.clear(); } control<QCheckBox>("status_light")->click(); settle(); look(); CHECK(!control<QCheckBox>("status_light")->isEnabled()); b->con.state = 11; look(); CHECK(control<QCheckBox>("status_light")->isEnabled() && s->change("22", "status_light").state == CameraSettings::Sending); b->con.state = 10; look(); CHECK(!control<QCheckBox>("status_light")->isEnabled());

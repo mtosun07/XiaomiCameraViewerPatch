@@ -6,7 +6,7 @@
     "flip": { "id": "2.2", "type": "choice", "values": { "0": 0, "180": 180 } },
     "hdr": { "id": "2.5", "type": "bool" },
     "low_light_colour": { "id": "2.6", "type": "bool" },
-    "card_recording": { "id": "2.7", "type": "choice", "values": { "never": 1, "motion": 3, "always": 2 } },
+    "card_recording": { "id": "2.7", "type": "choice", "values": { "never": 1, "motion": 2, "always": 3 } },
     "tracking": { "id": "2.8", "type": "bool", "read_only": true }
   },
   "chuangmi.camera.026c02": {
