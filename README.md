@@ -64,7 +64,7 @@ Click **SD card recordings** in the title bar of the app, or in the user menu.
 
 Good to know:
 
-- A camera sends its recordings only while it is connected. The app opens it in the main window for a download and closes it afterwards.
+- A camera sends its recordings only while it is connected. The app opens it in the main window for a download and closes it afterwards. A camera that you open yourself, there or with **Connect**, stays open.
 - **Delete** moves the downloaded file to the Recycle Bin. The add-on never deletes anything on the SD card, but the camera itself overwrites its oldest recordings when the card is full.
 - Speed depends on the camera. In a test, recordings of one minute took between 1 and 31 seconds.
 

@@ -235,6 +235,34 @@ static void allCameras()
     }
 }
 
+/* Which cameras are closed again, and when Play is pressed. */
+static void opening()
+{
+    typedef Connector C; const QDateTime t(QDate(2026, 12, 6), QTime(12, 0)); cams.clear(); queue.clear(); full = 0;
+    Library l; l.setAuto(AutoOff, QTime(3, 0), false); l.setAutoOpen(false); C c(&l, nullptr);
+    /* the user has it opened: it stays, also after downloads */
+    { FakeCell v("o1", "n", 2); connected("o1", false); c.step(t); CHECK(c.open("o1", t, true) && v.plays == 1); v.con.state = 10; connected("o1", true); c.step(t.addSecs(5)); job("o1", DL_ACTIVE); c.step(t.addSecs(100)); queue.clear(); c.step(t.addSecs(200)); c.step(t.addSecs(2000)); CHECK(v.stops == 0);
+      /* stopped, and opened for a download later: closed again */
+      connected("o1", false); v.con.state = 2; c.step(t.addSecs(2100)); CHECK(c.open("o1", t.addSecs(3000)) && v.plays == 2); connected("o1", true); v.con.state = 10; c.step(t.addSecs(3005)); c.step(t.addSecs(3065)); CHECK(v.stops == 1); connected("o1", false); }
+    /* the same when it is on its way for a download already, and the other way round */
+    { FakeCell v("o2", "n", 2), w("o3", "n", 2); connected("o2", false); connected("o3", false); CHECK(c.open("o2", t) && c.open("o2", t.addSecs(1), true) && c.open("o3", t, true) && c.open("o3", t.addSecs(1)) && v.plays == 1 && w.plays == 1);
+      v.con.state = w.con.state = 10; connected("o2", true); connected("o3", true); c.step(t.addSecs(5)); c.step(t.addSecs(900)); CHECK(v.stops + w.stops == 0); connected("o2", false); connected("o3", false);
+      /* it does not connect in time: the app goes on trying */
+      v.con.state = 2; c.step(t.addSecs(1000)); CHECK(c.open("o2", t.addSecs(1000), true)); v.con.state = 7; c.step(t.addSecs(1090)); c.step(t.addSecs(1092)); CHECK(c.state("o2") == C::Failed && v.stops == 0); }
+    /* the app does not take a Play while it reads the properties or disconnects: pressed as soon as it does, once */
+    for (int early : { 1, 8 }) for (bool stay : { false, true }) { const QByteArray id = "o4" + QByteArray::number(early * 2 + stay); FakeCell v(id, "n", early); connected(id, false); CHECK(c.open(id, t, stay) && v.plays == 0 && c.state(id) == C::Opening); c.step(t.addSecs(2)); CHECK(v.plays == 0);
+      v.con.state = 2; c.step(t.addSecs(80)); CHECK(v.plays == 1); v.con.state = 2; c.step(t.addSecs(82)); CHECK(v.plays == 1); c.step(t.addSecs(169)); CHECK(c.state(id) == C::Opening);        /* the time for it begins then */
+      v.con.state = 10; connected(id, true); c.step(t.addSecs(169)); c.step(t.addSecs(400)); CHECK(v.stops == !stay); connected(id, false); }
+    /* what comes of that is another thing: asleep, played by the user meanwhile, or nothing at all */
+    { FakeCell v("o5", "n", 1), w("o6", "n", 1), x("o7", "n", 1); for (const char *id : { "o5", "o6", "o7" }) { connected(id, false); CHECK(c.open(id, t)); } v.con.state = 3; w.con.state = 7; c.step(t.addSecs(2)); CHECK(c.state("o5") == C::Failed && c.reason("o5") == C::Asleep && c.state("o6") == C::Opening && w.plays == 0);
+      w.con.state = 10; connected("o6", true); c.step(t.addSecs(4)); c.step(t.addSecs(300)); CHECK(w.stops == 0 && c.state("o7") == C::Failed && x.plays == 0 && x.stops == 0); connected("o6", false); }
+    /* its video is there, but not the list: more time */
+    { FakeCell v("o8", "n", 2); connected("o8", false); CHECK(c.open("o8", t)); v.con.state = 10; c.step(t.addSecs(90)); c.step(t.addSecs(179)); CHECK(c.state("o8") == C::Opening && v.stops == 0); c.step(t.addSecs(180)); CHECK(c.state("o8") == C::Failed && v.stops == 1); }
+    /* the window is told when a cell changes, and only then */
+    { FakeCell v("o9", "n", 2); v.show(); connected("o9", true); c.step(t.addSecs(9000)); int was = c.version(); c.step(t.addSecs(9002)); CHECK(c.version() == was); v.con.state = 10; c.step(t.addSecs(9004)); CHECK(c.version() != was); was = c.version(); c.step(t.addSecs(9006)); CHECK(c.version() == was); }
+    cams.clear();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -322,6 +350,7 @@ int main(int argc, char **argv)
     /* one that the user played and stopped again is left alone until the next turn */
     FakeCell g("6", "Gamma", 2); connected("6", true); c.step(n.addSecs(1900)); c.touched(&g, n.addSecs(1901)); connected("6", false);
     c.step(n.addSecs(1902)); c.step(n.addSecs(3701)); CHECK(g.plays == 0); c.step(n.addSecs(3702)); CHECK(g.plays == 1);
+    opening();
     allCameras();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

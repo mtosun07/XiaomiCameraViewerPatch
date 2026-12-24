@@ -4,6 +4,7 @@
 #include <QShowEvent>
 
 static const int OPEN_SECONDS = 90;                             /* the app itself tries several times */
+static const int LIST_SECONDS = 180;                            /* the same once its video is there: the app asks for the list about every 90 seconds */
 static const int LATE_SECONDS = 90;                             /* a camera that was given up can still connect: Stop Play is lost while the app waits for the cloud */
 static const int LINGER_SECONDS = 60;                           /* time for a new list, and for a next download */
 static const int RETRY_SECONDS = 30 * 60;                       /* between two automatic openings of a camera */
@@ -74,12 +75,21 @@ bool Connector::fail(Item &i, Reason r)
     return false;
 }
 
-bool Connector::open(const QByteArray &did, const QDateTime &now)
+bool Connector::open(const QByteArray &did, const QDateTime &now, bool stay)
 {
     Item &i = m_items[did];
     i.left = false;
+    if (stay) i.ours = false;
     if (i.state == Opening) return true;
     i.tried = i.since = now;
+    i.ours = !stay;
+    return press(did, now);
+}
+
+/* Presses Play, or waits for the moment when that is possible: step() calls it again until then. */
+bool Connector::press(const QByteArray &did, const QDateTime &now)
+{
+    Item &i = m_items[did];
     QWidget *cell = cell_find(did);
     QAbstractButton *play = cell ? cell_button(cell, "play_btn_") : nullptr;
     if (!play) return fail(i, NoAnswer);
@@ -88,13 +98,16 @@ bool Connector::open(const QByteArray &did, const QDateTime &now)
     case CellSleeping: return fail(i, Asleep);
     case CellPinWanted: return fail(i, NeedsPin);
     case CellStopped:
-    case CellPlayFailed: i.ours = true; break;
-    default:           i.ours = false;                           /* already on its way, by the user */
+    case CellPlayFailed: i.pressed = true; i.since = now; break;
+    case 0:
+    case CellReading:
+    case CellStopping: i.pressed = false; play = nullptr; break;    /* the app does not take a Play now */
+    default:           i.pressed = true; i.ours = false; play = nullptr;    /* already on its way, by the user */
     }
+    if (i.state != Opening) m_version++;
     i.state = Opening;
     i.reason = NoReason;
-    m_version++;
-    if (i.ours) play->click();
+    if (play) play->click();
     return true;
 }
 
@@ -163,6 +176,9 @@ void Connector::step(const QDateTime &now)
             seen.on = false;
             if (seen.touched.isValid() && seen.touched.secsTo(now) <= TOUCH_SECONDS) { seen.left = true; seen.tried = now; }
         }
+        const QWidget *cell = cell_find(did);
+        const int shown = cell ? cell_state(cell) : 0;
+        if (seen.cell != shown) { seen.cell = shown; m_version++; }     /* the window shows it */
         const Item last = seen;
         const bool waiting = busy.contains(did) && !last.left;
         if (!c.connected && (waiting || m_library->autoDue(did, now))) {
@@ -170,10 +186,11 @@ void Connector::step(const QDateTime &now)
                               : waiting && last.state == Idle ? QUEUE_SECONDS : RETRY_SECONDS;
             if (!last.tried.isValid() || last.tried.secsTo(now) >= pause) open(did, now);
         }
+        if (!c.connected && last.state == Opening && !last.pressed) press(did, now);
         Item &i = m_items[did];
         if (c.connected && i.state != Idle) { i.state = Idle; i.reason = NoReason; i.since = now; m_version++; }
-        else if (i.state == Opening && i.since.secsTo(now) >= OPEN_SECONDS) {
-            const bool ours = i.ours;
+        else if (i.state == Opening && i.since.secsTo(now) >= (shown == CellPlaying ? LIST_SECONDS : OPEN_SECONDS)) {
+            const bool ours = i.ours && i.pressed;
             fail(i, NoAnswer);
             if (ours) { close(did); i.ours = true; }
         } else if (i.state == Failed && i.ours) {

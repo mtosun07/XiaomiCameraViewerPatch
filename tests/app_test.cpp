@@ -272,7 +272,7 @@ int main(int argc, char **argv)
     void *dev4[3] = { const_cast<char *>("777"), nullptr, const_cast<char *>("some.model") }, *s4 = x_open(dev4, nullptr);
     CHECK(x_rdt_send(s4, &six, 4) == 0);
     const auto omega = [&] { int n = 0; QDirIterator i(dir + "/clips/Omega [some.model 777]", { "*.mp4" }, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) { i.next(); n++; } return n; };
-    CHECK(wait([&] { return omega() == 1; })); CHECK(x_close(s4) == 7);
+    CHECK(wait([&] { return omega() == 1; })); wait([] { return false; }, 2500); CHECK(x_close(s4) == 7);        /* the connection is looked at every 2 s */
     app_bytes = 0;
     void *s = call(client, dev); CHECK(s != nullptr);
     void *dev2[3] = { const_cast<char *>("987"), nullptr, const_cast<char *>("other.model") };
@@ -438,6 +438,9 @@ int main(int argc, char **argv)
         look(); CHECK(wait([&] { return unmarked(); }) && bar->text().startsWith("1 / 1") && error->isVisible() && error->text() == why);
         w->hide(); w->show(); CHECK(!error->isVisible()); w->hide(); CHECK(QFile::remove(target)); w->show(); views->setCurrentRow(6); CHECK(text(64, 3).isEmpty());
     }
+    /* a camera that the user connects with the button is not closed after a minute: looked at again at the end */
+    last.con.state = 2; cams->setCurrentRow(1); CHECK(connect_button->isVisible() && connect_button->isEnabled()); connect_button->click(); CHECK(last.plays == 2); last.con.state = 10;
+    void *s5 = x_open(dev4, nullptr); QElapsedTimer minute; CHECK(x_rdt_send(s5, &six, 4) == 0 && wait([&] { return !connect_button->isVisible() && views->count() == 7; })); minute.start(); cams->setCurrentRow(0); views->setCurrentRow(6);
     /* one that is damaged on the card is saved all the same if the user wants it, and only that one */
     {
         DWORD *cut = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_damaged")), *refuse = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_refused")); CHECK(cut && refuse); if (!cut || !refuse) return 1;
@@ -626,15 +629,21 @@ int main(int argc, char **argv)
     languages->show(); click(languages, turkish); QCoreApplication::processEvents();
     cams->setCurrentRow(3);
     CHECK(connect_button->isVisible() && connect_button->isEnabled() && cell.plays == 0);
+    /* it follows the main window: nothing to connect while the video is there, and nothing to press while it is on its way */
+    { cell.show(); cell.hide(); const auto card = [&] { return cams->item(3)->text().section('\n', 1); }; const int was = cell.con.state; const QString idle = card(); CHECK(idle == QString::fromUtf8("Ba\xC4\x9Fl\xC4\xB1 de\xC4\x9Fil"));
+      cell.con.state = 10; CHECK(wait([&] { return !connect_button->isVisible(); }) && card() == "Liste bekleniyor" && !error->isVisible()); w->grab().save(dir + "/window-list.png");
+      for (int state : { 6, 7, 9 }) { cell.con.state = 2; CHECK(wait([&] { return connect_button->isVisible() && connect_button->isEnabled() && card() == idle; })); cell.con.state = state; CHECK(wait([&] { return connect_button->isVisible() && !connect_button->isEnabled(); }) && card() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor...")); }
+      cell.con.state = was; CHECK(wait([&] { return connect_button->isEnabled() && card() == idle; })); }
     connect_button->click(); CHECK(cell.plays == 1 && !connect_button->isEnabled());
     QCoreApplication::processEvents(); w->grab().save(dir + "/window-connect.png");
     void *dev3[3] = { const_cast<char *>("555"), nullptr, const_cast<char *>("some.model") }, *s3 = x_open(dev3, nullptr);
     CHECK(x_rdt_send(s3, &six, 4) == 0 && wait([&] { return views->count() == 7 && !connect_button->isVisible(); }) && views->currentRow() == 2);
     wait([] { return false; }, 2200); CHECK(x_close(s3) == 7);           /* the state is looked at every 2 s */
     /* and by a download from its list */
-    CHECK(wait([&] { return connect_button->isVisible(); })); cell.con.state = 5;
+    CHECK(wait([&] { return connect_button->isVisible(); })); cell.con.state = 5; CHECK(wait([&] { return connect_button->isEnabled(); }));
     /* it wants its PIN code: that is trouble when a download waits for it. One that is offline is nothing unusual */
     connect_button->click(); CHECK(cell.plays == 1 && error->isVisible() && error->text().contains("PIN")); wait([] { return false; }, 2500); CHECK(unmarked());
+    cell.con.state = 10; CHECK(wait([&] { return !error->isVisible(); })); cell.con.state = 5; CHECK(wait([&] { return error->isVisible(); }));       /* the video is there after all */
     views->setCurrentRow(6); pick(rows->rowCount() - 1); go->click(); CHECK(cell.plays == 1 && wait([&] { return marked("Zeta<i>: Kamera PIN"); }) && !recordings->toolTip().contains("<i>")); cell.con.state = 11; CHECK(wait([&] { return unmarked(); }));
     cell.con.state = 2; connect_button->click();
     CHECK(cell.plays == 2 && !connect_button->isEnabled() && now->isVisible() && now->text().endsWith(": Zeta<i>"));
@@ -642,6 +651,7 @@ int main(int argc, char **argv)
     pick(0); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle")); play->click(); CHECK(play->isEnabled() && play->text() == QString::fromUtf8("\xC4\xB0ptal") && picture->text() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor..."));
     play->click(); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle"));
     wait([] { return false; }, 2500); CHECK(marked("Zeta<i>: Kamera PIN")); cell.con.state = 11; CHECK(wait([&] { return unmarked(); }));     /* still, until it is connected */ w->grab().save(dir + "/window-waiting.png");
+    wait([&] { return minute.elapsed() > 66000; }, 66000); CHECK(minute.elapsed() > 66000 && last.stops == 0 && x_close(s5) == 7);
     CHECK(x_close(s2) == 7 && x_close(s) == 7);
     QMetaObject::invokeMethod(&app, "aboutToQuit"); wait([] { return false; }, 100);
     { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); CHECK(q.open(QIODevice::ReadOnly)); const QByteArray left = q.readAll(); CHECK(left.startsWith("555 ") && left.count('\n') == 1); }

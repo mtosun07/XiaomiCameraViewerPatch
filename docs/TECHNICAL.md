@@ -128,6 +128,11 @@ The module runs inside the app's process and uses the Qt files that the app ship
 
 To open a camera for a download, it presses the app's own Play and Stop Play buttons in the main window. There are no connections to cameras besides the app's.
 
+- A camera that was opened for a download is closed 60 seconds after the last one. A camera that the user opened stays open, also if that was done with **Connect** in the window of the recordings.
+- In the states 1 (reads the properties) and 8 (disconnects) the app does not take a Play. The button is pressed as soon as the camera is in state 2 or 4.
+- A camera has 90 seconds to connect. The app asks for the list of recordings right after the connection and then about every 90 seconds, and the module can ask for files only after such a list. So if the video is there, but no list, it waits up to 180 seconds.
+- **Connect** is not shown while the video of the camera is there, and cannot be pressed while the camera is on its way (states 6, 7 and 9). Until the list comes, the window says that it waits for it.
+
 For the layouts, five functions of the main window are redirected in memory. The file on disk is not changed for this. If the first bytes of any function are not the expected ones, the layouts stay off and the rest works.
 
 | Address | Role |

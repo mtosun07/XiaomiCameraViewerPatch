@@ -146,6 +146,7 @@
     "Videos with another kind of name, which are left out: %1": "Adı farklı biçimde olduğu için dışarıda bırakılan video: %1",
     "Waiting": "Bekliyor",
     "Waiting for the connection: %1": "Bağlantı bekleniyor: %1",
+    "Waiting for the list": "Liste bekleniyor",
     "Waiting: the camera sends one recording at a time.": "Bekliyor: kamera aynı anda tek kayıt gönderebiliyor.",
     "access denied": "erişim engellendi",
     "the file is in use": "dosya kullanımda",

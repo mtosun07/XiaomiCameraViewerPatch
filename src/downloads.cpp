@@ -295,7 +295,7 @@ public:
         connect(m_mode, QOverload<int>::of(&QComboBox::activated), this, [this](int) { storeAuto(); });
         connect(m_time, &QTimeEdit::editingFinished, this, [this] { storeAuto(); });
         connect(m_older, &QCheckBox::clicked, this, [this] { storeAuto(); });
-        connect(m_connect, &QPushButton::clicked, this, [this] { g_connector->open(m_did, QDateTime::currentDateTime()); refresh(); });
+        connect(m_connect, &QPushButton::clicked, this, [this] { g_connector->open(m_did, QDateTime::currentDateTime(), true); refresh(); });
         connect(m_import, &QPushButton::clicked, this, [this] { importCard(); });
         connect(m_remove, &QPushButton::clicked, this, [this] { removeCamera(); });
         connect(m_autoOpen, &QCheckBox::clicked, this, [](bool on) { g_library->setAutoOpen(on); });
@@ -1087,6 +1087,10 @@ private:
         return j.id && (j.state == DL_DONE || j.state == DL_SKIPPED);
     }
 
+    /* What the main window shows of a camera. Its recordings can only be asked for a moment after its video is there. */
+    static int shownState(const QByteArray &did) { const QWidget *cell = cell_find(did); return cell ? cell_state(cell) : 0; }
+    static bool onItsWay(int state) { return state == CellAuthing || state == CellConnecting || state == CellWaiting; }
+
     static QString notOpened(Connector::Reason r)
     {
         switch (r) {
@@ -1246,10 +1250,11 @@ private:
         else if (import.failed) why = T("Recordings on the card that are damaged or could not be copied: %1").arg(import.failed);
         if (!why.isEmpty()) error += (error.isEmpty() ? "" : "\n") + why;
         const Connector::State state = c && !c->connected ? g_connector->state(m_did) : Connector::Idle;
-        if (state == Connector::Failed) error += (error.isEmpty() ? "" : "\n") + Library::cameraName(*c) + ": " + notOpened(g_connector->reason(m_did));
-        m_connect->setVisible(c && !c->connected && !past);
+        const int shown = shownState(m_did);
+        if (state == Connector::Failed && shown != CellPlaying) error += (error.isEmpty() ? "" : "\n") + Library::cameraName(*c) + ": " + notOpened(g_connector->reason(m_did));
+        m_connect->setVisible(c && !c->connected && !past && shown != CellPlaying);     /* there is nothing to connect while its video is there */
         m_remove->setVisible(past);
-        m_connect->setEnabled(state != Connector::Opening);
+        m_connect->setEnabled(state != Connector::Opening && !onItsWay(shown));
         m_error->setText(error);
         m_error->setVisible(!error.isEmpty());
         const QVector<dl_camera> cams = cameras();
@@ -1257,7 +1262,7 @@ private:
             const QByteArray did = m_camera->item(i)->data(Qt::UserRole).toByteArray();
             for (const dl_camera &k : cams) {
                 if (did != k.did) continue;
-                QString s = m_past.contains(did) ? T("No longer in the app") : k.connected ? T("%1 recordings").arg(k.clips) : g_connector->state(did) == Connector::Opening ? T("Connecting...") : T("Not connected");
+                QString s = m_past.contains(did) ? T("No longer in the app") : k.connected ? T("%1 recordings").arg(k.clips) : shownState(did) == CellPlaying ? T("Waiting for the list") : g_connector->state(did) == Connector::Opening || onItsWay(shownState(did)) ? T("Connecting...") : T("Not connected");
                 if (left.contains(did)) s += ", " + T("%1 left").arg(left[did]);
                 m_camera->item(i)->setText(Library::cameraName(k) + '\n' + s);
                 m_camera->item(i)->setToolTip("<p style='white-space:pre'>" + m_camera->item(i)->text().toHtmlEscaped() + "</p>");     /* a name is never taken for HTML */

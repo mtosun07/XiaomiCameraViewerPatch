@@ -25,7 +25,7 @@ public:
     enum Reason { NoReason, Offline, Asleep, NeedsPin, NoAnswer };
 
     Connector(Library *library, QObject *parent) : QObject(parent), m_library(library) {}
-    bool open(const QByteArray &did, const QDateTime &now);     /* false: reason() tells why */
+    bool open(const QByteArray &did, const QDateTime &now, bool stay = false);      /* false: reason() tells why. stay: the user wants it open, so it is not closed after a download */
     void needed(const QByteArray &did) { m_items[did].left = false; }   /* the user wants something from a camera that is playing */
     void started(const QByteArray &did, const QDateTime &now);  /* the user has it played: it is not closed after a download */
     void stopped(const QByteArray &did, const QDateTime &now);  /* the user has it stopped: it is not opened again for the queue */
@@ -42,12 +42,15 @@ private:
         Reason reason = NoReason;
         Reason failed = NoReason;                               /* the last one; stays during another try */
         bool ours = false;                                      /* opened here, so it is closed here too */
+        bool pressed = false;                                   /* while it is opened: Play, or it was on its way already */
+        int cell = 0;                                           /* its state at the last look */
         bool on = false;                                        /* connected at the last look */
         bool left = false;                                      /* stopped by the user: not opened again for the queue */
         QDateTime touched;
         QDateTime since;                                        /* of the state, or of the last download */
         QDateTime tried;
     };
+    bool press(const QByteArray &did, const QDateTime &now);
     void close(const QByteArray &did);
     bool fail(Item &i, Reason r);
 

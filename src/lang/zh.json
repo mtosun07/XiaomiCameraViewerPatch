@@ -146,6 +146,7 @@
     "Videos with another kind of name, which are left out: %1": "因名称格式不同而未包含的视频：%1 个",
     "Waiting": "等待中",
     "Waiting for the connection: %1": "等待连接：%1",
+    "Waiting for the list": "正在等待录像列表",
     "Waiting: the camera sends one recording at a time.": "等待中：摄像机一次只能发送一段录像。",
     "access denied": "拒绝访问",
     "the file is in use": "文件正在使用中",
