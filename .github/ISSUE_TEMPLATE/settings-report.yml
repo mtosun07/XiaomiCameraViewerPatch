@@ -1,0 +1,54 @@
+name: Camera settings report
+description: Tell us whether the settings of a camera mean the same as in the Mi Home app, or which settings a model without them has.
+title: "[Settings] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not post account names, device IDs, tokens, IP addresses or camera pictures.
+
+        How to compare: choose a value in the Mi Home app, then press **Read again** in the window **Camera settings** and note what it shows. Do this for every value of a setting with choices, such as night vision or recording to the SD card. Then change it in the window and look at it in the Mi Home app. Set everything back at the end.
+  - type: input
+    id: model
+    attributes:
+      label: Model ID
+      description: For example xiaomi.camera.c201. It is beside the name of the camera in the window with the settings.
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version of the camera
+      description: The Mi Home app shows it in the settings of the camera.
+  - type: input
+    id: version
+    attributes:
+      label: Patch version
+      description: From the release you downloaded, or the latest entry in CHANGELOG.md.
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - "All values that I compared are the same"
+        - "Some values are different"
+        - "The window says that there are no settings for this model"
+    validations:
+      required: true
+  - type: textarea
+    id: values
+    attributes:
+      label: Comparison
+      description: A line for each value. For a model without settings, fill in the first two columns only.
+      value: |
+        | Setting | Chosen in Mi Home | Shown by the patch |
+        |---|---|---|
+        | Night vision |  |  |
+        | Recording to the SD card |  |  |
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Settings that you did not compare, that the camera does not accept, or that are missing.

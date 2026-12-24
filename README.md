@@ -117,6 +117,8 @@ Click **All cameras** in the title bar and choose **Camera settings**, or choose
 
 Only the three models of the table [Tested with](#tested-with) have settings here. For others the window says that there are none.
 
+The meaning of the values comes from a public catalogue, which is not right for every model. If a setting does something else here than in the Mi Home app, or if you would like settings for another model, please [report it](../../issues/new?template=settings-report.yml).
+
 ## Untested models
 
 > [!IMPORTANT]
@@ -263,7 +265,7 @@ Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - Get the original app only from Xiaomi's official source.
 - Read the scripts before you run them. `-ExecutionPolicy Bypass` applies only to that one command and does not change your system settings.
 - The scripts make no network connections. The add-on has no network code of its own either. For camera settings it hands requests to the app's own function, which sends them to the Xiaomi cloud like the app's other requests. It connects to no other address.
-- The scripts and the add-on do not read or change your Xiaomi account, password or tokens. The app itself still connects to Xiaomi and to your cameras as usual.
+- The scripts and the add-on do not read or change your Xiaomi account, password or tokens. Only the account name in the title bar is read, to shorten it in a narrow window. It is neither stored nor sent. The app itself still connects to Xiaomi and to your cameras as usual.
 - Recordings are saved with the camera's device ID in the names of the files and folders. Rename a recording before you share it.
 - The add-on writes to the folder you choose with administrator rights, and follows links in it. Choose a folder that other Windows accounts cannot write to.
 - The app's `log.txt` can contain account and device IDs. Remove them before you share a log, for example in an issue.

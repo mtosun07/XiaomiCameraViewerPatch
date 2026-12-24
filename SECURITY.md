@@ -15,10 +15,10 @@ Problems in Xiaomi Camera Viewer itself, in its libraries or in Xiaomi's service
 ## What the add-on module can reach
 
 - It has no network code of its own. Requests for camera settings go through the app's own function to the Xiaomi cloud, and to no other address.
-- It only reads and writes settings that are listed in `src/settings/models.json`, with the values listed there. A setting is only written when you change it in the window for the settings, or have changed it there before while the camera was offline. It has no path for actions, such as formatting the SD card.
+- It only reads and writes settings that are listed in `src/settings/models.json`, with the values listed there. A setting is only written when you change it in the window for the settings, or have changed it there before while the camera was offline. It has no path for actions, such as formatting the SD card. Besides that, **Open all cameras** and **Record all** press the button **Continue** of the app for a camera that the app has paused, and the app then sends this camera the command to turn on.
 - What a camera sends is checked before it is saved. A recording can have up to 128 MB, or 32 MB if the camera does not say its size, and take up to 15 minutes. Only MP4 files whose parts are complete are saved, except for damaged ones that you ask for.
-- The preview opens files with the FFmpeg libraries of the app. It uses only their reader for MP4 and their decoders for HEVC and H.264, whatever a file contains.
-- It does not read the account, the password or the tokens. It runs in the process of the app, so Windows would not prevent it; the tests check that its source code has no reference to them.
+- The preview opens files with the FFmpeg libraries of the app. It uses only their reader for MP4 and their decoders for HEVC and H.264, whatever a file contains. This does not cover the parsers of FFmpeg: it may still use the one for the format of the sound.
+- It does not read the account, the password or the tokens, except for the account name that the title bar shows: it is read there to shorten it in a narrow window, and neither stored nor sent. The module runs in the process of the app, so Windows would not prevent it; the tests check that its source code has no other reference to them.
 - Changes that wait for a camera are kept in `%APPDATA%\XiaomiCameraViewerPatch\settings.ini`. A program that runs under your Windows account could write there too, and so have a camera turned off, for example. What is not allowed for the model is ignored. The app shows changes that wait in the window for the settings, and tells you when one is applied.
 
 ## Good practice

@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Please do not post account names, device IDs, tokens, IP addresses or camera pictures.
-        To report a camera model, use the Camera report form instead.
+        To report a camera model, use the Camera report form instead. If a camera setting does something else than in the Mi Home app, use the Camera settings report form.
   - type: input
     id: version
     attributes:
@@ -33,6 +33,8 @@ body:
         - Build-Addon.ps1
         - SD card recordings
         - Camera layouts
+        - All cameras
+        - Camera settings
         - Something else in the patched app
     validations:
       required: true
