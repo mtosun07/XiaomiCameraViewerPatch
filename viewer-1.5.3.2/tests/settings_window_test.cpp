@@ -63,7 +63,7 @@ static QStringList sent()
 static int reads(const char *did) { QMutexLocker l(&cloud.lock); int n = 0; for (const Sent &r : cloud.sent) n += r.path.endsWith("/get") && r.params[0].toObject().value("did").toString() == did; return n; }
 static void settle() { QCoreApplication::processEvents(); CHECK(wait([] { return !s->busy(); }, 20000)); }
 static void step(int seconds = 0) { now = now.addSecs(seconds); s->step(); settle(); }
-static void look() { pause(250); }                              /* the window looks every 100 ms here */
+static void look() { pause(250); Sleep(25); QCoreApplication::processEvents(); }      /* the window looks every 100 ms here; the last look also comes if the computer was busy until now */
 static void value(const char *id, const QJsonValue &v) { QMutexLocker l(&cloud.lock); cloud.values[id] = v; }
 
 static QListWidget *cards() { return w->findChild<QListWidget *>("cameras"); }
