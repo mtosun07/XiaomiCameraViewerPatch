@@ -6,8 +6,12 @@
     See scripts\Build-Addon.ps1.
 .PARAMETER WorkDir
     A folder for the build and the results. It is emptied first.
+.PARAMETER Toolset
+    See scripts\Build-Addon.ps1. Only for the module.
+.PARAMETER WindowsSdk
+    The same.
 #>
-param([Parameter(Mandatory)][string]$QtDir, [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'libmiss-tests'))
+param([Parameter(Mandatory)][string]$QtDir, [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'libmiss-tests'), [string]$Toolset, [string]$WindowsSdk)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $QtDir = (Resolve-Path $QtDir).Path
@@ -17,7 +21,7 @@ foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 's
 
 & "$PSScriptRoot\check-texts.ps1"
 & "$PSScriptRoot\check-source.ps1"
-& "$root\scripts\Build-Addon.ps1" -QtDir $QtDir -OutDir "$WorkDir\app" | Out-Host
+& "$root\scripts\Build-Addon.ps1" -QtDir $QtDir -OutDir "$WorkDir\app" -Toolset $Toolset -WindowsSdk $WindowsSdk | Out-Host
 Copy-Item "$WorkDir\app\libmiss.rec" "$WorkDir\cameras"
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"

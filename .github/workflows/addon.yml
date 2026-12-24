@@ -3,17 +3,45 @@ name: Add-on module
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['viewer-*']
   pull_request:
 
 permissions:
   contents: read
+
+env:
+  VIEWER: 1.5.3.2             # the folder that is built without a tag; a tag names its own
+  # The module is the same on every computer only with the same tools. The build of the compiler can still be
+  # another one, because updates of Visual Studio do not change this number: the summary shows it.
+  TOOLSET: 14.44.35207
+  WINDOWS_SDK: 10.0.26100.0
 
 jobs:
   build:
     runs-on: windows-2022     # Visual Studio 2022: a newer compiler can need newer runtime files than the app has
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A tag is viewer-<version of the app>-v<version of the patch>, and both have to be those of the source code.
+      - name: Version
+        shell: pwsh
+        run: |
+          $viewer = $env:VIEWER
+          $tagged = $null
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            if ($env:GITHUB_REF -cnotmatch '^refs/tags/viewer-(\d+\.\d+\.\d+\.\d+)-v(\d+\.\d+\.\d+)$') { throw "The tag $env:GITHUB_REF does not have the form viewer-1.2.3.4-v1.2.3." }
+            $viewer, $tagged = $Matches[1], $Matches[2]
+          }
+          $folder = "viewer-$viewer"
+          if (-not (Test-Path "$folder/src/version.h")) { throw "There is no folder $folder with a version.h." }
+          $source = Get-Content "$folder/src/version.h" -Raw
+          $of = [regex]::Match($source, '(?m)^#define VIEWER_VERSION "([^"]+)"').Groups[1].Value
+          $patch = [regex]::Match($source, '(?m)^#define PATCH_VERSION "([^"]+)"').Groups[1].Value
+          if ($of -ne $viewer) { throw "$folder/src/version.h is for Viewer '$of'." }
+          if ($patch -notmatch '^\d+\.\d+\.\d+$') { throw "$folder/src/version.h has the patch version '$patch'." }
+          if ($tagged -and $tagged -ne $patch) { throw "The tag is for patch $tagged, but $folder/src/version.h says $patch." }
+          "FOLDER=$folder", "PACKAGE=XiaomiCameraViewerPatch-$patch-viewer-$viewer.zip" | Add-Content $env:GITHUB_ENV
+          Write-Host "Viewer $viewer, patch $patch"
 
       - name: Qt headers and import libraries
         shell: pwsh
@@ -27,27 +55,61 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          ./viewer-1.5.3.2/tests/check-texts.ps1
-          ./viewer-1.5.3.2/tests/check-source.ps1
-          ./viewer-1.5.3.2/scripts/Build-Addon.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
-          "$((Get-FileHash viewer-1.5.3.2/dist/libmiss.rec).Hash)  libmiss.rec" | Set-Content viewer-1.5.3.2/dist/libmiss.rec.sha256
-          Get-Content viewer-1.5.3.2/dist/libmiss.rec.sha256 | Add-Content $env:GITHUB_STEP_SUMMARY
+          & "./$env:FOLDER/tests/check-texts.ps1"
+          & "./$env:FOLDER/tests/check-source.ps1"
+          & "./$env:FOLDER/scripts/Build-Addon.ps1" -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017" -Toolset $env:TOOLSET -WindowsSdk $env:WINDOWS_SDK 6>&1 | Tee-Object -Variable log
+          "$((Get-FileHash "$env:FOLDER/dist/libmiss.rec").Hash)  libmiss.rec" | Set-Content "$env:FOLDER/dist/libmiss.rec.sha256"
+          $log | Where-Object { "$_" -like 'Compiler *' } | ForEach-Object { "$_  " } | Add-Content $env:GITHUB_STEP_SUMMARY
+          Get-Content "$env:FOLDER/dist/libmiss.rec.sha256" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      # Everything that is needed for the installation, and nothing else.
+      - name: Package
+        shell: pwsh
+        run: |
+          $files = [ordered]@{
+            'INSTALL.txt'                  = "$env:FOLDER/INSTALL.txt"
+            'LICENSE'                      = 'LICENSE'
+            'scripts/Build-Patch.ps1'      = "$env:FOLDER/scripts/Build-Patch.ps1"
+            'scripts/Install-Patch.ps1'    = "$env:FOLDER/scripts/Install-Patch.ps1"
+            'scripts/Restore-Original.ps1' = "$env:FOLDER/scripts/Restore-Original.ps1"
+            'scripts/camera-profiles.json' = "$env:FOLDER/scripts/camera-profiles.json"
+            'dist/libmiss.rec'             = "$env:FOLDER/dist/libmiss.rec"
+            'dist/libmiss.rec.sha256'      = "$env:FOLDER/dist/libmiss.rec.sha256"
+          }
+          $out = "$env:FOLDER/dist/$env:PACKAGE"
+          if (Test-Path $out) { Remove-Item $out }
+          $zip = [IO.Compression.ZipFile]::Open("$PWD/$out", 'Create')
+          try { foreach ($n in $files.Keys) { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$PWD/$($files[$n])", $n) } } finally { $zip.Dispose() }
+          # Read again from the finished file: exactly these names, and the bytes of the source.
+          $zip = [IO.Compression.ZipFile]::OpenRead("$PWD/$out")
+          try {
+            if (($zip.Entries.FullName -join '|') -cne ($files.Keys -join '|')) { throw "The package has other files: $($zip.Entries.FullName -join ', ')" }
+            foreach ($e in $zip.Entries) {
+              $s = $e.Open()
+              try { $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($s)) } finally { $s.Dispose() }
+              if ($sha -ne (Get-FileHash $files[$e.FullName]).Hash) { throw "$($e.FullName) in the package is not the same as in the source." }
+              Write-Host "$sha  $($e.FullName)"
+            }
+          } finally { $zip.Dispose() }
+          "$((Get-FileHash $out).Hash)  $env:PACKAGE" | Add-Content $env:GITHUB_STEP_SUMMARY
 
       - name: Tests
         shell: pwsh
-        run: ./viewer-1.5.3.2/tests/Run-Tests.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
+        run: |
+          & "./$env:FOLDER/tests/Run-Tests.ps1" -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017" -Toolset $env:TOOLSET -WindowsSdk $env:WINDOWS_SDK
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: libmiss
           path: |
-            viewer-1.5.3.2/dist/libmiss.rec
-            viewer-1.5.3.2/dist/libmiss.rec.sha256
+            ${{ env.FOLDER }}/dist/libmiss.rec
+            ${{ env.FOLDER }}/dist/libmiss.rec.sha256
+            ${{ env.FOLDER }}/dist/${{ env.PACKAGE }}
           if-no-files-found: error
 
   # The release stays a draft until it is published by hand, with the files already in it.
   draft:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/viewer-')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -61,11 +123,13 @@ jobs:
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: libmiss.rec
+          subject-path: |
+            libmiss.rec
+            XiaomiCameraViewerPatch-*.zip
 
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" libmiss.rec libmiss.rec.sha256 --draft --verify-tag --title "$TAG" --notes "See CHANGELOG.md. SHA-256 of libmiss.rec: $(cut -d' ' -f1 libmiss.rec.sha256)" --repo "$GITHUB_REPOSITORY"
+          gh release create "$TAG" XiaomiCameraViewerPatch-*.zip libmiss.rec libmiss.rec.sha256 --draft --verify-tag --title "$TAG" --notes "See CHANGELOG.md. SHA-256 of libmiss.rec: $(cut -d' ' -f1 libmiss.rec.sha256)" --repo "$GITHUB_REPOSITORY"

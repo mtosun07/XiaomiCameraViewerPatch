@@ -1,0 +1,52 @@
+Patch for Xiaomi Camera Viewer 1.5.3.2
+======================================
+
+This file is a short version. All features, limits and security notes:
+https://github.com/mtosun07/XiaomiCameraViewerPatch
+
+You need Xiaomi Camera Viewer 1.5.3.2, installed, signed in and started at
+least once. The scripts stop if it is another version. An earlier version of the
+patch does not have to be uninstalled first.
+
+
+Install
+-------
+
+1. Extract the whole ZIP and open PowerShell in the folder with this file.
+
+2. Build the patched files from your own copy of the app:
+
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Patch.ps1
+
+3. Close Xiaomi Camera Viewer completely, also its icon beside the clock.
+
+4. Open PowerShell as administrator in the same folder and install:
+
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Patch.ps1
+
+   It shows the SHA-256 hash of the add-on module, libmiss.rec, and waits.
+   Compare the hash with the one on the page of the release, and type y only if
+   they are the same.
+
+5. Start the app as usual. Windows now shows "Unknown publisher" when it asks
+   for permission, because the patched app has no valid signature any more.
+
+If the app is not in C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer, add
+-AppDir "<folder>" to each command.
+
+
+Uninstall
+---------
+
+Close the app and run this as administrator:
+
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Restore-Original.ps1
+
+It puts the original app back. Your recordings and settings stay.
+
+
+Do not share the files that Build-Patch.ps1 writes to the folder dist. They
+contain Xiaomi's copyrighted material.
+
+License: see LICENSE. The patch is not made or supported by Xiaomi and comes
+without any warranty.

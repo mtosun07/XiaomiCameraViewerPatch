@@ -370,9 +370,11 @@ SHA-256 262bb66304079b9fd6692a273b750b3a74b95a5576fca5e3fa7274e3561594a0
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Addon.ps1 -QtDir "<folder>\5.12.10\msvc2017"
 ```
 
-The result is `dist\libmiss.rec`. The same compiler version gives the same file in the same folder; another version or another path gives another hash. That is why the install script has no fixed hash for the module. It checks that the file is a 32-bit DLL, compares it with `libmiss.rec.sha256` if that is in `dist` too, shows its hash and asks before it changes anything.
+The result is `dist\libmiss.rec`. The same source code gives the same file in every folder, because the script compiles a copy with fixed names for all folders. The builds of the compiler and of the Windows SDK have to be the same too, and another one gives another hash. The script shows them, and `-Toolset` and `-WindowsSdk` choose one of several that are installed. The install script has no fixed hash for the module, so that you can install your own build. It checks that the file is a 32-bit DLL, compares it with `libmiss.rec.sha256` if that is in `dist` too, shows its hash and asks before it changes anything.
 
-For a tag that begins with `v`, GitHub builds and tests the module and puts it into a draft release. It also records where the file was built. To check that with the GitHub command line tool:
+The versions of the app and of the patch are in [`src/version.h`](../src/version.h). A tag has both: `viewer-<version of the app>-v<version of the patch>`. For a tag of this form GitHub compares them with that file, builds and tests the module and puts it into a draft release, together with a ZIP of what is needed for the installation: `INSTALL.txt`, `LICENSE`, the module and its hash in `dist`, and from `scripts` the files `Build-Patch.ps1`, `Install-Patch.ps1`, `Restore-Original.ps1` and `camera-profiles.json`. The tags up to `v1.3.0` are older than this form, and their releases have no such ZIP. The summary of the workflow shows the build of the compiler.
+
+GitHub also records where the files were built. To check that with the GitHub command line tool:
 
 ```powershell
 gh attestation verify libmiss.rec --repo mtosun07/XiaomiCameraViewerPatch
