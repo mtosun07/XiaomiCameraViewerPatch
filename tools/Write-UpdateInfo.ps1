@@ -7,7 +7,7 @@
     the empty line. The script makes no network connections.
 
     -Patch and -Remove change the text and take the signatures away; -Sign shows the text, asks and signs it.
-    The keys are kept outside of the repository, in files encrypted with a password. Their public parts are in
+    The keys are never committed. They are in files encrypted with a password. Their public parts are in
     src\settings\update.json of each Viewer version.
 .PARAMETER Viewer
     The version of the app the entry is for, for example 1.5.3.2.
@@ -187,12 +187,15 @@ function Read-Password([string]$prompt) {
 
 if ($NewKey) {
     $NewKey = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($NewKey)
-    if ($NewKey.StartsWith("$root\", 'OrdinalIgnoreCase')) { throw 'A key must not be in the repository.' }
+    if ($NewKey.StartsWith("$root\", 'OrdinalIgnoreCase')) {
+        & git -C $root check-ignore -q -- $NewKey 2>$null
+        if ($LASTEXITCODE) { throw 'A key must not be in the repository, except in a folder that Git ignores.' }
+    }
     if (Test-Path -LiteralPath $NewKey) { throw "$NewKey is already there." }
     if (-not $Keys) { throw 'Give the file for the public keys with -Keys.' }
     foreach ($f in $Keys) { if ((Test-Path -LiteralPath $f) -and (Get-PublicKey $f).ContainsKey($Number)) { throw "$f already has a key $Number." } }
-    $secret = Read-Password "New password for key $Number (at least 12 characters)"
-    if ($secret.Length -lt 12) { throw 'The password is too short.' }
+    $secret = Read-Password "New password for key $Number (at least 14 characters)"
+    if ($secret.Length -lt 14) { throw 'The password is too short.' }
     if (-not $Password -and (Read-Password 'The password again') -cne $secret) { throw 'The passwords are different.' }
     $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::CreateFromFriendlyName('nistP256'))
     try {

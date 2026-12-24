@@ -30,7 +30,7 @@ try {
     $password = Get-Password 'a password for the test'
     foreach ($n in 1, 2) { $e = Invoke-Tool @{ NewKey = "$dir\$n.pem"; Number = $n; Password = $password }; Assert-That (-not $e) "new key $n`: $e" }
     Assert-That ((Get-Content "$dir\1.pem" -Raw) -like '-----BEGIN ENCRYPTED PRIVATE KEY-----*') 'the key is encrypted'
-    Assert-That ((Invoke-Tool @{ NewKey = "$dir\3.pem"; Number = 3; Password = (Get-Password 'short') }) -like '*too short*' -and -not (Test-Path "$dir\3.pem")) 'a short password'
+    Assert-That ((Invoke-Tool @{ NewKey = "$dir\3.pem"; Number = 3; Password = (Get-Password '13 characters') }) -like '*too short*' -and -not (Test-Path "$dir\3.pem")) 'a short password'
     Assert-That ((Invoke-Tool @{ NewKey = "$dir\1.pem"; Number = 3; Password = $password }) -like '*already there*') 'a key is not overwritten'
     Assert-That ((Invoke-Tool @{ NewKey = "$dir\3.pem"; Number = 2; Password = $password }) -like '*already has a key 2*') 'a number is used once'
     Assert-That ((Invoke-Tool @{ NewKey = "$PSScriptRoot\3.pem"; Number = 3; Password = $password }) -like '*must not be in the repository*' -and -not (Test-Path "$PSScriptRoot\3.pem")) 'no key in the repository'
@@ -106,6 +106,11 @@ try {
     $other | ConvertTo-Json -Depth 5 | Set-Content "$repo\viewer-2.0.0.0\src\settings\update.json"
     Assert-That ((& $default @{ Check = $true }) -like '*no signature with a key of*viewer-2.0.0.0*') 'every Viewer version needs a signature that it knows'
 
+    # A key inside of the repository, only where Git ignores it.
+    & git init -q $repo; Add-Content "$repo\.git\info\exclude" 'kept/'; $null = New-Item -ItemType Directory "$repo\kept"
+    Assert-That ((& $default @{ NewKey = "$repo\tools\7.pem"; Number = 7; Password = $password; Keys = "$dir\seven.json" }) -like '*must not be in the repository*' -and -not (Test-Path "$repo\tools\7.pem")) 'a key that Git would take'
+    Assert-That (-not (& $default @{ NewKey = "$repo\kept\7.pem"; Number = 7; Password = $password; Keys = "$dir\seven.json" }) -and (Test-Path "$repo\kept\7.pem")) 'a key in an ignored folder'
+
     # A key that nobody knows.
     & $tool -NewKey "$dir\9.pem" -Number 9 -Keys "$dir\other.json" -Password $password 6>$null
     [IO.File]::WriteAllBytes($file, $good)
@@ -130,4 +135,4 @@ try {
     Assert-That ((Invoke-Tool @{ Viewer = '1.5.3.2'; Patch = '1.4.0'; Package = "$dir\empty.zip" }) -like '*no dist/libmiss.rec*') 'a ZIP without the module'
 } finally { Remove-Item $dir -Recurse -Force }
 Write-Host "$($script:checks) checks, $($script:failed) failed"
-if ($script:failed) { exit 1 }
+exit [int]($script:failed -gt 0)
