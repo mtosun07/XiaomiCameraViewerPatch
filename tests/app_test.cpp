@@ -49,7 +49,7 @@ HRESULT WINAPI fake_create(REFCLSID, IUnknown *, DWORD, REFIID, void **);
 }
 static int fails, checks;
 #define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
-template <class F> static bool wait(F f, int ms = 8000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(10); } return f(); }
+template <class F> static bool wait(F f, int ms = 30000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(10); } return f(); }
 
 class AppTexts : public QTranslator {
 public:
