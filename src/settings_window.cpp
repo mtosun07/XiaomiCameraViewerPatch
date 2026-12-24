@@ -355,8 +355,14 @@ private:
         }
         v->addStretch();
         m_area->setWidget(page);                                /* deletes the one before */
-        int width = 0;                                          /* only now: before, the names have the font of the app, not that of the window */
-        for (const Row &r : m_rows) width = qMax(width, r.name->sizeHint().width());
+        /* The column is as wide as the longest name of any model, so it is the same for every camera. It is measured in the
+         * page: elsewhere the names have the font of the app, not that of the window. */
+        QLabel *any = label("name");
+        any->setParent(page);
+        any->setWordWrap(false);
+        int width = 0;
+        for (const Name &n : NAMES) { any->setText(n.text()); width = qMax(width, any->sizeHint().width()); }
+        delete any;
         for (const Row &r : m_rows) r.name->setFixedWidth(width);
         refresh();
     }
