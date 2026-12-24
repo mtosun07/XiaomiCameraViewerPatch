@@ -7,7 +7,7 @@ Adds cameras that the Windows app **Xiaomi Camera Viewer 1.5.3.2** hides, so tha
 
 The official app hides these cameras because their models are missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the missing models added.
 
-**[Install](#install)** · [Features](#features) · [Untested models](#untested-models) · [Security notes](#security-notes) · [Technical details](docs/TECHNICAL.md) · [Changelog](CHANGELOG.md)
+**[Install](#install)** · [Features](#features) · [Untested models](#untested-models) · [Security notes](#security-notes) · [Technical details](viewer-1.5.3.2/docs/TECHNICAL.md) · [Changelog](CHANGELOG.md)
 
 ![The window with the recordings of three cameras: days on the left, recordings in the middle, a preview on the right](docs/images/recordings.png)
 
@@ -209,7 +209,7 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Patch.ps1
    ```
 
-3. Move `libmiss.rec` to the new `dist` folder. If you also put `libmiss.rec.sha256` from the release page there, the install script compares the two. You can also [build it yourself](docs/TECHNICAL.md#building).
+3. Move `libmiss.rec` to the new `dist` folder. If you also put `libmiss.rec.sha256` from the release page there, the install script compares the two. You can also [build it yourself](viewer-1.5.3.2/docs/TECHNICAL.md#building).
 4. Close Xiaomi Camera Viewer completely, including its system tray icon.
 5. Open PowerShell **as administrator** in the same folder and install:
 
@@ -242,10 +242,10 @@ Your recordings stay where they are, and so do the settings of the add-on. To re
 ## What changes
 
 - 93 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list, 67 for the full screen fix and 3 to load the add-on module. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
-- One new file, `c201_profiles.json`: your app's own camera list plus the models in [`scripts/camera-profiles.json`](scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
+- One new file, `c201_profiles.json`: your app's own camera list plus the models in [`viewer-1.5.3.2/scripts/camera-profiles.json`](viewer-1.5.3.2/scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
 - Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras, the camera settings and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras and to the Xiaomi cloud.
 
-Addresses, bytes and hashes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5.3.2/docs/TECHNICAL.md).
 
 ## Limitations
 

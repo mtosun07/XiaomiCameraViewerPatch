@@ -63,7 +63,7 @@ Only the add-on module is new. The patched EXE is the same as in 1.2.0.
 
 ### Fixed
 
-- Full screen on monitors other than the primary one. On a monitor above or to the left of the primary monitor, the full screen button moved the window to another monitor and did not fill the screen. Leaving full screen then moved a maximized window to the primary monitor. Both now stay on the window's own monitor. Details are in [docs/TECHNICAL.md](docs/TECHNICAL.md#full-screen-on-other-monitors).
+- Full screen on monitors other than the primary one. On a monitor above or to the left of the primary monitor, the full screen button moved the window to another monitor and did not fill the screen. Leaving full screen then moved a maximized window to the primary monitor. Both now stay on the window's own monitor. Details are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5.3.2/docs/TECHNICAL.md#full-screen-on-other-monitors).
 
 ### Changed
 

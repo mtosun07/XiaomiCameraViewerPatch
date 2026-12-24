@@ -27,22 +27,22 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          ./tests/check-texts.ps1
-          ./tests/check-source.ps1
-          ./scripts/Build-Addon.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
-          "$((Get-FileHash dist/libmiss.rec).Hash)  libmiss.rec" | Set-Content dist/libmiss.rec.sha256
-          Get-Content dist/libmiss.rec.sha256 | Add-Content $env:GITHUB_STEP_SUMMARY
+          ./viewer-1.5.3.2/tests/check-texts.ps1
+          ./viewer-1.5.3.2/tests/check-source.ps1
+          ./viewer-1.5.3.2/scripts/Build-Addon.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
+          "$((Get-FileHash viewer-1.5.3.2/dist/libmiss.rec).Hash)  libmiss.rec" | Set-Content viewer-1.5.3.2/dist/libmiss.rec.sha256
+          Get-Content viewer-1.5.3.2/dist/libmiss.rec.sha256 | Add-Content $env:GITHUB_STEP_SUMMARY
 
       - name: Tests
         shell: pwsh
-        run: ./tests/Run-Tests.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
+        run: ./viewer-1.5.3.2/tests/Run-Tests.ps1 -QtDir "$env:RUNNER_TEMP\qt\5.12.10\msvc2017"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: libmiss
           path: |
-            dist/libmiss.rec
-            dist/libmiss.rec.sha256
+            viewer-1.5.3.2/dist/libmiss.rec
+            viewer-1.5.3.2/dist/libmiss.rec.sha256
           if-no-files-found: error
 
   # The release stays a draft until it is published by hand, with the files already in it.

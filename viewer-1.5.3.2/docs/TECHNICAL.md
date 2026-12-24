@@ -229,7 +229,7 @@ It has no network code. It calls three functions of the app, in the same way as 
 | `chuangmi.camera.026c02` | 0 on, 1 off, 2 automatic | 0 always, 1 when something moves, 2 never |
 | `xiaomi.camera.c201` | 0 off, 1 on, 2 automatic | 0 never, 1 when something moves, 2 always |
 
-The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round. The module cannot notice such a mistake, because it writes and reads with the same table. Only a comparison with the Mi Home app shows it, so settings for another model need one, see [CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests).
+The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round. The module cannot notice such a mistake, because it writes and reads with the same table. Only a comparison with the Mi Home app shows it, so settings for another model need one, see [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests).
 
 So the module uses words such as `always` everywhere but in the requests. For a model that is not in the file nothing is sent, and a setting that is marked `read_only` or a value that is not listed is never written.
 

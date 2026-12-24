@@ -138,9 +138,13 @@ static void windowGoes()
     }
     /* after Cancel it can be saved once more */
     {
-        layouts_store({ { "A", layout_grid(2, 2) } }); QWidget window; window.show(); int questions = 0; QTimer ask; const auto save = [] { if (QWidget *d = top("layout_editor")) { d->findChild<QLineEdit *>("name")->setText("A"); d->findChild<QPushButton *>("primary")->click(); } };
-        QObject::connect(&ask, &QTimer::timeout, [&] { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "ask_replace") { questions++; for (QPushButton *b : w->findChildren<QPushButton *>()) if (b->text() == (questions == 1 ? "Cancel" : "Replace")) { b->click(); break; } return; } }); ask.start(20);
-        QTimer::singleShot(30, save); QTimer::singleShot(200, save); QTimer::singleShot(1500, [] { if (QWidget *d = top("layout_editor")) d->close(); });
+        layouts_store({ { "A", layout_grid(2, 2) } }); QWidget window; window.show(); int saves = 0, questions = 0;
+        QTimer step; QObject::connect(&step, &QTimer::timeout, [&] {
+            for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "ask_replace") { if (w->property("seen").toBool()) return; w->setProperty("seen", true); questions++; for (QPushButton *b : w->findChildren<QPushButton *>()) if (b->text() == (questions == 1 ? "Cancel" : "Replace")) { b->click(); break; } return; }
+            QWidget *d = top("layout_editor"); if (!d || saves == 2 || saves != questions) return;
+            saves++; QTimer::singleShot(0, d, [d] { d->findChild<QLineEdit *>("name")->setText("A"); d->findChild<QPushButton *>("primary")->click(); });      /* not in here: it waits for the answer, and this timer gives it */
+        }); step.start(20);
+        QTimer late; late.setSingleShot(true); QObject::connect(&late, &QTimer::timeout, [] { if (QWidget *d = top("layout_editor")) d->close(); }); late.start(30000);      /* only if it is not saved */
         CHECK(layout_edit(&window, QString()) == "A" && questions == 2 && layouts_own().size() == 1 && layouts_own()[0].second.cells.size() == 6);
     }
     layouts_store({ { "Mine", layout_grid(3, 2) } });

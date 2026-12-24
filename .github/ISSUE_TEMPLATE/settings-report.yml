@@ -28,6 +28,16 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: viewer
+    attributes:
+      label: Viewer version
+      description: The version of Xiaomi Camera Viewer that the patch is for.
+      options:
+        - 1.5.3.2
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
     id: result
     attributes:
       label: Result
