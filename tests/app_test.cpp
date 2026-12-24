@@ -206,7 +206,7 @@ int main(int argc, char **argv)
     /* what was left the last time */
     DWORD kept = DWORD(QDateTime(QDate::currentDate().addDays(-4), QTime(0, 10)).toSecsSinceEpoch()) + 10 * 1200;
     { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); q.open(QIODevice::WriteOnly); q.write("777 " + QByteArray::number(uint(kept)) + " 60 0\n"); }
-    QApplication app(argc, argv); app.setFont(QFont("Segoe UI", 9));    /* as wide as on a screen */
+    QApplication app(argc, argv); app.setFont(QFont("Tahoma", 8));      /* as in the app */
     const QString about = QString::fromUtf8("Hakk\xC4\xB1nda");
 
     if (!replace("CoCreateInstance", reinterpret_cast<void *>(fake_create), nullptr) || !replace("CoCreateInstance", reinterpret_cast<void *>(fake_create))) { CHECK(!"the desktop is left alone"); return 1; }

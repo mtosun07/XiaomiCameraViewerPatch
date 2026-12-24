@@ -120,6 +120,7 @@ static void fits(const char *picture)
         if (!good) printf("%s: %s \"%s\" %dx%d\n", picture, x->metaObject()->className(), l ? l->text().toUtf8().constData() : "", x->width(), x->height());
         CHECK(good);
     }
+    QSet<int> names; for (const QLabel *l : w->findChildren<QLabel *>("name")) if (l->isVisible()) names.insert(l->width()); CHECK(names.size() <= 1);      /* the controls are in one line below each other */
     const QScrollArea *area = w->findChild<QScrollArea *>(); if (area->widget()->width() > area->viewport()->width()) printf("%s: page %d of %d\n", picture, area->widget()->width(), area->viewport()->width()); CHECK(area->widget()->width() <= area->viewport()->width());
     for (int i = 0; i < cards()->count(); i++) {
         const QRect r = cards()->visualItemRect(cards()->item(i)); int wide = 0; const QStringList lines = card(i).split('\n');
@@ -138,7 +139,7 @@ int main(int argc, char **argv)
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     { QSettings x(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); x.setValue("folder", dir + "/clips"); x.setValue("language/turkish", true); }
-    QApplication application(argc, argv); application.setFont(QFont("Segoe UI", 9));
+    QApplication application(argc, argv); application.setFont(QFont("Tahoma", 8));       /* as in the app: smaller than the text of the window */
     AppTexts texts; QCoreApplication::installTranslator(&texts);
     BYTE *base = reinterpret_cast<BYTE *>(GetModuleHandleW(nullptr)) - 0x400000;
     CHECK(put_cloud(base, cover, cover + sizeof cover)); if (fails) return 1;
@@ -258,7 +259,7 @@ int main(int argc, char **argv)
     CHECK(s->change("33", "low_light_colour").state == CameraSettings::Failed); button("cancel_waiting")->click(); CHECK(s->change("33", "low_light_colour").state == CameraSettings::Failed && s->change("33", "night_vision").state == CameraSettings::Settled); pick("card_recording", "motion"); pick("night_vision", "on"); control<QCheckBox>("tracking")->click(); menu("night_vision", true); look();
     const auto languages = [&](const char *name, const QString &title, const QString &none, const QString &light) {
         pick(1); if (*name == 'e') text_set_turkish(false); if (*name == 'z') { texts.chinese = true; QCoreApplication::installTranslator(&texts); }
-        QCoreApplication::processEvents(); look(); CHECK(row("status_light")->findChild<QLabel *>("name")->text() == light); if (w->windowTitle() != title) printf("title %s\n", w->windowTitle().toUtf8().constData()); CHECK(w->windowTitle() == title); w->resize(w->minimumWidth(), 700); pick(2); menu("night_vision", true); fits((QString(name) + "-narrow.png").toUtf8()); w->resize(940, 700); fits((QString(name) + ".png").toUtf8()); pick(1); fits((QString(name) + "-c02.png").toUtf8()); w->resize(w->minimumWidth(), 700); fits((QString(name) + "-c02-narrow.png").toUtf8()); pick(3); CHECK(said("none") == none); w->resize(940, 700);
+        QCoreApplication::processEvents(); look(); CHECK(row("status_light")->findChild<QLabel *>("name")->text() == light); if (w->windowTitle() != title) printf("title %s\n", w->windowTitle().toUtf8().constData()); CHECK(w->windowTitle() == title); w->resize(w->minimumWidth(), 700); pick(2); menu("night_vision", true); fits((QString(name) + "-narrow.png").toUtf8()); w->resize(940, 700); fits((QString(name) + ".png").toUtf8()); pick(1); fits((QString(name) + "-c02.png").toUtf8()); w->resize(w->minimumWidth(), 700); fits((QString(name) + "-c02-narrow.png").toUtf8()); pick(0); fits((QString(name) + "-ipc.png").toUtf8()); pick(3); CHECK(said("none") == none); w->resize(940, 700);
     };
     languages("tr", U("Kamera ayarlar\xC4\xB1"), U("Bu model i\xC3\xA7in ayar tan\xC4\xB1m\xC4\xB1 yok."), U("Durum \xC4\xB1\xC5\x9F\xC4\xB1\xC4\x9F\xC4\xB1"));
     languages("en", "Camera settings", "There are no settings for this model.", "Status light");

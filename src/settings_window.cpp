@@ -354,10 +354,10 @@ private:
             v->addWidget(l);
         }
         v->addStretch();
-        int width = 0;
+        m_area->setWidget(page);                                /* deletes the one before */
+        int width = 0;                                          /* only now: before, the names have the font of the app, not that of the window */
         for (const Row &r : m_rows) width = qMax(width, r.name->sizeHint().width());
         for (const Row &r : m_rows) r.name->setFixedWidth(width);
-        m_area->setWidget(page);                                /* deletes the one before */
         refresh();
     }
 
