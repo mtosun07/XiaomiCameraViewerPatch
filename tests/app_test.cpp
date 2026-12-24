@@ -252,7 +252,7 @@ int main(int argc, char **argv)
     x_register(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, reinterpret_cast<void *>(app_rdt));
     DWORD *base = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_base"));
     *base = DWORD(QDateTime(QDate::currentDate().addDays(-4), QTime(0, 10)).toSecsSinceEpoch());
-    const QString did = "123456789", none, name = QString::fromUtf8("G\xC3\xB6zc\xC3\xBC");
+    const QString did = "123456789", none, name = QString::fromUtf8("K\xC3\xB6pr\xC3\xBC");
     BYTE device[0x40] = {}, client[0x70] = {};
     void *dev[3] = { const_cast<char *>("123456789"), nullptr, const_cast<char *>("some.model") }, *p = device, **pd = dev;
     memcpy(device + 0x2C, &did, 4); memcpy(device + 0x30, &none, 4); memcpy(device + 0x38, &name, 4); memcpy(client + 0x68, &p, 4); memcpy(client + 0x48, &pd, 4);

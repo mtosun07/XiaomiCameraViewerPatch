@@ -68,7 +68,7 @@ int main(int argc, char **argv)
     CHECK(dl_start(send)); Library l; l.setFolder(dir + "/clips"); Connector c(&l, nullptr);
 
     /* the app: Stop Play ends the session a while later, Play begins another one and asks for the list */
-    FakeCell cell("321", U("G\xC3\xB6zc\xC3\xBC"), 2); cell.show(); cell.slow = true; QElapsedTimer since; since.start(); int seen = 2;
+    FakeCell cell("321", U("K\xC3\xB6pr\xC3\xBC"), 2); cell.show(); cell.slow = true; QElapsedTimer since; since.start(); int seen = 2;
     const DWORD six = 6;
     const auto life = [&] {
         if (cell.con.state != seen) { seen = cell.con.state; since.restart(); }
