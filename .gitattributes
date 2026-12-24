@@ -1,6 +1,9 @@
 * text=auto
 *.ps1 text eol=crlf
 
+# Signed: every byte counts
+updates.txt -text
+
 # In the release package: the same bytes on every computer
 LICENSE text eol=crlf
 viewer-*/INSTALL.txt text eol=crlf

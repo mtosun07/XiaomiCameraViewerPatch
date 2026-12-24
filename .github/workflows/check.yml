@@ -18,7 +18,7 @@ jobs:
         shell: powershell
         run: |
           $failed = $false
-          foreach ($f in Get-ChildItem viewer-*/scripts/*.ps1) {
+          foreach ($f in Get-ChildItem viewer-*/scripts/*.ps1, tools/*.ps1) {
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
             foreach ($e in $errors) { Write-Host "$($f.FullName):$($e.Extent.StartLineNumber): $($e.Message)"; $failed = $true }
@@ -29,7 +29,7 @@ jobs:
         shell: powershell
         run: |
           Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
-          $issues = Get-ChildItem viewer-*/scripts -Directory | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost }
+          $issues = Get-Item viewer-*/scripts, tools | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost }
           $issues | Format-Table -AutoSize
           if ($issues) { exit 1 }
 
@@ -47,3 +47,10 @@ jobs:
             }
             Write-Host "$($f.FullName): $($models.Count) profiles OK"
           }
+
+      - name: Update information
+        shell: pwsh
+        run: |
+          ./tools/Test-UpdateInfo.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          ./tools/Write-UpdateInfo.ps1 -Check
