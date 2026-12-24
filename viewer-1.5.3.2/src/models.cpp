@@ -36,7 +36,7 @@ QVariant Setting::checked(const QVariant &value) const
 
 QVariant Setting::fromCamera(const QJsonValue &value) const
 {
-    if (type == Bool) return value.isBool() ? QVariant(value.toBool()) : QVariant();
+    if (type == Bool) return value.isBool() ? QVariant(value.toBool() != inverted) : QVariant();
     if (type == Time) return value.isString() ? checked(value.toString()) : QVariant();
     if (!whole(value)) return QVariant();
     const qint64 n = qint64(value.toDouble());
@@ -50,7 +50,7 @@ QJsonValue Setting::toCamera(const QVariant &value) const
     const QVariant v = checked(value);
     if (!v.isValid()) return QJsonValue(QJsonValue::Undefined);
     if (type == Choice) for (const QPair<QString, qint64> &c : choices) if (c.first == v.toString()) return c.second;
-    return type == Bool ? QJsonValue(v.toBool()) : type == Number ? QJsonValue(v.toLongLong()) : QJsonValue(v.toString());
+    return type == Bool ? QJsonValue(v.toBool() != inverted) : type == Number ? QJsonValue(v.toLongLong()) : QJsonValue(v.toString());
 }
 
 QVariant Setting::fromText(const QString &text) const
@@ -67,6 +67,49 @@ const Setting *Model::find(const QString &name) const
     for (const Setting &s : settings) if (s.name == name) return &s;
     return nullptr;
 }
+
+/* ---- the names and the words ---- */
+
+struct Kind { const char *name; Setting::Type type; const char *words; };
+static const Kind KINDS[] = {
+    { "power", Setting::Bool, "" },
+    { "night_vision", Setting::Choice, "auto on off auto_colour on_colour smart_colour black_white full_colour" },
+    { "time_stamp", Setting::Bool, "" },
+    { "flip", Setting::Choice, "0 90 180 270" },
+    { "hdr", Setting::Bool, "" },
+    { "hdr", Setting::Choice, "auto on off" },
+    { "wdr", Setting::Bool, "" },
+    { "low_light_colour", Setting::Bool, "" },
+    { "card_recording", Setting::Choice, "always motion never" },
+    { "tracking", Setting::Bool, "" },
+    { "human_tracking", Setting::Bool, "" },
+    { "status_light", Setting::Bool, "" },
+    { "motion_detection", Setting::Bool, "" },
+    { "motion_interval", Setting::Number, "" },
+    { "motion_sensitivity", Setting::Choice, "low medium high" },
+    { "motion_from", Setting::Time, "" },
+    { "motion_to", Setting::Time, "" },
+    { "card_status", Setting::Choice, "normal missing full broken formatting ejected repairing ejecting uninitialized too_small file_error incompatible" },
+    { "card_status", Setting::Number, "" },
+    { "card_total", Setting::Number, "" },
+    { "card_free", Setting::Number, "" },
+    { "card_used", Setting::Number, "" },
+    { "card_ejected_notice", Setting::Bool, "" },
+};
+
+bool setting_can_be(const QString &name, Setting::Type type)
+{
+    for (const Kind &k : KINDS) if (name == QLatin1String(k.name) && type == k.type) return true;
+    return false;
+}
+
+QStringList setting_words(const QString &name)
+{
+    for (const Kind &k : KINDS) if (name == QLatin1String(k.name) && k.type == Setting::Choice) return QString(k.words).split(' ');
+    return QStringList();
+}
+
+/* ---- the files ---- */
 
 static bool read(Setting *s, const QJsonObject &o)
 {
@@ -101,7 +144,31 @@ static bool read(Setting *s, const QJsonObject &o)
     return true;
 }
 
-QHash<QString, Model> models_read(const QJsonObject &file)
+/* What only the second file has. It is made by a program, so nothing in it is taken that is not known here. */
+static bool readUntested(Setting *s, const QJsonObject &o)
+{
+    static const QStringList fields = { "id", "type", "values", "range", "read_only", "doubt", "other" };
+    for (const QString &f : o.keys()) if (!fields.contains(f)) return false;
+    for (const char *f : { "read_only", "doubt" }) if (o.contains(f) && !o.value(f).isBool()) return false;
+    if (!setting_can_be(s->name, s->type)) return false;
+    const QStringList words = setting_words(s->name);
+    for (const auto &c : s->choices) if (!words.contains(c.first)) return false;
+    if (s->name.startsWith("card_") && s->name != "card_recording" && !s->readOnly) return false;     /* the state of the card is nothing to be set */
+    if (o.contains("other")) {
+        if (s->type != Setting::Choice || !o.value("other").isArray()) return false;
+        for (const QJsonValue &v : o.value("other").toArray()) {
+            if (!whole(v)) return false;
+            const qint64 n = qint64(v.toDouble());
+            for (const auto &c : s->choices) if (c.second == n) return false;
+            s->other << n;
+        }
+    }
+    s->doubt = o.value("doubt").toBool();
+    s->untested = true;
+    return true;
+}
+
+static QHash<QString, Model> readFile(const QJsonObject &file, bool untested)
 {
     QHash<QString, Model> all;
     for (QJsonObject::const_iterator m = file.begin(); m != file.end(); ++m) {
@@ -112,11 +179,28 @@ QHash<QString, Model> models_read(const QJsonObject &file)
         for (QJsonObject::const_iterator i = settings.begin(); i != settings.end(); ++i) {
             Setting s;
             s.name = i.key();
-            good = good && read(&s, i.value().toObject()) && !ids.contains(qMakePair(s.siid, s.piid));
+            good = good && read(&s, i.value().toObject()) && !ids.contains(qMakePair(s.siid, s.piid)) && (!untested || readUntested(&s, i.value().toObject()));
             ids << qMakePair(s.siid, s.piid);
             model.settings << s;
         }
         if (good) all.insert(m.key(), model);
+    }
+    return all;
+}
+
+QHash<QString, Model> models_read(const QJsonObject &file, const QJsonObject &untested)
+{
+    QHash<QString, Model> all = readFile(file, false);
+    const QHash<QString, Model> more = readFile(untested, true);
+    for (QHash<QString, Model>::const_iterator m = more.constBegin(); m != more.constEnd(); ++m) {
+        const Model tested = all.value(m.key());
+        Model both = tested;
+        for (const Setting &s : m->settings) {
+            bool there = tested.find(s.name) != nullptr;
+            for (const Setting &t : tested.settings) there = there || t.id() == s.id();
+            if (!there) both.settings << s;
+        }
+        if (!both.settings.isEmpty()) all.insert(m.key(), both);
     }
     return all;
 }

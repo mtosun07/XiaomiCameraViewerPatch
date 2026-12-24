@@ -1,5 +1,5 @@
 /* Checks src/models.cpp, src/cloud.cpp and src/camera_settings.cpp with cells like the app's and a cloud of its own.
- * Usage: settings_test <empty folder>, with models.json in the current one */
+ * Usage: settings_test <empty folder>, with models.json, untested.json and camera-profiles.json in the current one */
 #include "../src/camera_settings.h"
 #include "../src/connect.h"
 #include "../src/library.h"
@@ -34,7 +34,10 @@ struct S : CameraSettings {
 QVector<S *> S::all;
 static QDateTime now(QDate(2026, 12, 7), QTime(12, 0));
 static void pass(int seconds) { now = now.addSecs(seconds); }
-static QJsonObject models() { QFile f("models.json"); return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject(); }
+static QJsonDocument file(const char *name) { QFile f(name); return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()) : QJsonDocument(); }
+static QJsonObject models() { return file("models.json").object(); }
+static QJsonObject untested() { return file("untested.json").object(); }
+static QJsonObject json(const QByteArray &text) { return QJsonDocument::fromJson(text).object(); }
 static int count() { QMutexLocker l(&cloud.lock); return cloud.sent.size(); }
 static Sent last() { QMutexLocker l(&cloud.lock); return cloud.sent.isEmpty() ? Sent() : cloud.sent.last(); }
 template <class F> static bool wait(F f, int ms = 5000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(2); } return f(); }
@@ -51,22 +54,26 @@ static QString line(const Sent &r)
 static QString stored(const char *what) { return settings().value(QString("camera/11/") + what).toString(); }
 static void fresh() { settings().clear(); QMutexLocker l(&cloud.lock); cloud.sent.clear(); cloud.values.clear(); cloud.codes.clear(); cloud.done = cloud.code = cloud.delay = 0; cloud.silent = cloud.keeps = cloud.cuts = cloud.both = cloud.foreign = cloud.odd = false; }
 
+static QString described(const Model &m)
+{
+    QStringList l;
+    for (const Setting &s : m.settings) {
+        QString t = QString("%1:%2.%3").arg(s.name).arg(s.siid).arg(s.piid);
+        if (s.type == Setting::Choice) for (const auto &c : s.choices) t += QString(",%1=%2").arg(c.second).arg(c.first);
+        else if (s.type == Setting::Number) t += QString(",%1-%2").arg(s.from).arg(s.to);
+        else t += s.type == Setting::Bool ? ",bool" : ",time";
+        for (qint64 n : s.other) t += QString(",%1=?").arg(n);
+        l << t + (s.readOnly ? ",ro" : "") + (s.doubt ? ",doubt" : "");
+    }
+    l.sort();
+    return l.join(' ');
+}
+
 /* The catalogue: home.miot-spec.com/spec/<model>, 2026-12-23. */
 static void definitions()
 {
     const QHash<QString, Model> m = models_read(models());
-    const auto text = [&](const char *model) {
-        QStringList l;
-        for (const Setting &s : m.value(model).settings) {
-            QString t = QString("%1:%2.%3").arg(s.name).arg(s.siid).arg(s.piid);
-            if (s.type == Setting::Choice) for (const auto &c : s.choices) t += QString(",%1=%2").arg(c.second).arg(c.first);
-            else if (s.type == Setting::Number) t += QString(",%1-%2").arg(s.from).arg(s.to);
-            else t += s.type == Setting::Bool ? ",bool" : ",time";
-            l << t + (s.readOnly ? ",ro" : "");
-        }
-        l.sort();
-        return l.join(' ');
-    };
+    const auto text = [&](const char *model) { return described(m.value(model)); };
     CHECK(m.size() == 3);
     CHECK(text("chuangmi.camera.ipc019") == "card_recording:2.7,1=never,2=motion,3=always flip:2.2,0=0,180=180 hdr:2.5,bool low_light_colour:2.6,bool "
           "night_vision:2.3,0=auto,1=off,2=on power:2.1,bool time_stamp:2.4,bool tracking:2.8,bool,ro");
@@ -94,6 +101,49 @@ static void definitions()
                                 R"({"id":"2.1","type":"choice"})", R"({"id":"2.1","type":"choice","values":{"a":1,"b":1}})", R"({"id":"2.1","type":"choice","values":{"a":"1"}})" };
     for (const char *b : bad) CHECK(models_read(QJsonDocument::fromJson(QByteArray(R"({"good":{"a":{"id":"2.1","type":"bool"}},"bad":{"a":)") + b + "}}").object()).keys() == QStringList("good"));
     CHECK(models_read(QJsonDocument::fromJson(R"({"twice":{"a":{"id":"2.1","type":"bool"},"b":{"id":"2.1","type":"bool"}},"empty":{}})").object()).isEmpty());
+}
+
+/* The file of the settings that were not compared with a camera, against the catalogue of 2026-12-24 as it was read by hand. */
+static void catalogue()
+{
+    const QJsonObject tested = models(), more = untested(); const QHash<QString, Model> m = models_read(QJsonObject(), more);
+    QStringList known, doubts; for (const QJsonValue &v : file("camera-profiles.json").array()) known << v.toObject().value("model").toString();
+    int settings = 0; for (const QString &k : more.keys()) { CHECK(known.contains(k) && !tested.contains(k) && m.value(k).settings.size() == more.value(k).toObject().size()); settings += m.value(k).settings.size(); }
+    CHECK(m.size() == 36 && settings == 627 && known.size() == 37);      /* the one that is left is in models.json */
+    for (QHash<QString, Model>::const_iterator i = m.constBegin(); i != m.constEnd(); ++i) for (const Setting &s : i->settings) {
+        CHECK(s.untested && s.readOnly == (s.name == "card_status" || s.name == "card_total" || s.name == "card_free" || s.name == "card_used" || s.name == "card_ejected_notice"));
+        if (s.doubt) doubts << i.key().section('.', 2) + '/' + s.name;
+    }
+    doubts.sort(); CHECK(doubts == QStringList({ "080ao1/card_recording", "090ac1/card_recording", "091ac1/card_recording", "096ac1/card_recording", "700sa/motion_sensitivity", "92ac1/card_recording", "c01a01/card_recording", "c01a02/card_recording",
+                                                "c302n/card_recording", "c500a/card_recording", "hlc6/card_recording", "hlc8/motion_sensitivity", "hlc9a/motion_sensitivity", "mod11/night_vision", "mod13/night_vision" }));
+    const QString motion = "motion_detection:5.1,bool motion_from:5.4,time motion_interval:5.2,1-30 motion_sensitivity:5.3,%1 motion_to:5.5,time ", usual = motion.arg("0=low,1=medium,2=high");
+    const auto text = [&](const char *model) { return described(m.value(model)); };
+    CHECK(text("isa.camera.hlc6") == "card_recording:2.5,1=never,2=always,3=motion,doubt flip:2.2,0=0,180=180 night_vision:2.3,0=auto,1=off,2=on power:2.1,bool time_stamp:2.4,bool");
+    CHECK(text("mxiang.camera.mod11") == "card_free:3.3,0-99999999999999,ro card_recording:2.7,0=always,1=motion,2=never card_status:3.1,0=normal,1=missing,2=full,3=broken,4=formatting,5=ejected,ro card_total:3.2,0-99999999999999,ro card_used:3.4,0-99999999999999,ro "
+          "flip:2.2,0=0,180=180 hdr:2.5,bool " + QString(usual).replace("1-30", "1-60") + "night_vision:2.3,0=off,1=on,2=auto,doubt status_light:4.1,bool time_stamp:2.4,bool");
+    CHECK(text("xiaomi.camera.096ac1") == "card_ejected_notice:3.5,bool,ro card_free:3.3,0-2147483648,ro card_recording:2.11,0=always,1=motion,2=never,3=?,doubt "
+          "card_status:3.1,0=normal,1=missing,2=full,3=broken,4=formatting,5=ejected,8=uninitialized,9=too_small,10=file_error,11=incompatible,ro card_total:3.2,0-2147483648,ro card_used:3.4,0-2147483648,ro "
+          "low_light_colour:2.7,bool " + usual + "night_vision:2.3,0=off,1=on,2=auto power:2.1,bool time_stamp:2.5,bool tracking:2.9,bool");
+    CHECK(text("isa.camera.hlzoom") == "card_free:4.3,0-268435456,ro card_recording:2.7,0=never,1=motion,2=always "
+          "card_status:4.1,0=normal,1=missing,2=full,3=broken,4=formatting,5=ejected,6=uninitialized,7=too_small,8=incompatible,9=file_error,ro card_total:4.2,0-268435456,ro card_used:4.4,0-268435456,ro "
+          "flip:2.2,0=0,180=180 " + motion.arg("1=low,2=medium,3=high") + "night_vision:6.24,0=off,1=on,2=auto power:2.1,bool status_light:3.1,bool time_stamp:2.4,bool tracking:2.8,bool");
+    CHECK(text("xiaomi.camera.082ac1") == "card_ejected_notice:3.5,bool,ro card_free:3.3,0-2147483648,ro card_recording:2.11,0=never,1=motion,2=always "
+          "card_status:3.1,0=normal,1=missing,2=full,3=broken,4=formatting,5=ejected,6=repairing,7=ejecting,8=uninitialized,10=file_error,11=incompatible,9=?,ro card_total:3.2,0-2147483648,ro card_used:3.4,0-2147483648,ro "
+          "flip:2.4,0=0,180=180 low_light_colour:2.7,bool " + usual + "night_vision:2.3,0=on,1=off,2=auto,3=on_colour,4=auto_colour,5=smart_colour power:2.22,bool status_light:4.1,bool time_stamp:2.5,bool tracking:2.9,bool");
+    CHECK(text("mxiang.camera.c500ch") == "card_ejected_notice:3.5,bool,ro card_free:3.3,0-2147483648,ro card_recording:2.11,0=never,1=motion,2=always card_status:3.1,0-100,ro card_total:3.2,0-2147483648,ro card_used:3.4,0-2147483648,ro "
+          "flip:2.4,0=0,90=90,180=180,270=270 hdr:2.13,bool human_tracking:2.9,bool low_light_colour:2.7,bool " + usual + "night_vision:2.3,0=off,1=on,2=auto power:2.1,bool status_light:4.1,bool time_stamp:2.5,bool tracking:2.8,bool wdr:2.6,bool");
+    /* the names and the words of models.json are known here too: corrections are made of them */
+    for (const Model &x : models_read(tested)) for (const Setting &s : x.settings) { CHECK(setting_can_be(s.name, s.type) && !s.untested && !s.doubt); for (const auto &c : s.choices) CHECK(setting_words(s.name).contains(c.first)); }
+
+    /* what is not known here is not taken: the model is left out, the others and the tested ones stay */
+    const char *const bad[] = { R"("reboot":{"id":"2.1","type":"bool"})", R"("power":{"id":"2.1","type":"number","range":[0,1]})", R"("night_vision":{"id":"2.1","type":"choice","values":{"sometimes":1}})", R"("power":{"id":"2.1","type":"bool","tested":true})",
+                                R"("power":{"id":"2.1","type":"bool","doubt":"no"})", R"("power":{"id":"2.1","type":"bool","read_only":1})", R"("card_status":{"id":"2.1","type":"number","range":[0,9]})", R"("card_total":{"id":"2.1","type":"number","range":[0,9],"read_only":false})",
+                                R"("card_recording":{"id":"2.1","type":"choice","values":{"always":1},"other":[1]})", R"("card_recording":{"id":"2.1","type":"choice","values":{"always":1},"other":["2"]})", R"("card_recording":{"id":"2.1","type":"choice","values":{"always":1},"other":2})", R"("power":{"id":"2.1","type":"bool","other":[2]})",
+                                R"("power":{"id":"2.1","type":"bool"},"hdr":{"id":"2.1","type":"bool"})", R"("power":{"id":"2.0","type":"bool"})" };
+    for (const char *b : bad) { const auto x = models_read(tested, json(QByteArray(R"({"good":{"power":{"id":"2.1","type":"bool"}},"bad":{)") + b + "}}")); CHECK(x.size() == 4 && x.contains("good") && !x.contains("bad") && described(x.value("xiaomi.camera.c201")) == described(models_read(tested).value("xiaomi.camera.c201"))); }
+    /* one model in both files: what was tested wins, by its name and by its property; the rest is added */
+    const auto both = models_read(json(R"({"x":{"hdr":{"id":"2.5","type":"bool"},"power":{"id":"2.1","type":"bool"}}})"), json(R"({"x":{"hdr":{"id":"2.9","type":"bool"},"wdr":{"id":"2.1","type":"bool"},"tracking":{"id":"2.8","type":"bool"}}})")).value("x");
+    CHECK(described(both) == "hdr:2.5,bool power:2.1,bool tracking:2.8,bool" && !both.find("hdr")->untested && both.find("tracking")->untested);
 }
 
 struct Cam : FakeCell { Cam(const char *did, int state, const char *model = "chuangmi.camera.026c02") : FakeCell(did, "n", state) { cam.model = model; } };
@@ -286,7 +336,7 @@ int main(int argc, char **argv)
     CHECK(put_cloud(base(), cover, cover + sizeof cover)); if (fails) return 1;
     QApplication app(argc, argv);
     S::clock = [] { return now; };
-    definitions(); reading(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
+    definitions(); catalogue(); reading(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
