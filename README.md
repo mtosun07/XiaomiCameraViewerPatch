@@ -57,6 +57,7 @@ Click **SD card recordings** in the title bar of the app, or in the user menu.
 - **Import from card:** put the camera's SD card in a card reader and copy the recordings from there. For a full card this is much faster than Wi-Fi. Nothing on the card is changed. It works with cards that have a folder `MIJIA_RECORD_VIDEO`, and with those of the C201, which have files such as `video_0002_0_10_<first>_<last>.mp4` instead.
 - **Folders:** one for each day, or one for each camera.
 - **Show in folder**, in the menu of the right mouse button, opens Windows Explorer with the recording selected.
+- **Save anyway**, in the same menu, is for a recording that failed because it is damaged on the card, for example after a power failure. What the camera has of it is saved, and the file name ends in `-damaged`. Your player may show only a part of it, or nothing. Such a file is marked in the list and is left out of joined videos. This is never done automatically.
 - If downloads need your attention while the window is closed, the button in the title bar gets a red frame and a dot. Point at it to see why.
 - What you have downloaded stays in the list when the camera is offline or no longer in the app.
 - A small preview, without sound.

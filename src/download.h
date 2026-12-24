@@ -31,7 +31,8 @@ typedef enum {
     DL_E_REFUSED,               /* the answer was not a video, e.g. the clip was overwritten */
     DL_E_INCOMPLETE,            /* the transfer stopped before the end */
     DL_E_TOO_LARGE,
-    DL_E_DAMAGED,               /* all of it came, but it ends inside one of its parts: the camera has no more of it */
+    DL_E_DAMAGED,               /* all of it came, but it ends inside one of its parts: the camera has no more of it.
+                                 * With DL_DONE and DL_SKIPPED: that is what the file has, see dl_add */
     DL_E_DISK                   /* os_error has the Windows error code */
 } dl_error;
 
@@ -47,7 +48,11 @@ typedef struct {
     DWORD    os_error;
     DWORD    received, size;    /* bytes; size is 0 while unknown */
     int      first;             /* 1 goes before the others of the camera, 2 before those */
+    int      keep;              /* also what is damaged is saved */
 } dl_job;
+
+/* At the end of the name of a file that was saved although it is damaged, before ".mp4". */
+#define DL_DAMAGED L"-damaged"
 
 /* For the module that is loaded in place of libmiss.dll. */
 int  dl_start(dl_send_fn send);
@@ -61,11 +66,13 @@ int  dl_received(void *session, const void *data, unsigned len);    /* 1: keep i
 unsigned dl_cameras(dl_camera *out, unsigned max);
 unsigned dl_clips(const char *did, dl_clip *out, unsigned max);     /* oldest first */
 unsigned dl_jobs(dl_job *out, unsigned max);
-unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first);   /* job id, 0 on failure */
+/* Returns the ID of the job, or 0. With keep, a recording that is damaged on the card is saved as it is, and DL_DAMAGED is
+ * added to the name. One that turns out to be whole gets the path as it is given. A transfer that stopped early fails all the same. */
+unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first, int keep);
 void     dl_move(unsigned id, const WCHAR *path);                   /* another target for a job that is not over */
 int      dl_paused(void);                                           /* 1: the disk is full, 2: its drive is gone; goes on by itself */
 void     dl_cancel(unsigned id);                                    /* 0: all jobs */
-void     dl_forget(const char *did, DWORD start, unsigned before);  /* drops what is done up to that clip, with a smaller ID */
+void     dl_forget(const char *did, DWORD start, unsigned before);  /* drops what is done up to that clip, with a smaller ID, and with it what failed before for the same clips */
 LONG     dl_version(void);                                          /* changes when any of the above changes */
 
 /* There is nothing to be gained from asking again. */

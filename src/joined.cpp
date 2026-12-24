@@ -199,8 +199,8 @@ int Library::groupEnd(const QVector<dl_clip> &clips, int first, const JoinChoice
 
 QVector<dl_clip> Library::notJoined(const QByteArray &did, QVector<dl_clip> clips) const
 {
-    const QHash<DWORD, QString> joined = m_joined.value(did);
-    clips.erase(std::remove_if(clips.begin(), clips.end(), [&](const dl_clip &k) { return joined.contains(k.start) || inJoin(ClipKey(did, k.start)); }), clips.end());
+    const QHash<DWORD, QString> joined = m_joined.value(did), alone = m_alone.value(did), damaged = m_damaged.value(did);
+    clips.erase(std::remove_if(clips.begin(), clips.end(), [&](const dl_clip &k) { return joined.contains(k.start) || (damaged.contains(k.start) && !alone.contains(k.start)) || inJoin(ClipKey(did, k.start)); }), clips.end());
     std::sort(clips.begin(), clips.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
     return clips;
 }
@@ -345,6 +345,7 @@ bool Library::lookAtGroup(Group &g, const dl_camera &c, const QDateTime &now)
     const auto earlier = [](const Member &a, const Member &b) { return a.clip.start < b.clip.start; };
     if (!std::is_sorted(g.clips.cbegin(), g.clips.cend(), earlier)) std::sort(g.clips.begin(), g.clips.end(), earlier);
     for (Member &m : g.clips) {
+        if (isDamaged(c, m.clip.start)) continue;               /* the others go without it, and its file stays */
         const dl_job j = m_jobs.value(ClipKey(g.did, m.clip.start), dl_job());
         if (j.id && j.state == DL_SKIPPED) m.own = false;       /* the file was there already, although nobody knew: the drive was away, for example */
         if (joined.contains(m.clip.start)) {                    /* done: only what was downloaded for it goes */
@@ -436,7 +437,7 @@ void Library::joinStep(const QDateTime &now)
 QString nativePath(const QString &path)
 {
     const QString p = QDir::toNativeSeparators(path);
-    return p.size() < 248 ? p : p.startsWith("\\\\") ? "\\\\?\\UNC" + p.mid(1) : "\\\\?\\" + p;
+    return p.size() < 240 ? p : p.startsWith("\\\\") ? "\\\\?\\UNC" + p.mid(1) : "\\\\?\\" + p;
 }
 
 /* ---- videos in a place that the user chose ---- */
@@ -506,6 +507,7 @@ QSet<DWORD> Library::outside(const dl_camera &c, const QVector<dl_clip> &clips)
 bool Library::exportJoined(const dl_camera &c, QVector<dl_clip> clips, const JoinChoice &how, const QString &target, bool folder)
 {
     Offsets offsets = { -1, false, 0 };
+    clips.erase(std::remove_if(clips.begin(), clips.end(), [&](const dl_clip &k) { return isDamaged(c, k.start); }), clips.end());
     std::sort(clips.begin(), clips.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
     if (!folder) for (const dl_clip &k : clips) if (!QDir::cleanPath(source(c, k).file).compare(QDir::cleanPath(target), Qt::CaseInsensitive)) return false;
     forgetExport();

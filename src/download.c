@@ -342,6 +342,20 @@ static void make_folders(WCHAR *path)
         if (*p == L'\\' && p > path && p[-1] != L':' && p[-1] != L'\\') { *p = 0; CreateDirectoryW(path, NULL); *p = L'\\'; }
 }
 
+/* The name that a damaged recording gets. */
+static WCHAR *damaged_name(const WCHAR *path)
+{
+    const size_t len = wcslen(path), more = wcslen(DL_DAMAGED);
+    const WCHAR *dot = wcsrchr(path, L'.');
+    const size_t base = dot ? (size_t)(dot - path) : len;
+    WCHAR *p = (WCHAR *)malloc((len + more + 1) * sizeof *p);
+    if (!p) return NULL;
+    memcpy(p, path, base * sizeof *p);
+    memcpy(p + base, DL_DAMAGED, more * sizeof *p);
+    memcpy(p + base + more, path + base, (len - base + 1) * sizeof *p);
+    return p;
+}
+
 /* Written under another name first, and on the disk before it gets its own, so a file with the final name is always whole. */
 static DWORD save(WCHAR *path, const BYTE *p, unsigned n)
 {
@@ -472,8 +486,9 @@ static void check_target(unsigned id, WCHAR *path)
 static void step(session_t *s)
 {
     buf_t data = {0};
-    WCHAR *path = NULL, *target = NULL;
+    WCHAR *path = NULL, *name = NULL, *target = NULL;
     unsigned id = 0, saved = 0, lead = 0;
+    int cut = 0;
     DWORD now;
     job_t *k;
 
@@ -499,8 +514,9 @@ static void step(session_t *s)
         else if (s->too_large == 1) end_job(k, DL_FAILED, DL_E_TOO_LARGE, 0);
         else if (!whole || s->too_large) retry_job(k, DL_E_INCOMPLETE);
         else if (s->data.n < s->lead + 12 || memcmp(s->data.p + s->lead + 4, "ftyp", 4)) end_job(k, DL_FAILED, DL_E_REFUSED, 0);
-        else if (cut_short(s->data.p + s->lead, s->data.n - s->lead)) retry_job(k, s->want ? DL_E_DAMAGED : DL_E_INCOMPLETE);
-        else if ((path = _wcsdup(k->path)) == NULL) end_job(k, DL_FAILED, DL_E_DISK, ERROR_NOT_ENOUGH_MEMORY);
+        /* Without a length, a transfer that stopped early looks the same. */
+        else if ((cut = cut_short(s->data.p + s->lead, s->data.n - s->lead)) != 0 && !(k->j.keep && s->want)) retry_job(k, s->want ? DL_E_DAMAGED : DL_E_INCOMPLETE);
+        else if ((name = cut ? damaged_name(k->path) : _wcsdup(k->path)) == NULL || (path = _wcsdup(k->path)) == NULL) end_job(k, DL_FAILED, DL_E_DISK, ERROR_NOT_ENOUGH_MEMORY);
         else { saved = s->job; lead = s->lead; data = s->data; memset(&s->data, 0, sizeof s->data); }
         end_file(s);
     }
@@ -526,7 +542,8 @@ out:
     LeaveCriticalSection(&s->send_cs);
 
     if (path) {
-        DWORD e = save(path, data.p + lead, data.n - lead);
+        DWORD e = save(name, data.p + lead, data.n - lead);
+        dl_error what = cut ? DL_E_DAMAGED : DL_OK;
         int pause = is_full(e) ? 1 : e && e != ERROR_ALREADY_EXISTS && e != ERROR_FILE_EXISTS && root_gone(path) ? 2 : 0;
         EnterCriticalSection(&g_cs);
         k = find_job(saved);
@@ -535,10 +552,10 @@ out:
             k->j.state = DL_QUEUED; k->j.received = 0; k->tries--; k->checked = 0; pause = 0;
             changed();
         } else if (k) {
-            if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS) end_job(k, DL_SKIPPED, DL_OK, 0);
+            if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS) end_job(k, DL_SKIPPED, what, 0);
             else if (pause) {
                 if (k->j.state == DL_ACTIVE) { k->j.state = DL_QUEUED; k->j.received = 0; k->tries--; k->checked = 0; }
-            } else end_job(k, e ? DL_FAILED : DL_DONE, e ? DL_E_DISK : DL_OK, e);
+            } else end_job(k, e ? DL_FAILED : DL_DONE, e ? DL_E_DISK : what, e);
         }
         if (pause) set_full(pause, path, data.n);
         else if (!e && k && k->j.first != PREVIEW) g_full_wait = T_SPACE;
@@ -546,6 +563,7 @@ out:
         free(path);
         buf_free(&data);
     }
+    free(name);
     if (target) check_target(id, target);
 }
 
@@ -711,7 +729,7 @@ unsigned dl_jobs(dl_job *out, unsigned max)
     return n;
 }
 
-unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first)
+unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first, int keep)
 {
     WCHAR *copy;
     unsigned id = 0;
@@ -729,6 +747,7 @@ unsigned dl_add(const char *did, dl_clip clip, const WCHAR *path, int first)
         copy_id(k->j.did, did);
         k->j.clip = clip;
         k->j.first = first;
+        k->j.keep = keep;
         k->path = copy;
         changed();
     }
@@ -782,15 +801,48 @@ void dl_cancel(unsigned id)
     LeaveCriticalSection(&g_cs);
 }
 
+typedef struct { DWORD start; unsigned id; } done_t;
+
+static int __cdecl by_clip(const void *a, const void *b)
+{
+    const done_t *x = (const done_t *)a, *y = (const done_t *)b;
+    return x->start != y->start ? (x->start < y->start ? -1 : 1) : x->id < y->id ? -1 : x->id > y->id;
+}
+
+/* Whether one of them is a later job for the same clip. */
+static int done_since(const done_t *done, unsigned n, const dl_job *j)
+{
+    done_t failed;
+    unsigned a = 0, b = n;
+    failed.start = j->clip.start; failed.id = j->id;
+    while (a < b) {
+        unsigned m = a + (b - a) / 2;
+        if (by_clip(&done[m], &failed) > 0) b = m; else a = m + 1;
+    }
+    return a < n && done[a].start == failed.start;
+}
+
 void dl_forget(const char *did, DWORD start, unsigned before)
 {
-    unsigned i, n = 0;
+    unsigned i, n = 0, done_n = 0;
+    done_t *done;
     enter();
+    done = (done_t *)malloc((g_job_n + 1) * sizeof *done);
+    for (i = 0; done && i < g_job_n; i++) {
+        const dl_job *j = &g_jobs[i].j;
+        if ((j->state != DL_DONE && j->state != DL_SKIPPED) || j->id >= before || j->clip.start > start || strcmp(j->did, did)) continue;
+        done[done_n].start = j->clip.start; done[done_n++].id = j->id;
+    }
+    if (!done_n) { LeaveCriticalSection(&g_cs); free(done); return; }
+    qsort(done, done_n, sizeof *done, by_clip);
     for (i = 0; i < g_job_n; i++) {
         const dl_job *j = &g_jobs[i].j;
-        if ((j->state == DL_DONE || j->state == DL_SKIPPED) && j->id < before && j->clip.start <= start && !strcmp(j->did, did)) free(g_jobs[i].path);
+        const int over = j->state == DL_DONE || j->state == DL_SKIPPED;
+        /* Without the job that was done, the clip would count as failed again. */
+        if (j->clip.start <= start && !strcmp(j->did, did) && ((over && j->id < before) || (j->state == DL_FAILED && done_since(done, done_n, j)))) free(g_jobs[i].path);
         else g_jobs[n++] = g_jobs[i];
     }
+    free(done);
     if (n != g_job_n) { g_job_n = n; changed(); }
     LeaveCriticalSection(&g_cs);
 }

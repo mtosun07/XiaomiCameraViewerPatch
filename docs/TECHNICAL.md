@@ -104,6 +104,24 @@ The app asks for the list of recordings over the file channel (RDT). The module 
 
 The channel carries one request at a time. The module waits until the app's own request is answered, and keeps the replies to its own requests from the app.
 
+A reply is only saved if as much came as it says, and if it is a video whose parts (the boxes of the MP4 file) are all complete. What can go wrong:
+
+| Reply | Result |
+|---|---|
+| Fewer bytes than its size says, or a part of the video is not complete and the size is 0 | The transfer was interrupted. Tried again, three times in all |
+| As many bytes as its size says, but the last part of the video is not complete | The recording is damaged on the card. Tried again, three times in all |
+| Not a video | Not tried again |
+
+#### Damaged recordings
+
+A recording that failed because it is damaged on the card can be saved with **Save anyway**. It is requested once more, and this request has a mark in the queue (`keep` in `src/download.h`). Only for such a request the second row of the table does not count: what came is written as it is. The other two rows still apply, so an interrupted transfer is never saved.
+
+- The name gets `-damaged` at its end: `2026-12-05_07-00-00+0300-<ID>-damaged.mp4`. If the camera sends all of the recording this time, it gets its ordinary name and is a recording like any other.
+- The file is recognized by its name, in every folder of the camera. The window lists it as **Saved, but damaged**.
+- It never goes into a joined video and is not counted when the window says what comes of a selection. A video of several recordings that waits for it is made without it.
+- Automatic downloads do not request the recording again, and never save a damaged one by themselves. The import from a card takes it for one that is here already.
+- If there is a whole file of the same recording too, that one counts.
+
 ### Windows of the app
 
 The module runs inside the app's process and uses the Qt files that the app ships with. It starts with `qAddPreRoutine` when the app creates its `QApplication`, and finds the app's menus, buttons and camera cells by their Qt class and object names.
@@ -260,7 +278,7 @@ This applies to all downloads in the queue, not only to automatic ones. A camera
 
 | Place | Content |
 |---|---|
-| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini` (also the last known camera settings and the changes that wait, in the group `camera`, by camera ID), `queue.txt` (waiting downloads), `joins.txt` (videos to be joined) |
+| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini` (also the last known camera settings and the changes that wait, in the group `camera`, by camera ID), `queue.txt` (waiting downloads, a line for each: camera ID, start, length, 1 if it goes first or 0, and then 1 only if it is saved although it is damaged), `joins.txt` (videos to be joined) |
 | `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
 | `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
@@ -271,7 +289,7 @@ The app runs as administrator, but the temporary folder and usually the folder o
 
 Videos and folders are opened through the Windows Explorer of the desktop, so that the player does not run as administrator. **Show in folder** starts `explorer.exe /select,"<path>"` in the same way, for videos in the folder of the recordings only. If that is not possible, or the path is longer than Explorer accepts (259 characters), they are not opened and the window shows where they are.
 
-The folder of a camera is `Name [model ID]` and is found by the ID, so a new name does not matter. A recording is named after its start in local time with the UTC offset, then the camera ID: `2026-12-05_07-00-00+0300-<ID>.mp4`.
+The folder of a camera is `Name [model ID]` and is found by the ID, so a new name does not matter. A recording is named after its start in local time with the UTC offset, then the camera ID: `2026-12-05_07-00-00+0300-<ID>.mp4`. One that was saved although it is damaged has `-damaged` behind the ID, see [Damaged recordings](#damaged-recordings).
 
 ### Time range
 

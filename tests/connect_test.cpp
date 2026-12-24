@@ -22,7 +22,7 @@ int dl_paused() { return full; }
 void dl_cancel(unsigned) {}
 void dl_forget(const char *, DWORD, unsigned) {}
 void dl_move(unsigned, const WCHAR *) {}
-unsigned dl_add(const char *, dl_clip, const WCHAR *, int) { return 0; }
+unsigned dl_add(const char *, dl_clip, const WCHAR *, int, int) { return 0; }
 static void connected(const char *did, bool on)
 {
     for (dl_camera &c : cams) if (!strcmp(c.did, did)) { c.connected = on; return; }

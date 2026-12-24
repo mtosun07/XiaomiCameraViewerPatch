@@ -438,6 +438,37 @@ int main(int argc, char **argv)
         look(); CHECK(wait([&] { return unmarked(); }) && bar->text().startsWith("1 / 1") && error->isVisible() && error->text() == why);
         w->hide(); w->show(); CHECK(!error->isVisible()); w->hide(); CHECK(QFile::remove(target)); w->show(); views->setCurrentRow(6); CHECK(text(64, 3).isEmpty());
     }
+    /* one that is damaged on the card is saved all the same if the user wants it, and only that one */
+    {
+        DWORD *cut = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_damaged")), *refuse = reinterpret_cast<DWORD *>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_refused")); CHECK(cut && refuse); if (!cut || !refuse) return 1;
+        const QString anyway = "Yine de kaydet", broken = QString::fromUtf8("Ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1z: kay\xC4\xB1t karttaki h\xC3\xA2liyle bozuk"), kept_text = "Bozuk kaydedildi", folder = QFileInfo(f.fileName()).path();
+        const auto file = [&](int row) { return folder + '/' + d + '_' + text(row, 1).replace(':', '-') + f.fileName().right(19); }; const QString whole = file(63), mine = QString(whole).replace(".mp4", "-damaged.mp4");
+        *cut = *base + 8 * 1200; CHECK(text(63, 1) == "02:50:00" && text(63, 3).isEmpty()); pick(63); CHECK(menuEntry(anyway) == -1);
+        twice(69); CHECK(wait([&] { return text(69, 3) == refused; })); pick(69); CHECK(menuEntry(anyway) == -1);        /* another failure */
+        twice(63); CHECK(wait([&] { return text(63, 3) == broken; }, 25000) && !QFile::exists(whole) && !QFile::exists(mine)); pick(63);
+        const auto use = [&](QAction *language) { languages->show(); click(languages, language); QCoreApplication::processEvents(); QCoreApplication::processEvents(); };
+        const auto menuTexts = [&] { QStringList seen; soon([&] { for (QWidget *m : QApplication::topLevelWidgets()) if (m->objectName() == "clip_menu") { seen = entries(static_cast<QMenu *>(m)); m->grab().save(dir + "/menu-damaged.png"); m->close(); return true; } return false; }); emit table->customContextMenuRequested(table->visualRect(table->currentIndex()).center()); return seen; };
+        const QString anyway_zh = QString::fromUtf8("\xE4\xBB\x8D\xE7\x84\xB6\xE4\xBF\x9D\xE5\xAD\x98");
+        use(english); CHECK(menuTexts().value(1) == "Save anyway"); use(zh); CHECK(menuTexts().value(1) == anyway_zh); use(turkish); CHECK(menuTexts() == QStringList({ show_text, anyway, go->text(), some->text(), del->text() }));
+        /* it does not come: the user can ask for it again */
+        *refuse = *cut; pick(63); CHECK(menuEntry(anyway) == 1 && wait([&] { return text(63, 3) == refused; }) && !QFile::exists(mine)); *refuse = 0;
+        /* with others in the selection, only this one */
+        pick(62); pick(63, Qt::ControlModifier); CHECK(menuEntry(anyway) == 1); { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); CHECK(q.open(QIODevice::ReadOnly) && q.readAll() == "123456789 " + QByteArray::number(uint(*cut)) + " 60 0 1\n"); }
+        CHECK(wait([&] { return text(63, 3) == kept_text; }) && bar->text().startsWith("1 / 1") && text(62, 3).isEmpty() && !QFile::exists(whole) && QFileInfo(mine).size() == 200000);
+        const auto red = [&](int row) { return rows->index(row, 3).data(Qt::ForegroundRole).value<QColor>() == QColor(0xc6, 0x28, 0x28); }; CHECK(red(63) && !red(70) && text(70, 3) == saved_text);
+        pick(63); CHECK(menuEntry(anyway) == -1 && !go->isEnabled() && del->isEnabled()); shell_arguments[0] = 0; CHECK(menuEntry(show_text) == 1 && QString::fromWCharArray(shell_arguments) == "/select,\"" + QDir::toNativeSeparators(mine) + '"');
+        views->setCurrentRow(0); CHECK(text(0, 3) == kept_text && red(0)); views->setCurrentRow(6);
+        /* it is known the next time too, and its text has room in each language */
+        w->hide(); w->show(); views->setCurrentRow(6); pick(63);
+        const auto roomy = [&](const QString &t) { return text(63, 3) == t && table->columnWidth(3) >= table->fontMetrics().horizontalAdvance(t) + 12; };
+        use(english); views->setCurrentRow(6); pick(63); CHECK(roomy("Saved, but damaged")); w->grab().save(dir + "/damaged-en.png"); use(zh); views->setCurrentRow(6); pick(63); CHECK(roomy(QString::fromUtf8("\xE5\xB7\xB2\xE4\xBF\x9D\xE5\xAD\x98\xEF\xBC\x8C\xE4\xBD\x86\xE5\xBD\x95\xE5\x83\x8F\xE5\xB7\xB2\xE6\x8D\x9F\xE5\x9D\x8F"))); w->grab().save(dir + "/damaged-zh.png"); use(turkish); views->setCurrentRow(6); pick(63); CHECK(roomy(kept_text)); w->grab().save(dir + "/damaged-tr.png");
+        /* it has no part in a joined video, or in what is said about one: two others that are here are joined without it */
+        QComboBox *join = w->findChild<QComboBox *>("join"); QLabel *plan = w->findChild<QLabel *>("plan"); const auto way = [&](int i) { join->setCurrentIndex(i); emit join->activated(i); };
+        for (int row : { 61, 62 }) { QFile v(file(row)); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(row)); } w->hide(); w->show(); views->setCurrentRow(6); way(5);
+        pick(63); CHECK(plan->text() == " " && !go->isEnabled()); pick(64, Qt::ControlModifier); CHECK(plan->text() == QString::fromUtf8("Ayr\xC4\xB1 klip olarak kalacak kay\xC4\xB1t: 1") && go->text() == QString::fromUtf8("\xC4\xB0ndir (1)"));
+        pick(61); pick(63, Qt::ShiftModifier); CHECK(go->isEnabled() && go->text() == QString::fromUtf8("Birle\xC5\x9Ftir (2)") && plan->text() == QString::fromUtf8("2 kay\xC4\xB1ttan tek video \xC3\xA7\xC4\xB1kacak, uzunlu\xC4\x9Fu 2 dk")); way(0); for (int row : { 61, 62 }) CHECK(QFile::remove(file(row)));
+        w->hide(); w->show(); views->setCurrentRow(6); pick(63); answer("Sil"); del->click(); CHECK(deleted.last().endsWith("-damaged.mp4") && !QFile::exists(mine) && text(63, 3).isEmpty()); *cut = 0;
+    }
     QAbstractButton *stay = button(w, QString::fromUtf8("\xC4\xB0ndirme s\xC3\xBCrerken")); CHECK(stay && !stay->isChecked() && awake == ES_CONTINUOUS); if (!stay) return 1;
     stay->click();
     /* joined videos: two clips that are here, one that is not a video, and one that comes */

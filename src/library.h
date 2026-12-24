@@ -17,7 +17,7 @@ QString offsetText(const QDateTime &t);                     /* from UTC: "+0300"
 QString fileId(const QByteArray &did);                      /* the camera ID at the end of file names */
 DWORD flushFile(const QString &path);                       /* onto the disk; an error of Windows, or 0 */
 int fatEntries(const QString &name);                        /* that a file takes in a folder of a FAT drive */
-QString nativePath(const QString &path);                    /* for functions of Windows, also when it is long */
+QString nativePath(const QString &path);                    /* for functions of Windows, also when it is long. There is room for more at the end of the name */
 
 enum AutoMode { AutoOff, AutoAlways, AutoDaily };
 
@@ -74,10 +74,12 @@ public:
     QString path(const dl_camera &c, const dl_clip &clip);  /* of the clip alone: where it is, or where it will be */
     QSet<DWORD> saved(const dl_camera &c);                  /* start times of the clips that are here, alone or in a joined video; looked for once */
     QSet<DWORD> joined(const dl_camera &c);                 /* those in a joined video that are not here as a file of their own too */
+    QSet<DWORD> damaged(const dl_camera &c);                /* those that are only here as a file that is damaged: they never go into a joined video */
     QString joinedFile(const dl_camera &c, DWORD start);    /* the joined video that has the clip, or nothing */
     void lookAgain() { m_saved.clear(); m_lookedForPast = false; }      /* files may have been moved or deleted */
 
-    bool add(const dl_camera &c, const dl_clip &clip, bool first = false);  /* false: already in the queue, or it failed */
+    bool add(const dl_camera &c, const dl_clip &clip, bool first = false, bool keep = false);  /* false: already in the queue, or it failed. keep: see dl_add() */
+    bool addDamaged(const dl_camera &c, const dl_clip &clip);   /* once more, and saved although it is damaged. Only when the user wants it */
     void cancelAll();
     void cancel(const QSet<ClipKey> &clips);
     void cancelCamera(const QByteArray &did);
@@ -169,7 +171,7 @@ private:
     static Bucket bucket(const JoinChoice &how, DWORD start);
     static Bucket bucket(const JoinChoice &how, DWORD start, int offset);
     static int groupEnd(const QVector<dl_clip> &clips, int first, const JoinChoice &how, Offsets &offsets);   /* the first clip that is not in the same video */
-    QVector<dl_clip> notJoined(const QByteArray &did, QVector<dl_clip> clips) const;    /* oldest first, without those in a joined video or waiting for one */
+    QVector<dl_clip> notJoined(const QByteArray &did, QVector<dl_clip> clips) const;    /* oldest first, without those in a joined video or waiting for one, and without damaged ones. After saved() */
     Group &group(const QByteArray &did, bool automatic, const JoinChoice &how, DWORD start);
     void noteJoins();
     bool periodOver(const Group &g, const dl_camera &c, const QDateTime &now);
@@ -189,6 +191,8 @@ private:
     QVector<Group> m_groups;
     QSet<ClipKey> m_joining;                                /* the clips of all groups */
     QHash<QByteArray, QHash<DWORD, QString>> m_alone;       /* files of their own, as found by saved(): their places in the camera's folder */
+    QHash<QByteArray, QHash<DWORD, QString>> m_damaged;     /* the same for the files that are damaged */
+    bool isDamaged(const dl_camera &c, DWORD start);
     QHash<ClipKey, QString> m_targets;                      /* the same for the clips in the queue */
     QHash<QByteArray, QVector<int>> m_entries;              /* used in the folders "1", "2"... of the camera */
     bool m_fat = false;
@@ -216,7 +220,7 @@ private:
     const QSet<DWORD> &leftOut(const QByteArray &did);
     void storeLeft(const QByteArray &did);
     QHash<QByteArray, QSet<DWORD>> m_left;
-    struct Kept { QByteArray did; dl_clip clip; bool first; };
+    struct Kept { QByteArray did; dl_clip clip; bool first, keep; };
     QVector<Kept> m_kept;
     QByteArray m_stored;                                    /* content of the file */
     QVector<dl_camera> m_known, m_past;

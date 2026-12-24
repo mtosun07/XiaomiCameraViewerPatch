@@ -604,6 +604,7 @@ private:
         m_clips = c ? g_library->recordings(*c, &m_unlisted) : QVector<dl_clip>();
         m_saved.clear();
         m_inVideo.clear();
+        m_damaged.clear();
         if (c) here(*c);
         m_days.clear();
         for (int i = m_clips.size() - 1; i >= 0; i--) {     /* newest day first */
@@ -734,6 +735,7 @@ private:
         QVector<dl_clip> v;
         if (m_views->currentRow() == QueueView || g_library->joinChoice(false).period == JoinNone) return v;
         for (const Row &r : rows) {
+            if (damaged(r)) continue;
             if (coming(r) || !have(r) || (g_library->inJoin(ClipKey(r.did, r.clip.start)))) return QVector<dl_clip>();
             v << r.clip;                                    /* one that is only in a joined video is taken out of that */
         }
@@ -876,6 +878,26 @@ private:
         refresh();
     }
 
+    /* What failed because it is damaged on the card, or was to be saved all the same and did not come. */
+    bool canKeep(const Row &r) const
+    {
+        const dl_job j = g_library->jobs().value(ClipKey(r.did, r.clip.start), dl_job());
+        return j.id && j.state == DL_FAILED && (j.error == DL_E_DAMAGED || j.keep) && !have(r);
+    }
+
+    void keepDamaged(const QVector<Row> &rows)
+    {
+        QSet<QByteArray> dids;
+        if (g_library->folderThere()) {
+            g_library->refreshJobs();
+            const QVector<dl_camera> cams = cameras();
+            for (const Row &r : rows) for (const dl_camera &c : cams) if (r.did == c.did && canKeep(r) && g_library->addDamaged(c, r.clip)) dids.insert(r.did);
+            g_library->storeQueue();
+            want(dids);
+        }
+        refresh();
+    }
+
     using QDialog::show;
     void show(const QString &path, bool in_folder = false)
     {
@@ -984,6 +1006,7 @@ private:
         QString file;
         if (rows.size() == 1) for (const dl_camera &c : cameras()) if (rows[0].did == c.did) file = fileOf(c, rows[0].clip);
         menu.addAction(T("Show in folder"), this, [this, file] { show(file, true); })->setEnabled(!file.isEmpty());
+        if (std::any_of(rows.cbegin(), rows.cend(), [this](const Row &r) { return canKeep(r); })) menu.addAction(T("Save anyway"), this, [this, rows] { keepDamaged(rows); });
         entry(m_download);
         entry(m_cancelSome);
         entry(m_delete);
@@ -1047,7 +1070,9 @@ private:
     {
         m_saved = g_library->saved(c);
         m_inVideo = g_library->joined(c);
+        m_damaged = g_library->damaged(c);
     }
+    bool damaged(const Row &r) const { return r.did == m_did && m_damaged.contains(r.clip.start); }
     bool unlisted(const Row &r) const { return r.did == m_did && m_unlisted.contains(r.clip.start); }
     bool have(const Row &r) const { return r.did == m_did && m_saved.contains(r.clip.start); }
     bool coming(const Row &r) const
@@ -1144,11 +1169,13 @@ private:
         case DL_DONE:
         case DL_SKIPPED:                                    /* the file may be gone, or in another folder */
             if (r.did == m_did && m_views->currentRow() != QueueView) break;
+            if (j.error == DL_E_DAMAGED) { *color = RED; return T("Saved, but damaged"); }
             *color = GREEN;
             return T("Downloaded");
         default: break;
         }
         if (!have(r)) return QString();
+        if (damaged(r)) { *color = RED; return T("Saved, but damaged"); }
         *color = GREEN;
         return m_inVideo.contains(r.clip.start) ? T("In a joined video") : T("Downloaded");
     }
@@ -1285,7 +1312,7 @@ private:
     QVector<Day> m_days;                                    /* newest first */
     QSet<QByteArray> m_past;                                /* cameras that the app does not show any more */
     QSet<DWORD> m_unlisted;                                 /* clips that are only here */
-    QSet<DWORD> m_saved, m_inVideo;                         /* alone or in a joined video; the latter */
+    QSet<DWORD> m_saved, m_inVideo, m_damaged;              /* alone or in a joined video; the latter; saved although they are damaged */
 };
 
 QStringList downloads_trouble(Library *library, const Connector *connector, const QWidget *window) { return Window::trouble(library, connector, window); }

@@ -35,7 +35,7 @@ int dl_paused() { return 0; }
 void dl_cancel(unsigned) {}
 void dl_forget(const char *, DWORD, unsigned) {}
 void dl_move(unsigned, const WCHAR *) {}
-unsigned dl_add(const char *, dl_clip, const WCHAR *, int) { return 0; }
+unsigned dl_add(const char *, dl_clip, const WCHAR *, int, int) { return 0; }
 
 static BYTE cover[0x200000];
 static QDateTime now(QDate(2026, 12, 7), QTime(12, 0));

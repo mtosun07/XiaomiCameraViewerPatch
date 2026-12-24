@@ -28,9 +28,9 @@ static int paused; int dl_paused() { return paused; }
 static QVector<QPair<QByteArray, DWORD>> forgotten; static unsigned forgot_before;
 void dl_forget(const char *d, DWORD s, unsigned b) { forgotten << qMakePair(QByteArray(d), s); forgot_before = b; }
 void dl_move(unsigned id, const WCHAR *p) { paths[int(id) - 1] = QString::fromWCharArray(p); }
-unsigned dl_add(const char *d, dl_clip c, const WCHAR *p, int first)
+unsigned dl_add(const char *d, dl_clip c, const WCHAR *p, int first, int keep)
 {
-    dl_job j = {}; j.id = unsigned(queue.size()) + 1; strcpy(j.did, d); j.clip = c; j.first = first;
+    dl_job j = {}; j.id = unsigned(queue.size()) + 1; strcpy(j.did, d); j.clip = c; j.first = first; j.keep = keep;
     queue << j; paths << QString::fromWCharArray(p); return j.id;
 }
 
@@ -103,6 +103,7 @@ static void queueing()
     CHECK(l.add(c, k) && !l.add(c, k) && queue.size() == 1);
     CHECK(paths[0].endsWith(".mp4") && !paths[0].contains('/'));
     { const QString was = l.folder(); restart(); Library m; m.setFolder("C:/" + QString(200, 'd')); m.add(c, k); CHECK(paths[0].startsWith("\\\\?\\C:\\")); m.cancelAll(); restart(); m.setFolder(was); l.refreshJobs(); l.add(c, k); }     /* longer than Windows allows otherwise */
+    { const QString was = l.folder(); restart(); Library m; m.setFolder("C:/" + QString(175, 'd')); m.add(c, k); const int n = paths[0].remove("\\\\?\\").size(); CHECK(n > 239 && n < 248 && queue.size() == 1); restart(); m.add(c, { k.start + 60, 60 }); CHECK(paths[0].startsWith("\\\\?\\C:\\")); m.cancelAll(); restart(); m.setFolder(was); l.refreshJobs(); l.add(c, k); }     /* with what is put at the end of the name it would be too long */
     finish(DL_FAILED, DL_E_NO_REPLY); l.refreshJobs();
     CHECK(l.add(c, k) && queue.size() == 2);               /* a failed one can be asked for again */
     CHECK(!l.inBatch(queue[0]) && l.inBatch(queue[1]));    /* ... and counts from there */
@@ -386,6 +387,65 @@ static void joins(const QString &dir)
     }
     cams = { c };
     restart();
+}
+
+/* Saved although the camera has only a part of it. The files are good ones here, so nothing but the name keeps them out of a joined video. */
+static void damagedOnes(const QString &dir)
+{
+    const DWORD h = DWORD(QDateTime(QDate(2026, 12, 5), QTime(7, 0)).toSecsSinceEpoch()); const QDateTime t = at(h + 86400); const char id[] = "f123456789";
+    const auto clip = [&](int minute) { return dl_clip{ h + DWORD(minute) * 60, 60 }; };
+    const auto key = [&](int minute) { return ClipKey(id, h + DWORD(minute) * 60); };
+    const auto marked = [](const QString &path) { return path.left(path.size() - 4) + "-damaged.mp4"; };
+    const auto damage = [&](dl_job &j) { put(marked(QDir::fromNativeSeparators(paths[int(j.id) - 1])), int(j.clip.start / 60 % 100)); j.state = DL_DONE; j.error = DL_E_DAMAGED; };
+    const JoinChoice all = { JoinAll, 0 }; const QString queue_file = dir + "/config/XiaomiCameraViewerPatch/queue.txt";
+    restart(); cams = { camera(id, L"Cut") }; const dl_camera c = cams[0];
+    for (const bool one_folder : { false, true }) {
+        restart(); const QString d = dir + (one_folder ? "/damaged-one" : "/damaged-days"), top = d + "/Cut [some.model f123456789]/", name = one_folder ? stamp(h + 60).section('/', 1) : stamp(h + 60);
+        Library l; l.setFolder(d); l.setOneFolder(one_folder);
+        /* it fails, and comes again for the user: in the same place, with another name */
+        CHECK(l.add(c, clip(1)) && !queue[0].keep); finish(DL_FAILED, DL_E_DAMAGED); l.refreshJobs(); CHECK(l.addDamaged(c, clip(1)) && !l.addDamaged(c, clip(1)) && queue.size() == 2 && queue[1].keep == 1 && !queue[1].first && paths[1] == paths[0]);
+        CHECK(!l.saved(c).contains(h + 60) && l.damaged(c).isEmpty()); damage(queue[1]); l.refreshJobs();
+        CHECK(l.saved(c) == QSet<DWORD>({ h + 60 }) && l.damaged(c) == QSet<DWORD>({ h + 60 }) && l.path(c, clip(1)) == top + marked(name) && l.previewFile(c, clip(1)) == top + marked(name));
+        /* it is not in the summary, and does not go into a joined video */
+        for (int i : { 0, 2, 3 }) l.add(c, clip(i)); arrive(); l.refreshJobs(); CHECK(l.saved(c).size() == 4 && l.damaged(c).size() == 1);
+        const QVector<dl_clip> four = { clip(0), clip(1), clip(2), clip(3) }; const JoinPlan p = l.planned(c, four, all); CHECK(p.videos == 1 && p.clips == 3 && p.alone == 0 && p.seconds == 180 && l.planned(c, { clip(1) }, all).alone == 0);
+        const int asked = queue.size(); CHECK(l.exportJoined(c, { clip(0), clip(1), clip(2) }, all, d + "/out.mp4", false)); for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); }
+        CHECK(pictures(d + "/out.mp4") == 80 && l.exportState().videos == 1 && l.exportState().alone == 0); CHECK(l.exportJoined(c, { clip(0), clip(1) }, all, d + "/none.mp4", false) && !l.joinState().exports && l.exportState().alone == 1); QFile::remove(d + "/out.mp4");
+        CHECK(l.join(c, four, all) == 0 && queue.size() == asked && l.inJoin(key(0)) && !l.inJoin(key(1))); CHECK(step(l, t) && l.joinedFile(c, h) == l.joinedFile(c, h + 120) && l.joinedFile(c, h) == l.joinedFile(c, h + 180) && l.joinedFile(c, h + 60).isEmpty() && pictures(l.joinedFile(c, h)) == 120 && pictures(l.path(c, clip(1))) == 40 && l.damaged(c).size() == 1);
+        /* known after another look, and to another library, also when the camera has lost it since; not a name that is only alike */
+        put(top + marked(stamp(h + 600, "other")), 1); put(top + stamp(h + 660).replace(".mp4", "-damaged2.mp4"), 1); put(top + stamp(h + 720).replace(".mp4", "-Damaged.mp4"), 1); l.lookAgain(); setClips(id, { h });
+        for (int again = 0; again < 2; again++) { Library m, &x = again ? m : l; QSet<DWORD> unlisted; CHECK(x.saved(c).size() == 4 && x.damaged(c) == QSet<DWORD>({ h + 60 }) && x.path(c, clip(1)) == top + marked(name)); x.recordings(c, &unlisted); CHECK(unlisted.contains(h + 60)); }
+        CHECK(l.notHere(c, Card{ d, { CardClip{ h + 60, 100, d, 0, 0 }, CardClip{ h + 240, 100, d, 0, 0 } }, 0 }).size() == 1);
+        /* a whole one counts more: beside it, or in a joined video */
+        put(top + name, 1); l.lookAgain(); CHECK(l.damaged(c).isEmpty() && l.path(c, clip(1)) == top + name && l.planned(c, { clip(1), clip(9) }, all).clips == 2); QFile::remove(top + name); l.lookAgain(); CHECK(l.damaged(c).size() == 1);
+        { QFile f(top + "joined.txt"); CHECK(f.open(QIODevice::ReadWrite)); const QByteArray was = f.readAll(); QByteArray more = was; more.replace(QByteArray::number(uint(h)) + ' ', QByteArray::number(uint(h)) + ' ' + QByteArray::number(uint(h + 60)) + ' '); f.seek(0); f.write(more); f.flush(); l.lookAgain(); CHECK(l.damaged(c).isEmpty() && l.joined(c).contains(h + 60)); f.resize(0); f.seek(0); f.write(was); }
+        l.lookAgain(); CHECK(QFile::remove(l.path(c, clip(1)))); l.lookAgain(); CHECK(l.saved(c).size() == 3 && l.damaged(c).isEmpty() && l.path(c, clip(1)) == top + name);     /* deleted */
+        /* the camera sends all of it this time: a recording like any other */
+        restart(); l.addDamaged(c, clip(5)); arrive(); l.refreshJobs(); CHECK(l.saved(c).contains(h + 300) && l.damaged(c).isEmpty() && l.path(c, clip(5)).endsWith("-f123456789.mp4"));
+        l.setOneFolder(false);
+    }
+    /* what waits to be joined: the others go without it, whether it is taken out at once or found as a file later. That file stays */
+    { restart(); const QString d = dir + "/damaged-joins"; Library l; l.setFolder(d); l.join(c, { clip(0), clip(1), clip(2) }, all); queue[1].state = DL_FAILED; queue[1].error = DL_E_DAMAGED; l.refreshJobs(); CHECK(l.inJoin(key(1)) && l.addDamaged(c, clip(1)) && !l.inJoin(key(1)) && l.inJoin(key(2)));
+      queue[3].state = DL_ACTIVE; arrive(); CHECK(step(l, t) && l.joinState().waiting == 0 && pictures(l.joinedFile(c, h)) == 80); damage(queue[3]); l.refreshJobs(); CHECK(step(l, t) && l.damaged(c).size() == 1);
+      restart(); l.join(c, { clip(10), clip(11), clip(12) }, all); put(marked(QDir::fromNativeSeparators(paths[1])), 11); queue[1].state = DL_CANCELLED; arrive(); l.lookAgain(); CHECK(step(l, t) && l.joinState().waiting == 0 && pictures(l.joinedFile(c, h + 600)) == 80 && QFile::exists(l.path(c, clip(11))) && l.damaged(c).size() == 2); }
+    /* the longer name counts in a folder of FAT, at once and after another look */
+    { restart(); const auto real = Library::fileSystem; const int many = Library::folderEntries; Library::folderEntries = 16; Library::fileSystem = [](const QString &) { return QString("FAT32"); };
+      Library l; l.setFolder(dir + "/damaged-fat"); l.setOneFolder(true); l.lookAgain(); l.addDamaged(c, clip(0)); l.add(c, clip(1)); l.add(c, clip(2)); CHECK(l.path(c, clip(3)).contains("]/1/")); damage(queue[0]); arrive(); l.refreshJobs(); for (int again = 0; again < 2; again++, l.lookAgain()) { CHECK(l.path(c, clip(3)).contains("]/2/") && l.path(c, clip(0)).contains("]/1/")); Library::folderEntries = 17; CHECK(l.path(c, clip(3)).contains("]/1/")); Library::folderEntries = 16; }
+      Library::fileSystem = real; Library::folderEntries = many; l.setOneFolder(false); }
+    /* the queue keeps it for the next time, also while its camera is not known; the lines of the others are as they always were */
+    { restart(); cams << camera("f2", L"Yard"); Library l; l.setFolder(dir + "/damaged-queue"); l.add(c, clip(0), true); l.addDamaged(c, clip(1)); l.addDamaged(cams[1], clip(2)); l.add(c, clip(3)); l.storeQueue(); QFile f(queue_file); CHECK(f.open(QIODevice::ReadOnly));
+      const QByteArray a = QByteArray(id) + ' ' + QByteArray::number(uint(h)) + " 60 1\n", b = QByteArray(id) + ' ' + QByteArray::number(uint(h + 60)) + " 60 0 1\n", away = "f2 " + QByteArray::number(uint(h + 120)) + " 60 0 1\n", last = QByteArray(id) + ' ' + QByteArray::number(uint(h + 180)) + " 60 0\n"; CHECK(f.readAll() == a + b + away + last); }
+    { restart(); cams = { c }; Library l; l.loadQueue(); CHECK(l.resumeQueue() == 3 && l.waitingForCamera() == 1 && queue[0].first && !queue[0].keep && queue[1].clip.start == h + 60 && queue[1].keep == 1 && !queue[1].first && !queue[2].keep); queue[0].state = DL_DONE; l.refreshJobs(); l.storeQueue(); }
+    { restart(); cams << camera("f2", L"Yard"); Library l; l.loadQueue(); CHECK(l.resumeQueue() == 3 && queue[0].keep == 1 && !queue[1].keep && !strcmp(queue[2].did, "f2") && queue[2].keep == 1);
+      l.setFolder(dir + "/damaged-queue2"); CHECK(queue[0].keep == 1 && paths[0].contains("damaged-queue2") && !paths[0].contains("-damaged.mp4"));
+      finish(DL_FAILED, DL_E_NO_REPLY); CHECK(l.retryFailed().size() == 2 && queue.size() == 6 && queue[3].keep == 1 && !queue[4].keep && queue[5].keep == 1); l.cancelAll(); }
+    { restart(); cams = { c }; { QFile f(queue_file); CHECK(f.open(QIODevice::WriteOnly)); f.write(QByteArray(id) + " 1790000000 60 0\n" + id + " 1790000060 60 1\r\n" + id + " 1790000120 60 0 0\n" + id + " 1790000180 60 0 1 1\n"); } Library l; l.loadQueue(); CHECK(l.resumeQueue() == 3 && !queue[0].keep && !queue[1].keep && queue[1].first && !queue[2].keep); l.cancelAll(); }
+    /* the automatic downloads leave it alone, also when they begin anew with the older ones; so they do when the user wanted it and it did not come */
+    { restart(); Library l; l.setFolder(dir + "/damaged-auto"); setClips(id, { h, h + 60, h + 120, h + 180 }); l.addDamaged(c, clip(1)); damage(queue[0]); l.refreshJobs(); restart(); l.setAuto(AutoAlways, QTime(3, 0), true); l.setJoinChoice(true, { JoinDay, 0 });
+      const auto starts = [] { QSet<DWORD> s; for (const dl_job &j : queue) s.insert(j.clip.start); return s; }; Library m; CHECK(m.autoStep(t) == 3 && starts() == QSet<DWORD>({ h, h + 120, h + 180 }) && !m.inJoin(key(1)) && m.inJoin(key(2)));
+      finish(DL_DONE); m.autoStep(t); CHECK(queue.size() == 3 && settings().value("auto_handled/f123456789").toUInt() == h + 180); m.cancelAll(); l.setJoinChoice(true, { JoinNone, 0 });
+      restart(); setClips(id, { h + 240, h + 300, h + 360 }); Library x; x.addDamaged(c, clip(4)); x.add(c, clip(5)); x.addDamaged(c, clip(6)); finish(DL_FAILED, DL_E_INCOMPLETE); x.autoStep(t); x.autoStep(t.addSecs(1801)); CHECK(queue.size() == 4 && queue[3].clip.start == h + 300 && !queue[3].keep && settings().value("auto_handled/f123456789").toUInt() == h + 240); x.cancelAll(); x.setAuto(AutoOff, QTime(3, 0), false); }
+    restart(); lists.clear();
 }
 
 /* What must not cost a recording, or go on for ever. */
@@ -881,7 +941,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     hours();                                                    /* first: the C library keeps the difference of the summer time that it has found before */
-    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); joinsAlone(dir); exports(dir); troubles(dir);
+    names(dir); savedFiles(dir); queueing(); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); damagedOnes(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); joinsAlone(dir); exports(dir); troubles(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -9,6 +9,8 @@ static volatile LONG g_open;
 typedef struct { void *s; BYTE m[64]; } req_t;
 __declspec(dllexport) DWORD fake_base;                      /* start of the oldest recording */
 __declspec(dllexport) DWORD fake_newer;                     /* a full card: so many new ones took the place of the oldest */
+__declspec(dllexport) DWORD fake_damaged;                   /* start of one that ends in the middle of its data */
+__declspec(dllexport) DWORD fake_refused;                   /* start of one that is not sent */
 
 static void push(void *s, const BYTE *d, int n) { int i; for (i = 0; i < n && g_open; i += 2048) { g_rdt(s, d + i, n - i < 2048 ? n - i : 2048, NULL); if (n > 20000) Sleep(2); } }
 static DWORD WINAPI answer(void *p)
@@ -23,7 +25,8 @@ static DWORD WINAPI answer(void *p)
     } else if (cmd == 1) {
         n = 200000; ((DWORD *)b)[0] = 1; ((DWORD *)b)[1] = n;
         memcpy(b + 12, "\0\0\0\x18" "ftypisom", 12); memcpy(b + 44, &start, 4);
-        if (start == fake_base + 2 * 1200) memcpy(b + 16, "free", 4);  /* this one is not a video */
+        if (start == fake_base + 2 * 1200 || start == fake_refused) memcpy(b + 16, "free", 4);  /* this one is not a video */
+        if (start == fake_damaged) memcpy(b + 36, "\0\x0f\0\0mdat", 8);
         push(r->s, b, (int)(12 + n));
     }
     free(b); free(r); return 0;
