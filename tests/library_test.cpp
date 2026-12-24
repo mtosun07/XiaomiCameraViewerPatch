@@ -2,6 +2,7 @@
 #include <QElapsedTimer>
 #include "../src/library.h"
 #include "../src/mp4.h"
+#include "low_memory.h"
 #include "make_mp4.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -694,6 +695,43 @@ static void cardOfFiles(const QString &dir)
     restart();
 }
 
+/* There is not enough memory for the card, or for a recording on it: that is told, and nothing half is left. */
+static void largeCards(const QString &dir)
+{
+    const auto le = [](quint32 v) { v = qToLittleEndian(v); return QByteArray(reinterpret_cast<const char *>(&v), 4); };
+    const auto mark = [&](DWORD start, qint64 at, int size) { return box("uuid", QByteArray("mike_index\0\0\0\0\0\0", 16) + le(0) + le(start) + le(0x13C) + le(quint32(at)) + le(quint32(size)) + QByteArray(12, 0)); };
+    const auto name = [](int i) { return QString("/video_%1_0_10_20261205090000_20261205091000.mp4").arg(i, 4, 10, QChar('0')); }; const DWORD h = 1796450400;
+    /* very many recordings; and one file with too many of them, which is left out as a whole */
+    const QString many = dir + "/card-many"; QDir().mkpath(many);
+    for (int i = 0; i < 6; i++) {
+        QByteArray d = box("ftyp", "iso5" + n4({ 0 })) + box("moov", "index"); for (int k = 0; k < (i == 5 ? 10001 : 10000); k++) d += mark(h + DWORD(i) * 20000 + DWORD(k), d.size(), 57) + 'x';
+        QFile f(many + name(i)); CHECK(f.open(QIODevice::WriteOnly) && f.write(d) == d.size());
+    }
+    { const Card c = Library::readCard(many); CHECK(c.clips.size() == 50000 && c.others == 1 && !c.error); }
+    { Card c; { const LowMemory low(1 << 20); c = Library::readCard(many); } CHECK(c.clips.isEmpty() && c.error == ERROR_NOT_ENOUGH_MEMORY && !c.others); }
+    /* the same when the import begins, whatever there is not enough memory for: it does not begin, and can be repeated */
+    {
+        restart(); cams = { camera("g0", L"Many") }; Library l; l.setFolder(dir + "/import-many"); const Card c = Library::readCard(many); int refused = 0;
+        for (size_t spare = 0; spare <= 40; spare += 2) {
+            bool ok; { const LowMemory low(256 << 10, spare << 20); ok = l.importCard(cams[0], c); if (ok) l.stopImport(); }
+            if (!ok) { refused++; CHECK(l.importState().error == ERROR_NOT_ENOUGH_MEMORY && l.importState().total == 50000 && !l.importState().done); } CHECK(!l.importState().running);
+        }
+        CHECK(refused > 2); CHECK(l.importCard(cams[0], c)); l.stopImport(); CHECK(!l.importState().error && !l.importState().running); QDir(dir + "/import-many").removeRecursively();
+    }
+    /* a recording that needs 48 MB, between two small ones */
+    const QString root = dir + "/card-large", d = dir + "/import-large"; const int head = fragmentMp4(1).indexOf("moof") - 4; const QByteArray fragments = fragmentMp4(1).mid(head); QDir().mkpath(root);
+    { QFile f(root + name(0)); const QByteArray begin = fragmentMp4(1).left(head); CHECK(f.open(QIODevice::WriteOnly) && f.write(begin + mark(h, head, 56 + fragments.size()) + fragments)); }
+    { QFile f(root + name(2)); const QByteArray begin = fragmentMp4(1).left(head); CHECK(f.open(QIODevice::WriteOnly) && f.write(begin + mark(h + 120, head, 56 + fragments.size()) + fragments)); }
+    { QFile f(root + name(1)); const QByteArray begin = box("ftyp", "iso5" + n4({ 0 })); const quint32 size = 48 << 20; const qint64 at = begin.size() + qint64(size); CHECK(f.open(QIODevice::WriteOnly) && f.write(begin + n4({ size }) + "moov") && f.seek(at) && f.write(mark(h + 60, at, 56 + fragments.size()) + fragments)); }
+    restart(); cams = { camera("g1", L"Large") }; const dl_camera c = cams[0]; Library l; l.setFolder(d); const Card card = Library::readCard(root); CHECK(card.clips.size() == 3 && card.clips[1].size > 48 << 20);
+    const auto finished = [&] { for (int i = 0; i < 4000 && l.importState().running; i++) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
+    const auto files = [&] { int n = 0; QDirIterator i(d, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) { i.next(); n++; } return n; };
+    { const LowMemory low(32 << 20); CHECK(l.importCard(c, card) && finished()); } CHECK(l.importState().error == ERROR_NOT_ENOUGH_MEMORY && l.importState().done == 2 && l.importState().failed == 1 && files() == 2 && l.saved(c) == QSet<DWORD>({ h, h + 120 }));
+    CHECK(l.importCard(c, card) && l.importState().total == 1 && finished() && !l.importState().error && l.importState().done == 1 && files() == 3);        /* the next one brings the rest */
+    { l.setFolder(d + "2"); { const LowMemory low(256 << 10); CHECK(l.importCard(c, card) && finished()); } CHECK(l.importState().error == ERROR_NOT_ENOUGH_MEMORY && !l.importState().done); }        /* not even for the thread */
+    restart(); QDir(root).removeRecursively(); QDir(many).removeRecursively(); QDir(d).removeRecursively(); QDir(d + "2").removeRecursively();
+}
+
 /* What was downloaded is known without the list of the camera, and without the camera. */
 static void past(const QString &dir)
 {
@@ -966,7 +1004,7 @@ int main(int argc, char **argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     hours();                                                    /* first: the C library keeps the difference of the summer time that it has found before */
-    names(dir); savedFiles(dir); queueing(); folderChanged(dir); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); damagedOnes(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); joinsAlone(dir); exports(dir); troubles(dir);
+    names(dir); savedFiles(dir); queueing(); folderChanged(dir); keptQueue(dir); automatic(); daily(); previews(dir); choices(dir); joins(dir); damagedOnes(dir); joinsInTrouble(dir); joinPlans(dir); folders(dir); past(dir); cards(dir); cardOfFiles(dir); largeCards(dir); joinsAlone(dir); exports(dir); troubles(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

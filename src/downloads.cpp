@@ -34,6 +34,7 @@
 #include <QTreeView>
 #include <algorithm>
 #include <functional>
+#include <new>
 
 static Library *g_library;
 static Connector *g_connector;
@@ -471,21 +472,29 @@ private:
         const QString from = drives.size() == 1 ? drives[0] : QFileDialog::getExistingDirectory(this, T("Import from card..."), drives.value(0));
         if (from.isEmpty()) return;
         QApplication::setOverrideCursor(Qt::WaitCursor);
-        Card card;
+        Card card = { QString(), {}, 0, ERROR_NOT_ENOUGH_MEMORY };      /* that stays if the thread cannot begin */
         QThread *reading = QThread::create([&card, from] { card = Library::readCard(from); });      /* some seconds for a card with large files; the cameras go on meanwhile */
         reading->start();
         while (!reading->wait(20)) QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         delete reading;
-        const QVector<CardClip> clips = g_library->notHere(*c, card);
-        const CardOwner owner = g_library->cardOwner(*c, card);
+        QVector<CardClip> clips;
+        CardOwner owner = CardUnknown;
         QString other;
-        if (owner == CardDiffers) for (const dl_camera &k : cams) if (other.isEmpty() && g_library->cardOwner(k, card) == CardMatches) other = Library::cameraName(k);
+        try {
+            clips = g_library->notHere(*c, card);
+            owner = g_library->cardOwner(*c, card);
+            if (owner == CardDiffers) for (const dl_camera &k : cams) if (other.isEmpty() && g_library->cardOwner(k, card) == CardMatches) other = Library::cameraName(k);
+        } catch (const std::bad_alloc &) {
+            clips.clear();
+            card = Card{ QString(), {}, 0, ERROR_NOT_ENOUGH_MEMORY };
+        }
         QApplication::restoreOverrideCursor();
 
         QStringList text;
         qint64 size = 0;
         for (const CardClip &k : clips) size += k.size;
-        if (card.clips.isEmpty()) text << T("No recordings were found there. Choose the card, or its folder MIJIA_RECORD_VIDEO.");
+        if (card.error) text << T("The card could not be read: %1").arg(reason(card.error));
+        else if (card.clips.isEmpty()) text << T("No recordings were found there. Choose the card, or its folder MIJIA_RECORD_VIDEO.");
         else {
             const QString day = "yyyy-MM-dd";
             text << T("%1 recordings were found on the card, %2 to %3.").arg(card.clips.size()).arg(at(card.clips.first().start).toString(day), at(card.clips.last().start).toString(day));
@@ -498,7 +507,7 @@ private:
                                            : T("Caution: the card seems to belong to %1, not to this camera.").arg(other));
             }
         }
-        if (card.others) text << T("Videos with another kind of name, which are left out: %1").arg(card.others);
+        if (card.others) text << T("Other videos, which are left out: %1").arg(card.others);
         bool possible = !clips.isEmpty();
         if (possible) {
             if (!g_library->folderThere()) { refresh(); return; }
@@ -506,8 +515,9 @@ private:
             const qint64 missing = size + Library::spareRoom - disk.bytesAvailable();
             if (disk.isValid() && missing > 0) { text << T("There is not enough space in the folder: %1 GB more are needed.").arg(gigabytes(missing)); possible = false; }
         }
-        QMessageBox ask(possible && owner == CardMatches ? QMessageBox::Question : possible ? QMessageBox::Warning : QMessageBox::Information, T("Import from card..."), text.join("\n\n"), QMessageBox::NoButton, this);
+        QMessageBox ask(possible && owner == CardMatches ? QMessageBox::Question : possible || card.error ? QMessageBox::Warning : QMessageBox::Information, T("Import from card..."), text.join("\n\n"), QMessageBox::NoButton, this);
         ask.setObjectName("ask_import");
+        ask.setTextFormat(Qt::PlainText);                       /* it has names of cameras */
         QPushButton *yes = possible ? ask.addButton(T("Import"), QMessageBox::AcceptRole) : nullptr;
         QPushButton *no = ask.addButton(possible ? T("Cancel") : T("Close"), QMessageBox::RejectRole);
         ask.setDefaultButton(possible && owner == CardMatches ? yes : no);
@@ -1250,8 +1260,10 @@ private:
         if (written.error) error += (error.isEmpty() ? "" : "\n") + notWritten(written.error);
         if (written.missing) error += (error.isEmpty() ? "" : "\n") + notCome(written.missing);
         QString why;
-        if (import.error) why = import.error < 0 ? T("The card cannot be read any more. The next import goes on from there.") : T("The import has stopped: %1").arg(reason(import.error));
-        else if (import.failed) why = T("Recordings on the card that are damaged or could not be copied: %1").arg(import.failed);
+        const QString failed_ones = import.failed ? T("Recordings on the card that are damaged or could not be copied: %1").arg(import.failed) : QString();
+        if (import.error == ERROR_NOT_ENOUGH_MEMORY && import.failed) why = failed_ones + " (" + reason(import.error) + ')';       /* the others were copied */
+        else if (import.error) why = import.error < 0 ? T("The card cannot be read any more. The next import goes on from there.") : T("The import has stopped: %1").arg(reason(import.error));
+        else why = failed_ones;
         if (!why.isEmpty()) error += (error.isEmpty() ? "" : "\n") + why;
         const Connector::State state = c && !c->connected ? g_connector->state(m_did) : Connector::Idle;
         const int shown = shownState(m_did);

@@ -163,6 +163,7 @@ bool mp4_whole(const QString &path)
 /* The box in front of each recording: "mike_index", then in little-endian numbers from byte 28 on: the start, the
  * length in seconds with the flags of the list, the place in the file, and the size with this box. */
 static const int MARK = 56;
+static const int MAX_SLICES = 10000;                            /* far more than fit into a file of a camera, with 128 MB */
 
 bool mp4_slices(const QString &path, qint64 *head, QVector<Mp4Slice> *out)
 {
@@ -183,7 +184,8 @@ bool mp4_slices(const QString &path, qint64 *head, QVector<Mp4Slice> *out)
         if (!box(at)) return false;
     }
     if (!*head) return false;
-    while (mark() && number(36) == at && number(40) > MARK && number(40) <= f.size() - at) {    /* behind the last one is whatever was there before */
+    for (int n = 0; mark() && number(36) == at && number(40) > MARK && number(40) <= f.size() - at; n++) {     /* behind the last one is whatever was there before */
+        if (n == MAX_SLICES) { out->clear(); return false; }
         const quint32 length = number(32);
         if (length >> 24 != 1 && length & 0xFF) out->append(Mp4Slice{ number(28), at, number(40) });    /* the others are not in the list of the camera either */
         at += number(40);

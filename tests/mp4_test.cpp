@@ -148,6 +148,18 @@ int main(int argc, char **argv)
         CHECK(whole(plainMp4(1)) && whole(fragmentMp4(1)) && !whole(cut) && !whole(QByteArray()) && !whole(box("ftyp", "mp42")) && !whole("x" + plainMp4(1)) && !whole(many));
     }
 
+    /* a file of the C201 can have very many recordings, but not as many as a made-up one */
+    {
+        const auto le = [](quint32 v) { v = qToLittleEndian(v); return QByteArray(reinterpret_cast<const char *>(&v), 4); };
+        const auto slices = [&](int n, int hidden, QVector<Mp4Slice> *v, qint64 *head) {
+            QByteArray d = box("ftyp", "iso5" + n4({ 0 })) + box("moov", "index"); *head = d.size(); const qint64 begin = *head;
+            for (int i = 0; i < n; i++) d += box("uuid", QByteArray("mike_index\0\0\0\0\0\0", 16) + le(0) + le(1000 + quint32(i)) + le(i < hidden ? 0x100013C : 0x13C) + le(quint32(d.size())) + le(57) + QByteArray(12, 0)) + 'x';
+            QFile f(out); if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(d); f.close(); const bool ok = mp4_slices(out, head, v); return ok && *head == begin; };
+        QVector<Mp4Slice> v; qint64 head;
+        CHECK(slices(10000, 0, &v, &head) && v.size() == 10000 && v[9999].start == 10999 && v[9999].at == head + 9999 * 57 && v[9999].size == 57);
+        CHECK(!slices(10001, 0, &v, &head) && v.isEmpty()); CHECK(slices(10000, 9999, &v, &head) && v.size() == 1); CHECK(!slices(10001, 9999, &v, &head) && v.isEmpty());
+    }
+
     /* the index cannot be written, as when the drive of the temporary folder is full: that is an error, and no video */
     {
         Mp4Writer w; CHECK(w.open(out) && w.add(p, go_on) && w.add(two, go_on)); QVector<HANDLE> locks; const QDir temp(QDir::tempPath());

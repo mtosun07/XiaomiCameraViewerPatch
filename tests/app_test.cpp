@@ -13,6 +13,7 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QProgressBar>
 #include <QTimeEdit>
@@ -24,6 +25,7 @@
 #include <QTranslator>
 #include <QTreeView>
 #include "fake_cell.h"
+#include "low_memory.h"
 #include "make_mp4.h"
 #include "../src/open_file.h"
 #include <QComboBox>
@@ -35,6 +37,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <cstdio>
+#include <memory>
 
 extern "C" {
 int __cdecl x_rpc(int); int __cdecl x_cmd(void *, int);
@@ -612,13 +615,33 @@ int main(int argc, char **argv)
         const QString card = dir + "/card"; const qint64 first = QDateTime(QDate(2020, 1, 2), QTime(3, 0, 5)).toSecsSinceEpoch();
         for (int i = 0; i < 3; i++) { const qint64 t = first + i * 60; const QString n = card + "/MIJIA_RECORD_VIDEO/2020010203/" + QString("0%1M05S_%2.mp4").arg(i).arg(t); QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.write(plainMp4(i)); }
         const auto choose = [&](const QString &folder, const QString &answer) { soon([folder] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { f->findChild<QLineEdit *>("fileNameEdit")->setText(folder); QMetaObject::invokeMethod(f, "accept"); return !f->isVisible(); } return false; });
-            soon([&said, answer] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName() == "ask_import") { for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) said = l->text(); q->grab().save("ask-import.png"); if (QAbstractButton *b = button(q, answer)) b->click(); else q->close(); return true; } return false; }); import->click(); };
+            soon([&said, answer] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName() == "ask_import") { CHECK(static_cast<QMessageBox *>(q)->textFormat() == Qt::PlainText); for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) said = l->text(); q->grab().save("ask-import.png"); if (QAbstractButton *b = button(q, answer)) b->click(); else q->close(); return true; } return false; }); import->click(); };
         const auto zeta = [&] { return QDir(dir + "/clips/Zeta_i_ [some.model 555]").entryList({ "2020*" }).size() - 1; };      /* the folder of the day */
         said.clear(); choose(dir + "/config", "Kapat"); CHECK(said.startsWith(QString::fromUtf8("Orada kay\xC4\xB1t bulunamad\xC4\xB1.")));
         said.clear(); choose(card, QString::fromUtf8("\xC4\xB0ptal")); CHECK(said.contains(QString::fromUtf8("Kartta 3 kay\xC4\xB1t bulundu (2020-01-02 ile 2020-01-02 aras\xC4\xB1).")) && said.contains(QString::fromUtf8("Bunlar\xC4\xB1n 3 tanesi (0,0 GB)")) && said.contains("Zeta<i>") && said.contains("Kartta hi") && said.contains(QString::fromUtf8("ait olup olmad\xC4\xB1\xC4\x9F\xC4\xB1 bilinmiyor")) && zeta() == 0 && rows->rowCount() == 1);
         said.clear(); choose(card, QString::fromUtf8("\xC4\xB0\xC3\xA7" "e aktar")); CHECK(wait([&] { return rows->rowCount() == 4; }) && wait([&] { return import->isEnabled(); }) && now->text() == QString::fromUtf8("Karttan i\xC3\xA7" "e aktar\xC4\xB1ld\xC4\xB1: Zeta<i>, 3 / 3") && zeta() == 1 && !error->isVisible()); w->grab().save(dir + "/window-import.png"); w->hide(); w->show(); CHECK(!now->isVisible()); cams->setCurrentRow(3);
         for (int i = 0; i < 4; i++) CHECK(text(i, 3) == saved_text);
         said.clear(); choose(card, "Kapat"); CHECK(said.contains(QString::fromUtf8("Hepsi zaten bilgisayarda.")));
+        /* a card with very many recordings, when there is not enough memory for them: that is said, and not that there are none */
+        {
+            const QString many = dir + "/card-many"; QDir().mkpath(many); const auto le = [](quint32 v) { v = qToLittleEndian(v); return QByteArray(reinterpret_cast<const char *>(&v), 4); };
+            for (int i = 0; i < 25; i++) { QByteArray d = box("ftyp", "iso5" + n4({ 0 })) + box("moov", "index"); for (int k = 0; k < 10000; k++) d += box("uuid", QByteArray("mike_index\0\0\0\0\0\0", 16) + le(0) + le(quint32(1600000000 + i * 10000 + k)) + le(0x13C) + le(quint32(d.size())) + le(57) + QByteArray(12, 0)) + 'x';
+                QFile v(many + QString("/video_%1_0_10_20200913122640_20200913122640.mp4").arg(i, 4, 10, QChar('0'))); CHECK(v.open(QIODevice::WriteOnly) && v.write(d) == d.size()); }
+            std::unique_ptr<LowMemory> low; bool warns = false;
+            soon([&] { for (QWidget *q : QApplication::topLevelWidgets()) if (QFileDialog *f = qobject_cast<QFileDialog *>(q)) { f->findChild<QLineEdit *>("fileNameEdit")->setText(many); QMetaObject::invokeMethod(f, "accept"); if (f->isVisible()) return false; low.reset(new LowMemory(8 << 20)); return true; } return false; });
+            said.clear(); soon([&] { for (QWidget *q : QApplication::topLevelWidgets()) if (q->objectName() == "ask_import") { low.reset(); for (QLabel *l : q->findChildren<QLabel *>("qt_msgbox_label")) said = l->text(); warns = static_cast<QMessageBox *>(q)->icon() == QMessageBox::Warning; QAbstractButton *b = button(q, "Kapat"); CHECK(b && q->findChildren<QAbstractButton *>().size() == 1); if (b) b->click(); return true; } return false; });
+            import->click(); CHECK(said == QString::fromUtf8("Kart okunamad\xC4\xB1: bellek yetersiz") && warns); CHECK(QDir(many).removeRecursively());
+        }
+        /* one of two recordings does not fit into memory: the other one comes, and the reason is told */
+        {
+            const QString large = dir + "/card-large"; QDir().mkpath(large); const auto le = [](quint32 v) { v = qToLittleEndian(v); return QByteArray(reinterpret_cast<const char *>(&v), 4); }; const QByteArray whole = fragmentMp4(1); const int head = whole.indexOf("moof") - 4; const quint32 size = 48 << 20;
+            const auto mark = [&](quint32 start, quint32 at) { return box("uuid", QByteArray("mike_index\0\0\0\0\0\0", 16) + le(0) + le(start) + le(0x13C) + le(at) + le(quint32(56 + whole.size() - head)) + QByteArray(12, 0)) + whole.mid(head); };
+            { QFile v(large + "/video_0000_0_10_20200913122640_20200913122740.mp4"); CHECK(v.open(QIODevice::WriteOnly) && v.write(whole.left(head) + mark(1600000000, quint32(head)))); }
+            { QFile v(large + "/video_0001_0_10_20200913122740_20200913122840.mp4"); const QByteArray begin = box("ftyp", "iso5" + n4({ 0 })); CHECK(v.open(QIODevice::WriteOnly) && v.write(begin + n4({ size }) + "moov") && v.seek(begin.size() + qint64(size)) && v.write(mark(1600000060, quint32(begin.size()) + size))); }
+            { const LowMemory low(32 << 20); choose(large, QString::fromUtf8("\xC4\xB0\xC3\xA7" "e aktar")); CHECK(wait([&] { return import->isEnabled(); })); }
+            CHECK(now->text().endsWith("Zeta<i>, 1 / 2") && error->isVisible() && error->text().endsWith(QString::fromUtf8(": 1 (bellek yetersiz)")) && !error->text().contains("durdu"));
+            CHECK(QDir(large).removeRecursively()); for (const QString &day : QDir(dir + "/clips/Zeta_i_ [some.model 555]").entryList({ "2020-09-1*" })) CHECK(QDir(dir + "/clips/Zeta_i_ [some.model 555]/" + day).removeRecursively()); w->hide(); w->show(); cams->setCurrentRow(3);
+        }
         /* the card of another camera */
         { const QString n = dir + "/clips/other.model [other.model 987]/2020-01-02_03-01-30" + zone + ".mp4"; QDir().mkpath(QFileInfo(n).path()); QFile v(n); CHECK(v.open(QIODevice::WriteOnly)); v.close(); w->hide(); w->show(); cams->setCurrentRow(2); CHECK(rows->rowCount() == 1);
           said.clear(); choose(card, QString::fromUtf8("\xC4\xB0ptal")); CHECK(said.contains(QString::fromUtf8("Dikkat: Kart bu kameran\xC4\xB1n de\xC4\x9Fil, Zeta<i> kameras\xC4\xB1n\xC4\xB1n gibi g\xC3\xB6r\xC3\xBCn\xC3\xBCyor.")) && rows->rowCount() == 1); QFile::copy("ask-import.png", dir + "/ask-import.png"); CHECK(QDir(QFileInfo(n).path()).removeRecursively()); }

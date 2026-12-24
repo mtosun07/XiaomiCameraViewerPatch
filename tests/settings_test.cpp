@@ -256,6 +256,16 @@ static void otherVersion()
     step(s, 4000); CHECK(count() == 1 && !s.available() && stored("wanted/power") == "false");        /* it stays off, and the change stays */
 }
 
+/* The camera is taken out of the account, or the user is logged out: what was known of it stays, but nothing can be changed. */
+static void gone()
+{
+    fresh(); cloud.values = { { "11/2.1", true } }; Cam *a = new Cam("11", 2); Cam b("12", 2); S s(models(), nullptr); s.read("11"); settle(); a->con.state = 11; CHECK(s.want("11", "power", false) && count() == 1);
+    const int v = s.version(); delete a; CHECK(!s.model("11") && S::reach("11") == S::Gone && !s.want("11", "power", true) && !s.want("11", "hdr", true) && !s.want("11", "nothing", true) && s.version() == v);
+    CHECK(s.known("11", "power").value == QVariant(true) && s.change("11", "power").value == QVariant(false) && s.change("11", "hdr").state == S::Settled && stored("wanted/power") == "false" && !settings().contains("camera/11/wanted/hdr"));
+    step(s, 4000); CHECK(count() == 1 && s.want("12", "power", false)); settle(); CHECK(count() == 2);          /* the others go on */
+    { Cam back("11", 2); CHECK(s.want("11", "hdr", true)); settle(); CHECK(line(last()) == "set 2.1=false 2.5=true"); }     /* and so does this one, once it is back */
+}
+
 /* At the end the request on its way is waited for, and nothing begins any more. */
 static void ending()
 {
@@ -276,7 +286,7 @@ int main(int argc, char **argv)
     CHECK(put_cloud(base(), cover, cover + sizeof cover)); if (fails) return 1;
     QApplication app(argc, argv);
     S::clock = [] { return now; };
-    definitions(); reading(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); ending();
+    definitions(); reading(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -18,6 +18,7 @@
 #include <QThread>
 #include <algorithm>
 #include <atomic>
+#include <new>
 
 static const char CARD_FOLDER[] = "MIJIA_RECORD_VIDEO";
 qint64 Library::spareRoom = qint64(100) << 20;                  /* stays free on the drive */
@@ -39,26 +40,40 @@ public:
     QVector<ImportFile> files;
     QString card, folder;
     BOOL stop = FALSE;
+    std::atomic<bool> began{ false };                           /* false at the end: there was no memory for the thread */
     std::atomic<qint64> bytes{ 0 };
     QMutex lock;                                                /* for these two */
     QVector<QPair<DWORD, bool>> done;
     int error = 0;                                              /* ended by this error of Windows; -1: the card is gone */
 
 protected:
+    /* What is not caught here would end the whole app. */
     void run() override
     {
+        began = true;
+        try { copyAll(); }
+        catch (const std::bad_alloc &) { end(ERROR_NOT_ENOUGH_MEMORY); }
+    }
+
+private:
+    /* One that does not fit into memory does not keep the others from coming, now and with the next import. */
+    void copyAll()
+    {
+        bool too_large = false;
         for (const ImportFile &f : files) {
             if (stop) return;
-            const bool ok = copy(f);
+            bool ok = false;
+            try { ok = copy(f); }
+            catch (const std::bad_alloc &) { too_large = true; }
             if (stop && !ok) return;
             QMutexLocker l(&lock);
             if (error) return;
             done << qMakePair(f.start, ok);
             bytes += f.size;
         }
+        if (too_large) end(ERROR_NOT_ENOUGH_MEMORY);
     }
 
-private:
     void end(int e) { QMutexLocker l(&lock); error = e; }
 
     static DWORD write(const QString &path, const QByteArray &data)
@@ -76,6 +91,13 @@ private:
             return false;
         }
         QDir().mkpath(QFileInfo(f.to).path());
+        const QString part_native = nativePath(part);           /* before there is a file */
+        try { return put(f, part, cut); }
+        catch (const std::bad_alloc &) { DeleteFileW(LPCWSTR(part_native.utf16())); throw; }
+    }
+
+    bool put(const ImportFile &f, const QString &part, const QByteArray &cut)
+    {
         const QStorageInfo disk(folder);
         if (disk.isValid() && disk.bytesAvailable() < f.size + Library::spareRoom) { end(ERROR_DISK_FULL); return false; }
         DWORD e = 0;
@@ -121,10 +143,10 @@ QStringList Library::cardDrives()
     return v;
 }
 
-Card Library::readCard(const QString &folder)
+static Card contentOf(const QString &folder)
 {
     static const QRegularExpression name("^\\d\\dM(\\d\\d)S_(\\d{9,10})\\.mp4$"), hour("^\\d{10}$");
-    Card card = { QDir(folder).filePath(CARD_FOLDER), {}, 0 };
+    Card card = { QDir(folder).filePath(CARD_FOLDER), {}, 0, 0 };
     if (!QFile::exists(card.folder)) card.folder = folder;
     QSet<DWORD> starts;
     QDirIterator i(card.folder, QStringList("*.mp4"), QDir::Files, QDirIterator::Subdirectories);
@@ -146,6 +168,13 @@ Card Library::readCard(const QString &folder)
     }
     std::sort(card.clips.begin(), card.clips.end(), [](const CardClip &a, const CardClip &b) { return a.start < b.start; });
     return card;
+}
+
+/* On a thread of its own, so nothing may leave it. A part of the card would look like all of it. */
+Card Library::readCard(const QString &folder)
+{
+    try { return contentOf(folder); }
+    catch (const std::bad_alloc &) { return Card{ folder, {}, 0, ERROR_NOT_ENOUGH_MEMORY }; }
 }
 
 /* What is known of a camera from the time of the card has to be on its card. Another camera
@@ -174,11 +203,22 @@ QVector<CardClip> Library::notHere(const dl_camera &c, const Card &card)
 bool Library::importCard(const dl_camera &c, const Card &card)
 {
     if (m_import) return false;
+    try { return beginImport(c, card); }
+    catch (const std::bad_alloc &) {
+        endImport();
+        m_importState.error = ERROR_NOT_ENOUGH_MEMORY;
+        return false;
+    }
+}
+
+bool Library::beginImport(const dl_camera &c, const Card &card)
+{
+    m_importState = ImportState();
+    m_importState.did = c.did;
+    m_importState.total = card.clips.size();                    /* if there is not enough memory for the rest */
     refreshJobs();
     const QVector<CardClip> clips = notHere(c, card);
     const QString top = folder() + '/' + cameraFolder(c) + '/';
-    m_importState = ImportState();
-    m_importState.did = c.did;
     m_importState.total = clips.size();
     m_version++;
     if (clips.isEmpty()) return false;
@@ -207,7 +247,7 @@ void Library::importStep()
     {
         QMutexLocker l(&m_import->lock);
         done.swap(m_import->done);
-        m_importState.error = m_import->error;
+        m_importState.error = over && !m_import->began ? ERROR_NOT_ENOUGH_MEMORY : m_import->error;
     }
     const int percent = m_importBytes ? int(m_import->bytes * 100 / m_importBytes) : 0;
     if (!over && done.isEmpty() && percent == m_importState.percent) return;

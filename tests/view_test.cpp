@@ -94,11 +94,68 @@ static bool choose(const QString &path)
         if (!m) return;
         QMenu *in = m; QAction *a = nullptr;
         for (const QString &s : path.split('/')) { a = nullptr; if (in) for (QAction *x : in->actions()) if (x->text() == s) a = x; in = a ? a->menu() : nullptr; }
-        m->close();
-        if ((found = a != nullptr)) a->trigger();
+        if (!(found = a != nullptr)) { m->close(); return; }
+        QMenu *of = m; const QStringList steps = path.split('/'); for (int i = 0; i + 1 < steps.size(); i++) for (QAction *x : of->actions()) if (x->text() == steps[i]) { of->setActiveAction(x); of = x->menu(); break; }
+        of->setActiveAction(a); QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier); QCoreApplication::sendEvent(of, &e);
     });
     view_menu(QPoint(0, 0));
     return found;
+}
+
+static QWidget *top(const char *name) { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == name && w->isVisible()) return w; return nullptr; }
+
+/* The app deletes its main window while the menu is open, or something that was opened from it. */
+static void windowGoes()
+{
+    /* path: chosen in the menu, with the keyboard; then the window goes away once there is something with this name, or no name but this class */
+    const auto go = [](const QStringList &path, const std::function<QWidget *()> &open, const std::function<void(QWidget *)> &before) {
+        QWidget *window = new QWidget; window->resize(1300, 800); Ui *u = g = new Ui(window); u->bar = new QWidget(window); u->bar->setGeometry(0, 0, 1300, 40); u->top = 40; u->bottom = 60; u->side = 20; u->page = new QWidget(window); u->pages = u->page; u->box = new Box("v", u->bar); u->state = 7;
+        FakeCell *cell = new FakeCell("a", "n", 2); cell->setParent(u->page); u->all << cell; u->room = u->all; window->show(); app<CallInt>(0x45C830)(u, nullptr, 1);
+        bool gone = false, left = false; QTimer look; QObject::connect(&look, &QTimer::timeout, [&] { QWidget *w = open(); if (!w) return; look.stop(); if (!path.isEmpty()) for (QWidget *x : QApplication::topLevelWidgets()) left |= x->objectName() == "layouts_menu"; if (before) before(w); if (gone) return; gone = true; delete window; g = nullptr; }); look.start(20);
+        QTimer::singleShot(0, [&] {
+            QMenu *m = static_cast<QMenu *>(top("layouts_menu")); if (!m) return;
+            for (const QString &s : path) { QAction *a = nullptr; for (QAction *x : m->actions()) if (x->text() == s) a = x; CHECK(a); if (!a) return; m->setActiveAction(a); if (a->menu()) { m = a->menu(); continue; } QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier); QCoreApplication::sendEvent(m, &e); }
+        });
+        view_menu(QPoint(0, 0)); look.stop(); CHECK(!left); CHECK(gone && !top("layouts_menu") && !top("layout_editor") && !top("ask_replace")); if (!gone) { delete window; g = nullptr; }
+    };
+    /* the button in the title bar is done with the mouse when the menu opens */
+    {
+        QWidget window; QHBoxLayout *line = new QHBoxLayout(&window); Box *box = new Box("v"); box->setObjectName("page_mode_cbx_"); box->setFixedSize(32, 32); line->addWidget(box); Ui *u = g = new Ui(&window); u->bar = new QWidget(&window); u->page = new QWidget(&window); u->pages = u->page; u->box = box; u->state = 7; window.show(); app<CallInt>(0x45C830)(u, nullptr, 1);
+        QToolButton *b = window.findChild<QToolButton *>("layouts_button"); CHECK(b); if (!b) return; b->setEnabled(true); bool opened = false; QTimer look; QObject::connect(&look, &QTimer::timeout, [&] { if (QWidget *m = top("layouts_menu")) { opened = true; m->close(); } }); look.start(5);
+        for (QEvent::Type t : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) mouse(b, t, b->mapToGlobal(QPoint(5, 5)));
+        CHECK(!opened); for (int i = 0; i < 200 && !opened; i++) { QCoreApplication::processEvents(); Sleep(5); } CHECK(opened); look.stop();
+        /* two clicks before the menu could open make one menu */
+        int most = 0, looks = 0; QTimer again; QObject::connect(&again, &QTimer::timeout, [&] { int n = 0; for (QWidget *x : QApplication::topLevelWidgets()) n += x->objectName() == "layouts_menu"; most = qMax(most, n); if (n && ++looks > 5) if (QWidget *p = QApplication::activePopupWidget()) p->close(); }); again.start(5);
+        b->click(); b->click(); for (int i = 0; i < 40; i++) { QCoreApplication::processEvents(); Sleep(5); } CHECK(most == 1); g = nullptr;
+    }
+    /* Enter twice before the first one is done: saved once, and asked once at most */
+    for (bool taken : { false, true }) {
+        layouts_store(taken ? QVector<QPair<QString, Layout>>{ { "A", layout_grid(3, 2) }, { "B", layout_grid(2, 2) } } : QVector<QPair<QString, Layout>>());
+        QWidget window; window.show(); int questions = 0; QTimer ask; QObject::connect(&ask, &QTimer::timeout, [&] { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "ask_replace" && !w->property("seen").toBool()) { w->setProperty("seen", true); questions++; for (QPushButton *b : w->findChildren<QPushButton *>()) if (b->text() == "Replace") { QTimer::singleShot(100, b, [b] { b->click(); }); break; } } }); ask.start(5);
+        QTimer::singleShot(30, [] { QWidget *d = top("layout_editor"); if (!d) return; QLineEdit *n = d->findChild<QLineEdit *>("name"); n->setText("A"); for (int i = 0; i < 2; i++) { QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier); QCoreApplication::sendEvent(n, &e); } });
+        CHECK(layout_edit(&window, taken ? "B" : QString()) == "A"); for (int i = 0; i < 40; i++) { QCoreApplication::processEvents(); Sleep(5); }
+        CHECK(questions == int(taken) && layouts_own().size() == 1 && layouts_own()[0].first == "A" && layouts_own()[0].second.cells.size() == (taken ? 4 : 6));
+    }
+    /* after Cancel it can be saved once more */
+    {
+        layouts_store({ { "A", layout_grid(2, 2) } }); QWidget window; window.show(); int questions = 0; QTimer ask; const auto save = [] { if (QWidget *d = top("layout_editor")) { d->findChild<QLineEdit *>("name")->setText("A"); d->findChild<QPushButton *>("primary")->click(); } };
+        QObject::connect(&ask, &QTimer::timeout, [&] { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "ask_replace") { questions++; for (QPushButton *b : w->findChildren<QPushButton *>()) if (b->text() == (questions == 1 ? "Cancel" : "Replace")) { b->click(); break; } return; } }); ask.start(20);
+        QTimer::singleShot(30, save); QTimer::singleShot(200, save); QTimer::singleShot(1500, [] { if (QWidget *d = top("layout_editor")) d->close(); });
+        CHECK(layout_edit(&window, QString()) == "A" && questions == 2 && layouts_own().size() == 1 && layouts_own()[0].second.cells.size() == 6);
+    }
+    layouts_store({ { "Mine", layout_grid(3, 2) } });
+    const QString before = settings().value("view/layout").toString(); const auto editor = [] { return top("layout_editor"); };
+    go({}, [] { return top("layouts_menu"); }, nullptr);
+    go({ "Edit layouts..." }, editor, nullptr);
+    go({ "Edit layouts..." }, [] { return static_cast<QWidget *>(QApplication::activeModalWidget()); }, nullptr);
+    go({ "Same size", "Other number..." }, [] { QWidget *w = QApplication::activeModalWidget(); return w && w->inherits("QInputDialog") ? w : nullptr; }, nullptr);
+    /* a question of the editor, which goes with it */
+    bool asked = false;
+    { QTimer t; QObject::connect(&t, &QTimer::timeout, [&] { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "ask_replace") { t.stop(); asked = true; QWidget *window = w->parentWidget()->parentWidget(); delete window; g = nullptr; return; } });
+      QWidget *window = new QWidget; Ui *u = g = new Ui(window); QTimer::singleShot(30, [&asked] { QWidget *d = top("layout_editor"); if (!d) return; d->findChild<QComboBox *>()->setCurrentIndex(0); d->findChild<QLineEdit *>("name")->setText("Mine"); QLineEdit *n = d->findChild<QLineEdit *>("name"); QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier); QCoreApplication::sendEvent(n, &e); CHECK(!asked); }); Q_UNUSED(u);
+      window->show(); t.start(60); CHECK(layout_edit(window, QString()).isEmpty()); t.stop(); }
+    CHECK(asked && layouts_own().size() == 1 && layouts_own()[0].second.cells.size() == 6 && settings().value("view/layout").toString() == before);
+    layouts_store({});
 }
 
 /* ---- the title bar of the app, as in the EXE ---- */
@@ -279,6 +336,7 @@ int main(int argc, char **argv)
     editor([&](QDialog *d) { CHECK(d->findChild<QComboBox *>()->currentIndex() == 1); for (QPushButton *b : d->findChildren<QPushButton *>()) if (b->text() == "Delete") b->click(); });
     CHECK(choose("Edit layouts...")); for (int i = 0; i < 50 && u->shown.size() != 7; i++) { QCoreApplication::processEvents(); Sleep(10); }
     CHECK(layouts_own().isEmpty() && settings().value("view/layout") == "all" && u->shown.size() == 7);
+    for (QWidget *w : QApplication::topLevelWidgets()) CHECK(w->objectName() != "layout_editor" && w->objectName() != "ask_replace" && w->objectName() != "layouts_menu");      /* nothing is left of what was closed */
 
     /* moving cameras */
     { QFile f("DevicesSort.txt"); f.open(QIODevice::WriteOnly); f.write("a,b,c,d,z,e,f,g"); }
@@ -309,6 +367,7 @@ int main(int argc, char **argv)
     /* the main window goes away, for example when the user logs out */
     choose("Same size/2 cameras"); look(); CHECK(pager->isVisible());
     delete u; g = nullptr; look(); CHECK(!pager->isVisible()); mouse(&window, QEvent::MouseButtonPress, QPoint(5, 5)); view_menu(QPoint(0, 0));
+    windowGoes();
     titleBar();
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);

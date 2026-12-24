@@ -272,7 +272,9 @@ int main(int argc, char **argv)
     pick(1); menu("low_light_colour", true); CHECK(said("passed").endsWith(U("Bah\xC3\xA7" "e <b>, Salon, Zil")) && !said("passed").contains('\n'));
 
     /* a camera goes away, all of them do, and another version of the app: nothing can be changed */
-    pick(1); delete b; look(); CHECK(cards()->count() == 3 && !card(1).startsWith("Garaj")); pick(0); { DWORD old; VirtualProtect(base + F_SEND, 8, PAGE_EXECUTE_READWRITE, &old); base[F_SEND] ^= 1; } look();
+    pick(1); b->con.state = 10; look(); settle(); look(); sent();
+    { QSpinBox *n = control<QSpinBox>("motion_interval"); QTimeEdit *t = control<QTimeEdit>("motion_to"); CHECK(n->isEnabled() && t->isEnabled()); const int was = n->value(); n->stepUp(); t->setTime(QTime(21, 5)); CHECK(n->value() == was + 1); }      /* two changes that are not passed on yet */
+    delete b; look(); pause(1500); settle(); CHECK(sent().isEmpty() && s->change("22", "motion_interval").state == CameraSettings::Settled); CHECK(cards()->count() == 3 && !card(1).startsWith("Garaj")); pick(0); { DWORD old; VirtualProtect(base + F_SEND, 8, PAGE_EXECUTE_READWRITE, &old); base[F_SEND] ^= 1; } look();
     CHECK(said("error").startsWith(U("Ayarlar uygulaman\xC4\xB1n bu s\xC3\xBCr\xC3\xBCm\xC3\xBCnde")) && !control<QCheckBox>("power")->isEnabled() && !button("read")->isEnabled()); { bool on = true; menu("power", false, &on); CHECK(!on); }
     delete a; delete c; delete d; look(); CHECK(cards()->count() == 0 && said("none") == U("Hen\xC3\xBCz kamera yok") && !button("read")->isVisible());
     s->stop(); delete w;

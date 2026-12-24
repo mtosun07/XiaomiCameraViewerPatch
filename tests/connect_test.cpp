@@ -5,6 +5,12 @@
 #include "../src/view.h"
 #include "fake_cell.h"
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QHBoxLayout>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QTimer>
 #include <cstddef>
 #include <cstdio>
 
@@ -32,8 +38,42 @@ static void job(const char *did, dl_state s) { dl_job j = {}; j.id = 1; strcpy(j
 
 /* ---- for all_cameras.cpp ---- */
 QString T(const char *s) { return QString::fromUtf8(s); }
-QStringList view_room() { return QStringList(); }
+static QStringList in_room;
+QStringList view_room() { return in_room; }
 const char MENU_STYLE[] = "";
+
+/* QMessageBox::showEvent needs the Windows platform plugin; these tests run without a screen. */
+class NoShow : public QObject { bool eventFilter(QObject *o, QEvent *e) override { return e->type() == QEvent::Show && o->objectName() == "ask_stop"; } };
+static QWidget *top(const char *name) { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == name) return w; return nullptr; }
+
+/* The app deletes its main window while the menu or the question is open, for example when the user is logged out. */
+static void windowGoes()
+{
+    cams.clear(); queue.clear(); full = 0; NoShow no_show; qApp->installEventFilter(&no_show);
+    Library l; Connector c(&l, nullptr); AllCameras all(&c, nullptr); FakeCell v("p0", "n", 10), w("p1", "n", 2); for (FakeCell *f : { &v, &w }) { f->show(); f->hide(); } v.record->click(); in_room = QStringList({ "p0", "p1" });
+    int menus = 0, asked = 0;
+    /* entry: chosen in the menu; -1: the window goes away before that; -2: closed without a choice. answer: to the question, if there is still a window */
+    const auto click = [&](int entry, const char *answer) {
+        QWidget *window = new QWidget, *views = new QWidget; QHBoxLayout *line = new QHBoxLayout(window); line->addWidget(views); window->show(); all.addButton(views);
+        QToolButton *b = window->findChild<QToolButton *>("all_cameras_button"); CHECK(b); if (!b) return; QPointer<QWidget> there(window);
+        QTimer ask; QObject::connect(&ask, &QTimer::timeout, [&] { QWidget *q = top("ask_stop"); if (!q) return; ask.stop(); asked++; if (!answer) { delete window; return; } for (QPushButton *x : q->findChildren<QPushButton *>()) if (x->text() == answer) { x->click(); return; } CHECK(!"no such button"); q->close(); }); ask.start(10);
+        bool opened = false; QTimer look; QObject::connect(&look, &QTimer::timeout, [&] { QMenu *m = static_cast<QMenu *>(top("all_cameras_menu")); if (!m) return; look.stop(); opened = true; menus++; if (entry == -2) { m->close(); return; } if (entry < 0) { delete window; return; } m->setActiveAction(m->actions()[entry]); QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier); QCoreApplication::sendEvent(m, &e); }); look.start(5);
+        /* as with the mouse: when the menu opens, the button is done with it, because the window can take the button with it */
+        for (QEvent::Type t : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) { QMouseEvent e(t, QPoint(5, 5), b->mapToGlobal(QPoint(5, 5)), Qt::LeftButton, t == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier); QCoreApplication::sendEvent(b, &e); }
+        CHECK(!opened && there); QElapsedTimer t; t.start(); while (!opened && t.elapsed() < 5000) QCoreApplication::processEvents(); ask.stop(); CHECK(bool(there) == (entry == -2 || (entry >= 0 && answer))); CHECK(!top("all_cameras_menu") && !top("ask_stop")); if (there) delete window;
+    };
+    /* it goes between the click and the menu */
+    { QWidget *window = new QWidget, *views = new QWidget; (new QHBoxLayout(window))->addWidget(views); window->show(); all.addButton(views); window->findChild<QToolButton *>("all_cameras_button")->click(); delete window; QCoreApplication::processEvents(); CHECK(!top("all_cameras_menu")); }
+    /* two clicks before the menu could open make one menu */
+    { QWidget *window = new QWidget, *views = new QWidget; (new QHBoxLayout(window))->addWidget(views); window->show(); all.addButton(views); QToolButton *b = window->findChild<QToolButton *>("all_cameras_button"); b->click(); b->click(); int most = 0, looks = 0;
+      QTimer look; QObject::connect(&look, &QTimer::timeout, [&] { int n = 0; for (QWidget *x : QApplication::topLevelWidgets()) n += x->objectName() == "all_cameras_menu"; most = qMax(most, n); if (n && ++looks > 5) if (QWidget *p = QApplication::activePopupWidget()) p->close(); }); look.start(5);
+      for (int i = 0; i < 40; i++) { QCoreApplication::processEvents(); Sleep(5); } CHECK(most == 1); delete window; }
+    click(-2, nullptr); CHECK(menus == 1 && !asked && !all.busy() && w.plays == 0 && v.stops + v.ends == 0); menus = 0;
+    click(-1, nullptr); CHECK(menus == 1 && !asked && !all.busy() && w.plays == 0 && v.stops + v.ends == 0);
+    click(1, nullptr); CHECK(menus == 2 && asked == 1 && !all.busy() && v.stops + v.ends == 0);        /* no answer is not a yes */
+    click(1, "Cancel"); CHECK(menus == 3 && asked == 2 && !all.busy() && v.ends == 0); click(1, "Close all cameras"); CHECK(menus == 4 && asked == 3 && v.ends == 1);
+    in_room.clear(); qApp->removeEventFilter(&no_show);
+}
 
 static void allCameras()
 {
@@ -398,6 +438,7 @@ int main(int argc, char **argv)
     opening();
     renewing();
     allCameras();
+    windowGoes();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

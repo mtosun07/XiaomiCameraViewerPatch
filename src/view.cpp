@@ -2,6 +2,7 @@
 #include "connect.h"
 #include "layout_editor.h"
 #include "library.h"
+#include "owned.h"
 #include "text.h"
 #include <windows.h>
 #include <QAbstractButton>
@@ -9,6 +10,7 @@
 #include <QBoxLayout>
 #include <QCursor>
 #include <QFile>
+#include <QHash>
 #include <QInputDialog>
 #include <QLabel>
 #include <QKeyEvent>
@@ -19,6 +21,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <cstring>
+#include <functional>
 
 /* The main window of the app keeps the number of columns of its view at +7Ch (4 for the view
  * with one large camera), and asks functions with it: how many cameras a page has, where
@@ -184,21 +187,23 @@ const char MENU_STYLE[] =
     "QMenu::separator{height:1px;background:#e5e5e5}";
 static const QColor GREY(0x8c, 0x8c, 0x8c), GREEN(0x00, 0xbc, 0x9c);
 
-void view_menu(const QPoint &where)
+/* What the chosen entry does; nothing if none was chosen, or the window has gone. It is done when the menu is no more: the
+ * window can also go while the editor is open, and nothing of the menu may be left on the stack then. */
+static std::function<void()> menuChoice(QWidget *window, const QPoint &where)
 {
-    if (!g_ui) return;
-    QWidget *window = static_cast<QWidget *>(g_ui->parent());
-    QMenu menu(window);
-    menu.setObjectName("layouts_menu");
-    menu.setStyleSheet(MENU_STYLE);
+    QHash<const QAction *, std::function<void()>> does;
+    const Owned<QMenu> menu(new QMenu(window));
+    menu->setObjectName("layouts_menu");
+    menu->setStyleSheet(MENU_STYLE);
     const auto entry = [&](QMenu *m, const QString &text, const QString &active, const Layout &l) {
-        QAction *a = m->addAction(QIcon(layout_picture(l, QSize(16, 12), active == g_active ? GREEN : GREY, window->devicePixelRatioF())), text, g_ui.data(), [active] { use(active); });
+        QAction *a = m->addAction(QIcon(layout_picture(l, QSize(16, 12), active == g_active ? GREEN : GREY, window->devicePixelRatioF())), text);
+        does.insert(a, [active] { use(active); });
         if (active == g_active) { QFont f = a->font(); f.setBold(true); a->setFont(f); }
     };
-    entry(&menu, T("All cameras at once"), "all", layout_grid(3, 3));
-    QMenu *equal = menu.addMenu(T("Same size")), *made = menu.addMenu(T("Ready-made"));
+    entry(menu.get(), T("All cameras at once"), "all", layout_grid(3, 3));
+    QMenu *equal = menu->addMenu(T("Same size")), *made = menu->addMenu(T("Ready-made"));
     for (int n : { 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 25 }) entry(equal, T("%1 cameras").arg(n), QString("equal %1").arg(n), layout_grid(n < 4 ? n : 3, n < 4 ? 1 : 2));
-    equal->addAction(T("Other number..."), g_ui.data(), [window] {
+    does.insert(equal->addAction(T("Other number...")), [window] {
         bool ok;
         const int n = QInputDialog::getInt(window, T("Same size"), T("Number of cameras"), 4, 1, LAYOUT_MAX * LAYOUT_MAX, 1, &ok, Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
         if (ok) use(QString("equal %1").arg(n));
@@ -207,17 +212,25 @@ void view_menu(const QPoint &where)
         const Preset &p = layout_presets()[i];
         entry(made, (p.large == 1 ? T("1 large, %1 small") : T("2 large, %1 small")).arg(p.others), QString("ready %1").arg(i), p.layout);
     }
-    menu.addSeparator();
+    menu->addSeparator();
     const QVector<QPair<QString, Layout>> own = layouts_own();
-    for (const QPair<QString, Layout> &l : own) entry(&menu, QString(l.first).replace('&', "&&"), "own " + l.first, l.second);
-    menu.addAction(own.isEmpty() ? T("New layout...") : T("Edit layouts..."), g_ui.data(), [window] {
+    for (const QPair<QString, Layout> &l : own) entry(menu.get(), QString(l.first).replace('&', "&&"), "own " + l.first, l.second);
+    does.insert(menu->addAction(own.isEmpty() ? T("New layout...") : T("Edit layouts...")), [window] {
         const QString before = g_active, name = layout_edit(window, g_active.startsWith("own ") ? g_active.mid(4) : QString());
         if (!name.isEmpty()) use("own " + name);
         else if (before.startsWith("own ") && activeLayout().cells.isEmpty()) use("all");     /* it was deleted */
     });
-    menu.addSeparator();
-    menu.addAction(T("Cameras can be moved by dragging their title"))->setEnabled(false);
-    menu.exec(where);
+    menu->addSeparator();
+    menu->addAction(T("Cameras can be moved by dragging their title"))->setEnabled(false);
+    const QAction *chosen = menu->exec(where);
+    return menu && chosen ? does.value(chosen) : std::function<void()>();
+}
+
+void view_menu(const QPoint &where)
+{
+    if (!g_ui) return;
+    const std::function<void()> choice = menuChoice(static_cast<QWidget *>(g_ui->parent()), where);
+    if (choice && g_ui) choice();
 }
 
 /* ---- the pages ---- */
@@ -293,7 +306,8 @@ static void addButton(QWidget *box)
     b->setFocusPolicy(Qt::NoFocus);
     b->setEnabled(g_ui);
     b->setToolTip(T("Camera layouts"));
-    QObject::connect(b, &QToolButton::clicked, b, [b] { view_menu(b->mapToGlobal(QPoint(0, b->height()))); });
+    const QPointer<QToolButton> there = b;                      /* not inside the event of a button that may be gone when the menu is closed */
+    QObject::connect(b, &QToolButton::clicked, qApp, [there] { if (there && !QApplication::activePopupWidget()) view_menu(there->mapToGlobal(QPoint(0, there->height()))); }, Qt::QueuedConnection);
     line->insertWidget(line->indexOf(box) + 1, b);
     line->insertWidget(line->indexOf(box), new Pager(box->parentWidget()));
 }

@@ -20,6 +20,9 @@ foreach ($f in $files) {
         foreach ($m in [regex]::Matches($text, $n, 'IgnoreCase, CultureInvariant')) { Write-Host "$($f.Name):$($text.Substring(0, $m.Index).Split("`n").Count): $($m.Value) is $($never[$n])"; $bad++ }
     }
 }
+# The name of the account is only read where it is made shorter for a narrow window.
+$names = @($files | Select-String -Pattern 'user_name' | ForEach-Object Filename | Sort-Object -Unique)
+if (($names -join '|') -ne 'titlebar.cpp') { Write-Host "The name of the account: $($names -join ', ')"; $bad++ }
 # There are two paths for requests, in one place.
 $paths = @($files | Select-String -CaseSensitive -Pattern '"/(miotspec|home|device|common|homeroom)/[^"]*"' -AllMatches | ForEach-Object { foreach ($x in $_.Matches) { "$($_.Filename) $($x.Value)" } } | Sort-Object -Unique)
 if (($paths -join '|') -ne 'cloud.cpp "/miotspec/prop/get"|cloud.cpp "/miotspec/prop/set"') { Write-Host "Paths of requests: $($paths -join ', ')"; $bad++ }

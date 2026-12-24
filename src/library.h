@@ -34,7 +34,7 @@ struct JoinPlan { int clips, videos; qint64 seconds; int alone; };
 
 /* An SD card in a card reader. */
 struct CardClip { DWORD start; qint64 size; QString file; qint64 head, at; };     /* size: here; head, at: if the file has many recordings, see mp4_cut(), or 0 */
-struct Card { QString folder; QVector<CardClip> clips; int others; };   /* others: videos with names of another kind */
+struct Card { QString folder; QVector<CardClip> clips; int others, error; };    /* others: videos of another kind; error: of Windows, and there are no clips then */
 enum CardOwner { CardUnknown, CardMatches, CardDiffers };
 
 /* Why the downloads need the user, although the window may be closed. */
@@ -205,6 +205,7 @@ private:
     ImportState m_importState;
     qint64 m_importBytes = 0;
     QHash<ClipKey, QString> m_importing;                    /* the places of what is still to be copied, like m_targets */
+    bool beginImport(const dl_camera &c, const Card &card);
     void endImport();
     void dropPlace(const ClipKey &clip, const QString &place);
     JoinThread *m_thread = nullptr;

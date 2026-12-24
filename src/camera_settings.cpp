@@ -137,8 +137,9 @@ bool CameraSettings::read(const QByteArray &did)
 bool CameraSettings::want(const QByteArray &did, const QString &name, const QVariant &value)
 {
     Item *i = item(did);
-    if (!i) return false;
-    const Setting *s = model(did)->find(name);
+    const Model *m = model(did);
+    if (!i || !m) return false;                                 /* a camera that is gone is still known here */
+    const Setting *s = m->find(name);
     Wish w;
     w.value = s && !s->readOnly ? s->checked(value) : QVariant();
     if (!w.value.isValid()) return false;

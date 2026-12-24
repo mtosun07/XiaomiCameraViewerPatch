@@ -89,17 +89,20 @@ struct Seen { QStringList entries; QList<bool> enabled; bool fits = false; int s
 static Seen choose(QToolButton *button, int entry)
 {
     Seen s;
-    QTimer::singleShot(0, [&] {
+    bool opened = false;
+    const auto look = [&] {
         QMenu *m = static_cast<QMenu *>(top("all_cameras_menu"));
-        if (!m) return;
+        if (!m || opened) return;
+        opened = true;
         QList<QAction *> all; for (QAction *a : m->actions()) if (a->isSeparator()) s.separator = all.size(); else { all << a; s.entries << a->text(); s.enabled << a->isEnabled(); }
         s.fits = m->width() >= m->sizeHint().width();
         if (entry < 0) { m->close(); return; }
         m->setActiveAction(all[entry]);
         QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         QCoreApplication::sendEvent(m, &e);
-    });
-    button->click();
+    };
+    QTimer t; QObject::connect(&t, &QTimer::timeout, look); t.start(0);
+    button->click(); QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall); t.stop();      /* the menu opens from the event loop */
     return s;
 }
 

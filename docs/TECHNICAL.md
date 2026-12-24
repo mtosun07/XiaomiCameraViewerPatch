@@ -115,7 +115,7 @@ A reply is only saved if as much came as it says, and if it is a video whose par
 | Not complete after 15 minutes | Failed. An automatic download tries it again after 30 minutes, as after other failures |
 | None | See [No answer](#no-answer) |
 
-The size of a file may be 128 MB. The memory for it is reserved once, when the reply begins. If the camera gives 0 as the size, the memory grows with what comes, up to 32 MB. The slowest camera examined needs 31 seconds for a recording of 6.6 MB, so the 15 minutes are only reached if something is wrong. The camera cannot be told to stop, so after them the rest is received and thrown away, and nothing else is requested before it has ended.
+The size of a file may be 128 MB. The memory for it is reserved once, when the reply begins. If the camera gives 0 as the size, the memory grows with what comes, up to 32 MB. The slowest camera examined needs 31 seconds for a recording of 6.6 MB, so the 15 minutes are only reached if something is wrong. The camera cannot be told to stop, so after them the rest is received and thrown away, and the module requests nothing else before it has ended. The app's own requests for the list go on.
 
 Before a recording is requested, the module checks that 100 MB stay free on the drive. It counts with the size from an earlier try, or that of the largest file of this camera so far, or 16 MB if there was none yet, and adds what is still coming from the other cameras. If there is not enough space, nothing is requested and nothing fails: the queue waits as for a full disk, looks every few seconds, and goes on by itself once there is enough. The result of the check is used for 30 seconds. Previews are not part of this, because they go to the temporary folder.
 
@@ -215,7 +215,7 @@ It has no network code. It calls three functions of the app, in the same way as 
 | `0x4ABB30` | `MiotApi::sendV2Request(unused, const QString &path, const QString &json, QJsonObject *answer)`, 0 if there is an answer | `55 8B EC 6A FF` |
 
 - The bytes are compared before every request. If any of them is different, nothing is sent any more and the rest of the module works.
-- The app signs and encrypts the request and chooses the server. The module gives it a path and a JSON text and gets the JSON answer. It does not read the account, the password or the tokens, and writes neither requests nor answers to a file. `tests\check-source.ps1` looks for the addresses and names of that data in `src`.
+- The app signs and encrypts the request and chooses the server. The module gives it a path and a JSON text and gets the JSON answer. It does not read the account, the password or the tokens. Requests and answers are not written to a file as they are; the last values that were read and the changes that wait are kept in `settings.ini`, see [Files](#files). `tests\check-source.ps1` looks for the addresses and names of that data in `src`.
 - There are two paths, `/miotspec/prop/get` and `/miotspec/prop/set`. Actions, such as formatting the card, have a path of their own, which the module does not contain.
 - The app turns the JSON text into bytes with the code page of Windows, so it must be ASCII.
 - `sendV2Request` waits in an event loop of its own, up to 10 seconds. The app calls it on the threads of its cameras, and the module on one thread for all requests, never on that of the windows. In the event loop a second request would begin inside the first one, so the next one is only handed over after the answer.
@@ -229,7 +229,7 @@ It has no network code. It calls three functions of the app, in the same way as 
 | `chuangmi.camera.026c02` | 0 on, 1 off, 2 automatic | 0 always, 1 when something moves, 2 never |
 | `xiaomi.camera.c201` | 0 off, 1 on, 2 automatic | 0 never, 1 when something moves, 2 always |
 
-The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round.
+The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round. The module cannot notice such a mistake, because it writes and reads with the same table. Only a comparison with the Mi Home app shows it, so settings for another model need one, see [CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests).
 
 So the module uses words such as `always` everywhere but in the requests. For a model that is not in the file nothing is sent, and a setting that is marked `read_only` or a value that is not listed is never written.
 
@@ -354,6 +354,8 @@ On that of `xiaomi.camera.c201`, there are files of 128 MB in the main folder, `
 | 40 | Size of the recording with this box |
 
 The import takes the head, the box and the fragments. The camera counts fragments (`mfhd`) and time (`tfdt`) through the whole file, so both begin anew in the copy. The result is the same, byte for byte, as a download of the recording. The place in the box must be the real one, which tells recordings from older remains.
+
+A file with more than 10,000 recordings is left out and counts as a video of another kind. A file of the camera has a few hundred at most. If there is not enough memory to read the card, the window says so and nothing is copied. A recording that there is not enough memory for is left out, and the window gives the reason after the others were copied.
 
 ### Building
 

@@ -1,4 +1,5 @@
 #include "all_cameras.h"
+#include "owned.h"
 #include "text.h"
 #include "view.h"
 #include <QApplication>
@@ -274,7 +275,7 @@ void AllCameras::addButton(QWidget *views)
     m_button->setFixedHeight(26);
     m_button->setFocusPolicy(Qt::NoFocus);
     m_button->installEventFilter(this);
-    connect(m_button.data(), &QToolButton::clicked, this, [this] { menu(); });
+    connect(m_button.data(), &QToolButton::clicked, this, [this] { menu(); }, Qt::QueuedConnection);        /* not inside the event of a button that may be gone when the menu is closed */
     line->insertWidget(line->indexOf(views), m_button);
     m_count = new QLabel(views->parentWidget());
     m_count->setObjectName("recording_count");
@@ -311,17 +312,18 @@ void AllCameras::showRecording()
 
 void AllCameras::menu()
 {
+    if (!m_button || QApplication::activePopupWidget()) return;        /* gone meanwhile, or clicked twice */
     const QStringList ids = view_room();
-    QMenu m(m_button->window());
-    m.setObjectName("all_cameras_menu");
-    m.setStyleSheet(MENU_STYLE);
-    const QAction *play = m.addAction(T("Open all cameras")), *stop = m.addAction(T("Close all cameras"));
-    const QAction *record = m.addAction(T("Record all")), *end = m.addAction(T("Stop recording"));
-    for (QAction *a : m.actions()) a->setEnabled(!ids.isEmpty());
+    const Owned<QMenu> m(new QMenu(m_button->window()));
+    m->setObjectName("all_cameras_menu");
+    m->setStyleSheet(MENU_STYLE);
+    const QAction *play = m->addAction(T("Open all cameras")), *stop = m->addAction(T("Close all cameras"));
+    const QAction *record = m->addAction(T("Record all")), *end = m->addAction(T("Stop recording"));
+    for (QAction *a : m->actions()) a->setEnabled(!ids.isEmpty());
     const QAction *set = nullptr;
-    if (openSettings) { m.addSeparator(); set = m.addAction(T("Camera settings")); }      /* of all cameras, whatever room is selected */
-    const QAction *chosen = m.exec(m_button->mapToGlobal(QPoint(0, m_button->height())));
-    if (!chosen) return;
+    if (openSettings) { m->addSeparator(); set = m->addAction(T("Camera settings")); }      /* of all cameras, whatever room is selected */
+    const QAction *chosen = m->exec(m_button->mapToGlobal(QPoint(0, m_button->height())));
+    if (!m || !chosen) return;
     if (chosen == play) connectAll(ids, QDateTime::currentDateTime());
     else if (chosen == stop) askStop(ids);
     else if (chosen == record) recordAll(ids, QDateTime::currentDateTime());
@@ -332,13 +334,13 @@ void AllCameras::menu()
 void AllCameras::askStop(const QStringList &ids)
 {
     if (const int n = recording(ids)) {
-        QMessageBox ask(QMessageBox::Question, T("Close all cameras"), T("Cameras that are recording: %1. Their recordings end when all cameras are closed.").arg(n), QMessageBox::NoButton, m_button->window());
-        ask.setObjectName("ask_stop");
-        ask.setStyleSheet("QMessageBox{background:#ffffff}QLabel{color:#323232;background:transparent}");
-        const QPushButton *yes = ask.addButton(T("Close all cameras"), QMessageBox::AcceptRole);
-        ask.setDefaultButton(ask.addButton(T("Cancel"), QMessageBox::RejectRole));
-        ask.exec();
-        if (ask.clickedButton() != yes) return;
+        const Owned<QMessageBox> ask(new QMessageBox(QMessageBox::Question, T("Close all cameras"), T("Cameras that are recording: %1. Their recordings end when all cameras are closed.").arg(n), QMessageBox::NoButton, m_button->window()));
+        ask->setObjectName("ask_stop");
+        ask->setStyleSheet("QMessageBox{background:#ffffff}QLabel{color:#323232;background:transparent}");
+        const QPushButton *yes = ask->addButton(T("Close all cameras"), QMessageBox::AcceptRole);
+        ask->setDefaultButton(ask->addButton(T("Cancel"), QMessageBox::RejectRole));
+        ask->exec();
+        if (!ask || ask->clickedButton() != yes) return;
     }
     stopAll(ids, QDateTime::currentDateTime());
 }

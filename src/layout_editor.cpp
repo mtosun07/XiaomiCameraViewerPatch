@@ -1,5 +1,6 @@
 #include "layout_editor.h"
 #include "library.h"
+#include "owned.h"
 #include "text.h"
 #include <QComboBox>
 #include <QDialog>
@@ -109,11 +110,11 @@ private:
 
 QString layout_edit(QWidget *parent, const QString &start)
 {
-    QDialog d(parent, Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
-    d.setObjectName("layout_editor");
-    d.setWindowTitle(T("Edit layouts"));
-    d.setStyleSheet(STYLE);
-    QGridLayout *g = new QGridLayout(&d);
+    const Owned<QDialog> d(new QDialog(parent, Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint));
+    d->setObjectName("layout_editor");
+    d->setWindowTitle(T("Edit layouts"));
+    d->setStyleSheet(STYLE);
+    QGridLayout *g = new QGridLayout(d.get());
     QComboBox *which = new QComboBox;
     QPushButton *remove = new QPushButton(T("Delete")), *save = new QPushButton(T("Save and use")), *close = new QPushButton(T("Close"));
     QLineEdit *name = new QLineEdit;
@@ -147,6 +148,7 @@ QString layout_edit(QWidget *parent, const QString &start)
 
     QVector<QPair<QString, Layout>> all = layouts_own();
     QString result;
+    bool saving = false;                                        /* Enter was pressed twice: once is enough */
     const auto show = [&](int i) {                              /* 0 is a new one */
         canvas->layout = canvas->whole = i > 0 ? all[i - 1].second : layout_grid(3, 2);
         QSignalBlocker a(columns), b(rows);
@@ -167,34 +169,37 @@ QString layout_edit(QWidget *parent, const QString &start)
     };
     const auto resized = [&] { canvas->layout = layout_resized(canvas->whole, columns->value(), rows->value()); canvas->update(); };
     save->setEnabled(false);
-    QObject::connect(name, &QLineEdit::textChanged, &d, [&](const QString &t) { save->setEnabled(!t.trimmed().isEmpty()); });
-    QObject::connect(which, QOverload<int>::of(&QComboBox::currentIndexChanged), &d, [&](int i) { show(i); });
-    QObject::connect(columns, QOverload<int>::of(&QSpinBox::valueChanged), &d, [&](int) { resized(); });
-    QObject::connect(rows, QOverload<int>::of(&QSpinBox::valueChanged), &d, [&](int) { resized(); });
-    QObject::connect(close, &QPushButton::clicked, &d, [&] { d.reject(); });
-    QObject::connect(remove, &QPushButton::clicked, &d, [&] { all.removeAt(which->currentIndex() - 1); layouts_store(all); list(QString()); });
-    QObject::connect(save, &QPushButton::clicked, &d, [&] {
+    QObject::connect(name, &QLineEdit::textChanged, d.get(), [&](const QString &t) { save->setEnabled(!t.trimmed().isEmpty()); });
+    QObject::connect(which, QOverload<int>::of(&QComboBox::currentIndexChanged), d.get(), [&](int i) { show(i); });
+    QObject::connect(columns, QOverload<int>::of(&QSpinBox::valueChanged), d.get(), [&](int) { resized(); });
+    QObject::connect(rows, QOverload<int>::of(&QSpinBox::valueChanged), d.get(), [&](int) { resized(); });
+    QObject::connect(close, &QPushButton::clicked, d.get(), [&] { d->reject(); });
+    QObject::connect(remove, &QPushButton::clicked, d.get(), [&] { all.removeAt(which->currentIndex() - 1); layouts_store(all); list(QString()); });
+    QObject::connect(save, &QPushButton::clicked, d.get(), [&] {
+        if (saving || !result.isEmpty()) return;
         const QString n = name->text().simplified();
         const int i = which->currentIndex() - 1;
         for (int k = 0; k < all.size(); k++) {
             if (k == i || all[k].first != n) continue;
-            QMessageBox ask(QMessageBox::Question, T("Save and use"), T("There is already a layout with this name. Replace it?"), QMessageBox::NoButton, &d);
-            ask.setObjectName("ask_replace");
-            QPushButton *yes = ask.addButton(T("Replace"), QMessageBox::AcceptRole);
-            ask.setDefaultButton(ask.addButton(T("Cancel"), QMessageBox::RejectRole));
-            ask.exec();
-            if (ask.clickedButton() != yes) return;
+            const Owned<QMessageBox> ask(new QMessageBox(QMessageBox::Question, T("Save and use"), T("There is already a layout with this name. Replace it?"), QMessageBox::NoButton, d.get()));
+            ask->setObjectName("ask_replace");
+            QPushButton *yes = ask->addButton(T("Replace"), QMessageBox::AcceptRole);
+            ask->setDefaultButton(ask->addButton(T("Cancel"), QMessageBox::RejectRole));
+            saving = true;
+            ask->exec();
+            saving = false;
+            if (!ask || ask->clickedButton() != yes) return;
         }
         if (i >= 0) all.removeAt(i);
         all.erase(std::remove_if(all.begin(), all.end(), [&](const QPair<QString, Layout> &l) { return l.first == n; }), all.end());
         all.insert(i >= 0 ? qMin(i, all.size()) : all.size(), qMakePair(n, canvas->layout));
         layouts_store(all);
         result = n;
-        d.accept();
+        d->accept();
     });
     for (QPushButton *b : { remove, close, save }) b->setAutoDefault(false);  /* Enter in a number does not save */
-    QObject::connect(name, &QLineEdit::returnPressed, save, [save] { save->click(); });
+    QObject::connect(name, &QLineEdit::returnPressed, save, [save] { save->click(); }, Qt::QueuedConnection);     /* the question can take the field with it */
     list(start);
-    d.exec();
+    d->exec();
     return result;
 }
