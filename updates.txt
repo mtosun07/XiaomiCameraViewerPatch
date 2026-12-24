@@ -1,0 +1,16 @@
+signature ecdsa-p256-sha256 1 ImcSFEXiznDsy/Efs7ye48naYUT1DhA1Y0N7LzIMTRaA6w6Clr6+bGL2DFdo8Q7foAk0xkoCCp7tlpTLTktRrg==
+
+{
+  "product": "XiaomiCameraViewerPatch",
+  "format": 1,
+  "date": "2026-12-24T21:17:11Z",
+  "viewers": [
+    {
+      "viewer": "1.5.3.2",
+      "patch": "1.3.0",
+      "size": 887296,
+      "sha256": "3FC003795D8B3A506423716502A5D9D6CCE88AA8FB1F5AC91B951C8B5B577058",
+      "module": "3FC003795D8B3A506423716502A5D9D6CCE88AA8FB1F5AC91B951C8B5B577058"
+    }
+  ]
+}

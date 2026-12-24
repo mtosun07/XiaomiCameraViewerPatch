@@ -1,0 +1,9 @@
+{
+  "keys": [
+    {
+      "number": 1,
+      "algorithm": "ecdsa-p256-sha256",
+      "public": "jjJvpkWAmS4fN+c0U3qqWGGfb2VjCC/+HBpWGk1cmj4DKaOtEuZMrpwwE9lbQXwhkDArgc1UD4iNFA9Jt3pjZA=="
+    }
+  ]
+}
