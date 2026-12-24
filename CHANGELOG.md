@@ -2,6 +2,38 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Every version applies to Xiaomi Camera Viewer 1.5.3.2 only.
 
+## [1.3.0] - 2026-12-24
+
+Only the add-on module is new. The patched EXE is the same as in 1.2.0.
+
+### Added
+
+- A menu **All cameras** in the title bar, for the cameras of the selected room: open or close all of them, record all of them, and stop the recordings. A number beside it shows how many cameras are recording.
+- A window for the camera settings, such as night vision, recording to the SD card and motion detection. Changes for a camera that is offline wait until it is back, and a setting can be applied to all cameras. It has settings for `xiaomi.camera.c201`, `chuangmi.camera.026c02` and `chuangmi.camera.ipc019`.
+- For the SD card recordings:
+  - Selection by a time range, or from one date and time to another in the list of all recordings.
+  - Import from the SD card of the C201.
+  - **Show in folder**, which opens Windows Explorer with the recording selected.
+  - **Save anyway**, for a recording that is damaged on the card.
+  - A mark on the button in the title bar when downloads need your attention, with the reason.
+- The window follows the mouse while it is resized, can be resized at every edge and corner, and opens where it was the last time.
+- A form for reports on camera settings.
+
+### Fixed
+
+- An answer of the camera that came very late could be saved as another recording. The connection to the camera is now renewed first.
+- A camera that was opened with **Connect** was closed a minute after the last download. It now stays open.
+- A camera that did not connect in time for a download could connect later and stay open.
+- A recording that was complete just before the folder was changed was shown as downloaded in the new folder.
+- In a narrow window, the button **SD card recordings** was drawn over the account name.
+- The app could crash if it closed its main window while a menu of the add-on or the editor for layouts was open, or if there was not enough memory for an import from a card.
+
+### Changed
+
+- 100 MB stay free on the drive. The space is checked before a recording is requested, and the downloads wait until there is enough.
+- A recording that is not complete after 15 minutes counts as failed. If the camera does not say how large a recording is, the limit is 32 MB.
+- The preview only opens MP4 videos with HEVC or H.264.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added
@@ -45,6 +77,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - Profiles for 36 more camera models, untested.
 - Camera report form for issues.
 
+[1.3.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/tag/v1.0.0
