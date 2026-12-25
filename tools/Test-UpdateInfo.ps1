@@ -79,6 +79,8 @@ try {
             @('another product', 'XiaomiCameraViewerPatch', 'Other', 'product is not valid'), @('another format', '"format": 1', '"format": 2', 'format is not 1'), @('a missing field', '"patch": "1.3.0",', '', "'patch' is missing"),
             @('two numbers', '"1.3.0"', '"1.3"', 'patch is not valid'), @('a zero in front', '"1.3.0"', '"1.03.0"', 'patch is not valid'), @('three numbers for the app', '"1.5.3.2"', '"1.5.3"', 'viewer is not valid'),
             @('no size', '"size": 200', '"size": 0', 'size is not valid'), @('a large size', '"size": 200', '"size": 16777217', 'size is not valid'), @('a size as text', '"size": 200', '"size": "200"', 'size is not valid'),
+            @('nothing in direct', '"module":', '"direct": {}, "module":', "'from' is missing"), @('more in direct', '"module":', "`"direct`": { `"from`": `"1.2.0`", `"size`": 5, `"exe`": `"$sha`", `"x`": 1 }, `"module`":", "'x' is not known"),
+            @('direct from the same patch', '"module":', "`"direct`": { `"from`": `"1.3.0`", `"size`": 5, `"exe`": `"$sha`" }, `"module`":", 'not an earlier patch'), @('no size in direct', '"module":', "`"direct`": { `"from`": `"1.2.0`", `"size`": 0, `"exe`": `"$sha`" }, `"module`":", 'size of the module is not valid'),
             @('small letters', $sha, $sha.ToLowerInvariant(), 'sha256 is not valid'), @('a short hash', "`"$sha", "`"$($sha.Substring(1))", 'sha256 is not valid'), @('not JSON', '"viewers"', 'viewers', 'invalid'))) {
         $changed = $text.Replace($c[1], $c[2]); Assert-That ($changed -cne $text) "$($c[0]): nothing was changed"
         Write-Signed $changed; Assert-Refused $c[0] $c[3]
@@ -134,6 +136,38 @@ try {
     Assert-That (-not (Invoke-Tool @{ Sign = "$dir\1.pem"; Password = $password })) 'signed without entries'; Assert-Good 'no entries'
     $zip = [IO.Compression.ZipFile]::Open("$dir\empty.zip", 'Create'); $null = $zip.CreateEntry('README.md'); $zip.Dispose()
     Assert-That ((Invoke-Tool @{ Viewer = '1.5.3.2'; Patch = '1.4.0'; Package = "$dir\empty.zip" }) -like '*no dist/libmiss.rec*') 'a ZIP without the module'
+
+    # Only the module changes: the tags have to say so, for every release in between.
+    $scripts = "$repo\viewer-1.0.0.0\scripts"; $null = New-Item -ItemType Directory $scripts; $exe = @(('A' * 64), ('B' * 64))
+    function Add-Release([string]$patch, [string]$hash, [string]$list = '[]', [string]$copy = 'Copy-Checked $mod $rec $modHash') {
+        [IO.File]::WriteAllText("$scripts\Build-Patch.ps1", "`$expected = '$('C' * 64)'`n`$patched  = '$hash'   # patched`n"); [IO.File]::WriteAllText("$scripts\camera-profiles.json", $list); [IO.File]::WriteAllText("$scripts\Install-Patch.ps1", "try {`n    $copy`n}`n# $patch")
+        & git -C $repo add viewer-1.0.0.0/scripts; & git -C $repo -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath= commit -q -m $patch; & git -C $repo tag "viewer-1.0.0.0-v$patch"
+    }
+    function New-Package([string]$patch) {
+        $n = [int[]]$patch.Split('.'); $m = [byte[]]([byte[]](1..40) + [byte[]](0xBD, 0x04, 0xEF, 0xFE, 0, 0, 1, 0) + [BitConverter]::GetBytes([uint32]($n[0] * 65536 + $n[1])) + [BitConverter]::GetBytes([uint32]($n[2] * 65536))); [IO.File]::WriteAllBytes("$dir\$patch.rec", $m)
+        $z = [IO.Compression.ZipFile]::Open("$dir\$patch.zip", 'Create'); foreach ($e in 'dist/libmiss.rec', 'TERMS.md', 'TERMS.tr.md', 'TERMS.zh.md') { $s = $z.CreateEntry($e).Open(); $s.Write($m); $s.Dispose() }; $z.Dispose()
+    }
+    $write = { param([string]$patch, [hashtable]$more) & $default (@{ Viewer = '1.0.0.0'; Patch = $patch; Package = "$dir\$patch.zip"; Module = "$dir\$patch.rec" } + $more) }
+    $direct = { ([IO.File]::ReadAllText("$repo\updates.txt").TrimStart() | ConvertFrom-Json).viewers[0].direct }
+    foreach ($p in '1.4.0', '1.5.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0') { New-Package $p }
+    Add-Release '1.4.0' $exe[0]; Add-Release '1.5.0' $exe[0]; Add-Release '1.10.0' $exe[0]
+    [IO.File]::WriteAllText("$repo\updates.txt", "`n$text")
+    $e = & $write '1.10.0' @{ From = '1.4.0' }; $d = & $direct
+    Assert-That (-not $e -and $d.from -ceq '1.4.0' -and $d.size -eq 56 -and $d.exe -ceq $exe[0]) "only the module: '$e'"
+    Assert-That (-not (& $write '1.10.0' @{}) -and -not (& $direct)) 'not without -From'
+    Assert-That ((& $write '1.10.0' @{ From = '1.3.0' }) -like '*no tag viewer-1.0.0.0-v1.3.0*') 'from a patch without a tag'
+    Assert-That ((& $write '1.10.0' @{ From = '1.10.0' }) -like '*not an earlier patch*') 'from the same patch'
+    Assert-That ((& $default @{ Viewer = '1.0.0.0'; Patch = '1.10.0'; Package = "$dir\1.10.0.zip"; Module = "$dir\1.5.0.rec"; From = '1.4.0' }) -like '*says that it is patch 1.5.0*') 'the module of another patch'
+    $m = [IO.File]::ReadAllBytes("$dir\1.10.0.rec"); $m[0] = 9; [IO.File]::WriteAllBytes("$dir\other.rec", $m)
+    Assert-That ((& $default @{ Viewer = '1.0.0.0'; Patch = '1.10.0'; Package = "$dir\1.10.0.zip"; Module = "$dir\other.rec"; From = '1.4.0' }) -like '*not the one in the ZIP*') 'another file beside the ZIP'
+    Assert-That ((& $default @{ Viewer = '1.0.0.0'; Patch = '1.10.0'; Package = "$dir\1.10.0.zip"; From = '1.4.0' }) -like '*with -Module*') '-From without the module'
+    # A camera list that was changed and changed back, another EXE, one more file.
+    Add-Release '1.11.0' $exe[0] '[1]'; Add-Release '1.12.0' $exe[0]
+    Assert-That ((& $write '1.12.0' @{ From = '1.10.0' }) -like '*Patch 1.11.0 installs more*') 'changed in between'
+    Add-Release '1.13.0' $exe[1]
+    Assert-That ((& $write '1.13.0' @{ From = '1.12.0' }) -like '*Patch 1.13.0 installs more*') 'another EXE'
+    New-Package '1.14.0'; Add-Release '1.14.0' $exe[1] '[]' 'Copy-Checked $mod $rec $modHash; Copy-Checked $x $y $z'
+    Assert-That ((& $write '1.14.0' @{ From = '1.13.0' }) -like '*Patch 1.14.0 installs more*') 'one more file'
 } finally { Remove-Item $dir -Recurse -Force }
 Write-Host "$($script:checks) checks, $($script:failed) failed"
 exit [int]($script:failed -gt 0)

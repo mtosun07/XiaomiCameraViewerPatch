@@ -1,6 +1,7 @@
 #include "updates.h"
 #include "library.h"
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <new>
@@ -17,6 +18,7 @@ Updates::Updates(const UpdateSource &source, QObject *parent, const QString &vie
 
 void Updates::stop()
 {
+    keep();
     m_net.stop();
     m_doing = Nothing;
     m_termsPending = false;
@@ -57,6 +59,7 @@ void Updates::shown(const QDateTime &now) { if (!m_shown.isValid()) m_shown = no
 
 void Updates::step(const QDateTime &now)
 {
+    keep();
     const Often how = often();
     if (how == Off || !asked() || m_doing != Nothing || !m_shown.isValid() || !passed(m_shown, now, START_SECONDS)) return;
     const bool again = m_retry.isValid() && passed(m_retry, now, RETRY_SECONDS);
@@ -122,13 +125,19 @@ void Updates::checked(const Net::Answer &a, const QDateTime &now, bool again)
     default: m_check = NoConnection;
     }
     if (!again && (m_check == NoConnection || m_check == NotSecure)) m_retry = now;     /* once */
-    if (m_download.state == Loading) load();                    /* it has waited for this */
-    else if (m_termsPending) startTerms();
+    if (m_download.state == Loading) {                          /* it has waited for this */
+        if (m_download.install) {
+            const Save no = m_check == NoConnection ? SaveNoConnection : m_check == NotSecure ? SaveNotSecure : m_check != Checked ? NotConfirmed : NotOffered;
+            for (const UpdateEntry &e : offers().entries) m_confirmed |= m_check == Checked && e.viewer == m_download.entry.viewer && e.patch == m_download.entry.patch && e.module == m_download.entry.module && e.terms == m_download.entry.terms && canInstall(e);
+            if (!m_confirmed) { end(no); return; }
+        }
+        load();
+    } else if (m_termsPending) startTerms();
 }
 
 QDateTime Updates::lastCheck() const { return update_date(value("last")); }
 QDateTime Updates::infoDate() const { return informed() ? m_info.date : update_date(value("date")); }
-UpdateOffers Updates::offers() const { return update_offers(m_info, m_viewer, m_patch); }
+UpdateOffers Updates::offers() const { return update_offers(m_info, m_viewer, latest()); }
 
 /* ---- what the user is told ---- */
 
@@ -137,7 +146,7 @@ bool Updates::available() const
     if (informed()) return !offers().entries.isEmpty();
     for (const QString &t : value("told").split(' ', QString::SkipEmptyParts)) {
         const int d = compare_versions(t.section('-', 0, 0), m_viewer);
-        if (d > 0 || (!d && compare_versions(t.section('-', 1), m_patch) > 0)) return true;
+        if (d > 0 || (!d && compare_versions(t.section('-', 1), latest()) > 0)) return true;
     }
     return false;
 }
@@ -180,19 +189,6 @@ bool Updates::ownDownloads()
 
 static LPCWSTR wide(const QString &s) { return reinterpret_cast<LPCWSTR>(s.utf16()); }
 
-/* A link in the place of the file is not followed, here and below. */
-static bool isSame(const QString &path, const QByteArray &data)
-{
-    const HANDLE f = CreateFileW(wide(path), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER size;
-    DWORD n = 0;
-    QByteArray there;
-    const bool ok = GetFileSizeEx(f, &size) && size.QuadPart == data.size() && (there.resize(data.size()), ReadFile(f, there.data(), DWORD(there.size()), &n, nullptr)) && int(n) == data.size() && there == data;
-    CloseHandle(f);
-    return ok;
-}
-
 /* The mark of a file from the internet, as a browser sets it. Not every drive can keep it. The file itself is open, with the right to delete it. */
 static void mark(const QString &path)
 {
@@ -204,7 +200,7 @@ static void mark(const QString &path)
     CloseHandle(f);
 }
 
-/* Only a file that is not there yet. Nobody else can open it before it has its mark, and nothing is left of it after an error. */
+/* Only a file that is not there yet, and a link in its place is not followed. Nobody else can open it before it has its mark, and nothing is left of it after an error. */
 static DWORD write(const QString &path, const QByteArray &data)
 {
     const HANDLE f = CreateFileW(wide(path), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -231,7 +227,7 @@ static DWORD save(const QString &folder, const QString &name, const QByteArray &
         DWORD e = made ? 0 : GetLastError();
         if (e == ERROR_ALREADY_EXISTS) e = QFileInfo(inner).isDir() ? 0 : ERROR_FILE_EXISTS;
         *file = inner + '/' + name;
-        if (!e && !made && isSame(path, data)) return 0;
+        if (!e && !made && same_file(path, data)) return 0;
         if (!e) e = write(path, data);
         if (!e) return 0;
         if (made) RemoveDirectoryW(wide(nativePath(inner)));
@@ -246,17 +242,84 @@ bool Updates::begin(const UpdateEntry &entry, const QString &folder)
     m_folder = folder.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : QDir::fromNativeSeparators(folder);
     m_download = Download();
     m_download.entry = entry;
+    m_download.size = entry.size;
     m_download.state = Loading;
     m_version++;
     if (m_doing == Nothing) load();
     return true;
 }
 
+/* ---- putting it in place ---- */
+
+bool Updates::canInstall(const UpdateEntry &entry) const
+{
+    const UpdateEntry::Direct &d = entry.direct;
+    if (!m_source.valid || !m_installed.isEmpty() || d.from.isEmpty() || entry.viewer != m_viewer || compare_versions(m_patch, d.from) < 0 || compare_versions(entry.patch, m_patch) <= 0 || !install_place_good(m_place)) return false;
+    if (m_exe.isEmpty()) {
+        QFile f(m_place.exe);
+        if (f.open(QIODevice::ReadOnly)) m_exe = update_sha256(f.readAll());
+    }
+    return m_exe == d.exe;
+}
+
+bool Updates::install(const UpdateEntry &entry, const QDateTime &now)
+{
+    if (m_download.state == Loading || !canInstall(entry)) return false;
+    m_download = Download();
+    m_download.entry = entry;
+    m_download.install = true;
+    m_download.size = entry.direct.size;
+    m_download.state = Loading;
+    m_confirmed = false;
+    m_asked = now;
+    m_version++;
+    if (m_doing == Nothing) next(now);
+    return true;
+}
+
+/* The download that the user waits for, when nothing else is on its way. */
+void Updates::next(const QDateTime &now)
+{
+    if (!m_download.install || m_confirmed) { load(); return; }
+    look(now, false, false);
+    if (m_doing != Checks) end(SaveNoConnection);
+}
+
+void Updates::put(const QByteArray &data)
+{
+    InstallResult r = InstallFailed;
+    try { r = install_module(m_place, data); }
+    catch (const std::bad_alloc &) {}
+    m_broken = r == InstallBroken;
+    if (r == InstallDone) {
+        m_installed = m_download.entry.patch;
+        setValue("installed", m_installed);
+    }
+    end(r == InstallDone ? Installed : r == InstallWaits ? InstallAfterStart : r == InstallNoSpace ? SaveNoSpace : NotInstalled);
+}
+
+/* Until the app ends. */
+void Updates::keep()
+{
+    if (m_installed.isEmpty() && !m_broken) return;
+    const InstallResult r = install_keep(m_place);
+    if (r == InstallDone && !m_broken) return;
+    if (r == InstallBroken && m_broken) return;
+    m_broken = r == InstallBroken;
+    m_installed.clear();
+    setValue("installed", QString());
+    m_download.state = NotInstalled;
+    m_version++;
+}
+
+QString Updates::installedBefore() const { return m_installed.isEmpty() && value("installed") == m_patch ? m_patch : QString(); }
+void Updates::installedTold() { if (m_installed.isEmpty()) settings().remove("update/installed"); }
+
 void Updates::load()
 {
     Net::Request r;
-    r.address = m_source.packageAddress(m_download.entry);
-    r.size = m_download.entry.size;
+    r.address = m_download.install ? m_source.moduleAddress(m_download.entry) : m_source.packageAddress(m_download.entry);
+    r.size = m_download.size;
     r.seconds = LOAD_SECONDS;
     r.redirects = m_source.redirects;
     if (m_net.get(r, [this](const Net::Answer &a) { loaded(a); }, [this](int bytes) { m_download.bytes = bytes; m_version++; })) m_doing = Loads;
@@ -280,7 +343,8 @@ void Updates::loaded(const Net::Answer &a)
     case Net::WrongSize: case Net::Redirected: end(SaveNotExpected); return;
     default: end(SaveNoConnection); return;
     }
-    if (update_sha256(a.body) != m_download.entry.sha256) { end(SaveNotExpected); return; }
+    if (update_sha256(a.body) != (m_download.install ? m_download.entry.module : m_download.entry.sha256)) { end(SaveNotExpected); return; }
+    if (m_download.install) { put(a.body); return; }
     QString file;
     DWORD e = ERROR_NOT_ENOUGH_MEMORY;
     try { e = save(m_folder, m_source.packageName(m_download.entry), a.body, &file); }
@@ -363,6 +427,6 @@ void Updates::termsLoaded(const Net::Answer &a, const QByteArray &expected)
         m_termsFailed.insert(expected);
     }
     m_version++;
-    if (m_download.state == Loading) load();
+    if (m_download.state == Loading) next(m_asked);
     else if (m_termsPending) startTerms();
 }

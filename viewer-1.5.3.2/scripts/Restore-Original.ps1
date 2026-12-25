@@ -44,7 +44,7 @@ if (-not $cur -or $patched -contains $cur) {
     throw "The installed EXE is not the patched 1.5.3.2 build ($cur). Nothing changed."
 }
 foreach ($f in (Join-Path $AppDir 'c201_profiles.json'), (Join-Path $AppDir 'libmiss.rec'), $bak,
-    "$exe.new", "$bak.new", (Join-Path $AppDir 'c201_profiles.json.new'), (Join-Path $AppDir 'libmiss.rec.new')) {
+    "$exe.new", "$bak.new", (Join-Path $AppDir 'c201_profiles.json.new'), (Join-Path $AppDir 'libmiss.rec.new'), (Join-Path $AppDir 'libmiss.rec.old')) {
     if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f }
 }
 Write-Host 'The original EXE is in place and the patch files are removed.' -ForegroundColor Green

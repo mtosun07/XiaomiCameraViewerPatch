@@ -359,9 +359,9 @@ This applies to all downloads in the queue, not only to automatic ones. A camera
 | Part | Content |
 |---|---|
 | Lines before the empty line, up to four | `signature`, the algorithm (`ecdsa-p256-sha256`), the number of the key, the signature in Base64 (r and s, 32 bytes each). One that is right is enough |
-| After the empty line | The signed text, JSON: `product`, `format` (1), `date`, and for each version of the app `viewer`, `patch`, `size` and `sha256` of the package, `module` (the hash of `libmiss.rec`), and, if they are given, `terms` (the hashes of the user agreement) and `notes` (what is new), both in three languages |
+| After the empty line | The signed text, JSON: `product`, `format` (1), `date`, and for each version of the app `viewer`, `patch`, `size` and `sha256` of the package, `module` (the hash of `libmiss.rec`), and, if they are given, `direct` (see below), `terms` (the hashes of the user agreement) and `notes` (what is new), both in three languages |
 
-The signature covers every byte after the empty line, and nothing of the text is read before it is checked. If anything in the text is not as it has to be, all of it is not used.
+The signature covers every byte after the empty line, and nothing of the text is read before it is checked. If anything in the text is not as it has to be, all of it is not used. Only a wrong `direct` leaves the rest as it is.
 
 [`src/settings/update.json`](../src/settings/update.json) is part of the module:
 
@@ -398,12 +398,36 @@ A patch with the same or a lower number is never offered. For a later version of
 - **Place:** `Downloads\XiaomiCameraViewerPatch-<version>-viewer-<version>\`, with the ZIP in it. A file that is there with the same content is left as it is. If it has another content, the folder gets a number, such as ` (2)`. The file gets the mark of the internet zone (`Zone.Identifier`).
 - **Another Windows account:** if the app runs with another account than the desktop, its Downloads folder cannot be opened there, so the user chooses a folder.
 
+#### Download and install
+
+The patched EXE and the camera list seldom change. If only `libmiss.rec` is new, the module can replace itself, because Windows lets a module that is loaded be renamed ([`src/install.h`](../src/install.h)). The entry then has `direct`:
+
+| Field | Content |
+|---|---|
+| `from` | The earliest patch for which only the module changes |
+| `size` | The size of `libmiss.rec`. Its hash is `module` |
+| `exe` | The SHA-256 hash of the patched EXE |
+
+A field that this version does not know may be a condition, so `direct` with one is not used, and neither is one with a wrong value. The package can still be downloaded. The names and their meaning cannot change any more once a release reads them.
+
+The button is there if the entry is for this version of the app, the running patch is not older than `from`, the EXE has the hash, and `libmiss.rec` is beside the EXE, without a link in its place.
+
+1. `updates.txt` is read again. The same entry has to be there, or the version was withdrawn.
+2. `libmiss.rec` is read from the release of the tag, with the limits of a package, and its hash is compared in memory.
+3. `libmiss.rec.old` of an earlier update is deleted. If that is not possible, the app still runs with it, and has to be started again first.
+4. `libmiss.rec.new` is written, and read again to compare it.
+5. `ReplaceFileW` gives the running module the name `libmiss.rec.old` and the new one its place. It is tried five times in a second if another program has one of the files open. If it stops half way, the old module gets its name back.
+
+A mutex allows one installation at a time. Until the app ends, the module looks every two seconds whether its file is still there, and puts the old one back if a virus scanner has taken the new one away. The app does not start without a `libmiss.rec`, so this and a new version that does not run cannot be repaired from inside. For that, the window tells what to do with `libmiss.rec.old` before the app is closed, and this file stays until the next update. `installed` in `settings.ini` is only for the message at the next start.
+
+#### A new version
+
 `tools\Write-UpdateInfo.ps1` writes and signs the file. It makes no network connections. The order for a new version:
 
 1. The tag is pushed, and GitHub builds a draft release.
 2. The package and the module are downloaded from the draft. Their build records are checked against the commit of the tag on the maintainer's own computer (`gh attestation verify` with `--source-digest`), and the files in the package are compared with that commit.
 3. The release is published.
-4. `updates.txt` is written from the same package, signed and pushed. Earlier it would offer a file that is not there yet.
+4. `updates.txt` is written from the same package, signed and pushed. Earlier it would offer a file that is not there yet. With `-From` and `-Module` it gets `direct`: the script compares the EXE, the camera list and the files that are installed in the tags of all releases since that patch, and the published `libmiss.rec` with the one in the package.
 
 A version is withdrawn with a new `updates.txt` that names the one before it.
 
@@ -413,6 +437,7 @@ A version is withdrawn with a new `updates.txt` that names the one before it.
 |---|---|
 | `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini` (see below), `queue.txt` (waiting downloads, a line for each: camera ID, start, length, 1 if it goes first or 0, and then 1 only if it is saved although it is damaged), `joins.txt` (videos to be joined) |
 | `Downloads\XiaomiCameraViewerPatch-<version>-viewer-<version>` | A downloaded update |
+| `libmiss.rec.old` in the folder of the app | The module from before the last update that was installed from the window |
 | `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
 | `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
@@ -426,7 +451,7 @@ Groups of `settings.ini` for the camera settings and the updates:
 | `camera`, by camera ID | `known` and `read`: the last known value and its time. `wanted` and `tries`: a change that waits. `before`: the value before a trial or a comparison. A tested setting is stored with its name and a word. All others are stored with the number of the property and the value of the camera (`2.11=0`), so that a later correction does not change what the entry means |
 | `correction`, by model | The corrections, a line for each property |
 | `understood`, by model | The user has read that the settings of this model are untested |
-| `update` | `check` (`start`, `daily`, `weekly` or `off`; any other word counts as `off`), `asked` (the first note was answered), `last` (the last check), `date` (of the newest information so far), `told` (the versions that the message has shown) |
+| `update` | `check` (`start`, `daily`, `weekly` or `off`; any other word counts as `off`), `asked` (the first note was answered), `last` (the last check), `date` (of the newest information so far), `told` (the versions that the message has shown), `installed` (a patch that was put in place, until the next start has told so) |
 
 The app runs as administrator, but the temporary folder and usually the folder of the recordings can be written to without these rights. The preview folder has a random name, and links in its place are not followed. In the folder of the recordings links are followed, because some people keep their videos on another drive that way.
 
@@ -504,8 +529,8 @@ gh attestation verify libmiss.rec --repo mtosun07/XiaomiCameraViewerPatch
 | `untested` | Untested settings, trials and corrections |
 | `compare` | The comparison with the Mi Home app, and the report |
 | `net` | Requests, with a server on the same computer |
-| `update` | The signature, the text, the times, the download and the agreement, with a key of the test |
-| `update_window` | The window, the first note, the button and the message |
+| `update` | The signature, the text, the times, the download, the installation and the agreement, with a key of the test |
+| `update_window` | The window, also for an installation, the first note, the button and the message |
 
 ## Camera profiles
 

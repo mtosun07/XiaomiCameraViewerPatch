@@ -74,5 +74,6 @@ try {
     Copy-Checked $prof (Join-Path $AppDir 'c201_profiles.json') (Get-Sha $prof)
     Copy-Checked $mod $rec $modHash
     Copy-Checked $new $exe $patched
+    foreach ($f in "$rec.new", "$rec.old") { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }     # of an update from inside the app
 } catch { throw "Copy failed. The installed EXE was not changed. $($_.Exception.Message)" }
 Write-Host 'Patch installed. The original EXE is kept as "Xiaomi Camera Viewer.exe.orig".' -ForegroundColor Green

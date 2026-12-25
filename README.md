@@ -22,7 +22,7 @@ The official app hides these cameras because their models are missing from the c
 | **[Camera layouts](#camera-layouts)** | More arrangements for the main window, and cameras that you can move with the mouse |
 | **[All cameras](#all-cameras)** | Open, close or record the cameras of a room together |
 | **[Camera settings](#camera-settings)** | Night vision, recording to the SD card, motion detection and more, also for cameras that are offline at the moment. Those of the 36 other models are untested, and you can compare and correct them |
-| **[Updates](#update)** | Tells you when there is a new version of the patch, and downloads it if you want |
+| **[Updates](#update)** | Tells you when there is a new version of the patch, and downloads and installs it if you want |
 | **Turkish** | As a language of the app |
 | **Full screen** | Works on every monitor. In the original app it works only on the primary one: on a monitor above or to the left of it, the window jumps to another monitor and does not fill the screen |
 | **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, can be dragged while it is maximized, follows the mouse while it is resized, at every edge and corner, and opens where it was the last time |
@@ -253,8 +253,10 @@ The ZIP has the add-on module in its folder `dist`. You can also [build it yours
 
 The add-on tells you when there is a new version, also one for a newer version of the app. Click **Update** in the title bar, which is there only then, or choose **Updates** in the user menu.
 
-- **Download the update** saves the new version in your Downloads folder, checks it and shows where it is. Before that you accept the [MIT License](LICENSE) and the [User Agreement](viewer-1.5.3.2/TERMS.md); both open in the window.
-- Nothing is installed by itself. Close the app, extract the ZIP and follow the steps in `INSTALL.txt`, which are the same as under [Install](#install). The window shows the hash that the install script has to show.
+- Before a download you accept the [MIT License](LICENSE) and the [User Agreement](viewer-1.5.3.2/TERMS.md); both open in the window. Nothing is downloaded or installed without you.
+- **Download and install** downloads the new add-on, checks it and puts it in the folder of the app. It runs after you have closed the app and opened it again. This is there if nothing but the add-on is new.
+- **Only download**, or **Download the update** if more than the add-on is new, saves the whole package in your Downloads folder, checks it and shows where it is. Close the app, extract the ZIP and follow the steps in `INSTALL.txt`, which are the same as under [Install](#install). The window shows the hash that the install script has to show.
+- **If the app does not open after an update:** in `C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer`, delete `libmiss.rec` and rename `libmiss.rec.old` to `libmiss.rec`. That is the version from before. It stays there until the next update.
 - For the version of the app that you have, you do not need to uninstall first. For a newer version of the app, download the patch first, then [uninstall](#uninstall) the old one, update the app from Xiaomi's official source, start it once and install the new patch.
 - **Look for new versions** has the choices **At every start**, **Once a day**, **Once a week** and **Off**. **Check now** also works when it is off.
 - The first time, a note in the main window tells you about the check. Nothing is requested before you press **OK** there, choose how often, or press **Check now**.
@@ -299,7 +301,7 @@ Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5
 - **The add-on module runs with the same rights.** Take `libmiss.rec` only from the [releases of this repository](../../releases), where GitHub builds it from the source code, or build it yourself.
 - Get the original app only from Xiaomi's official source.
 - Read the scripts before you run them. `-ExecutionPolicy Bypass` applies only to that one command and does not change your system settings.
-- The scripts make no network connections. The add-on makes connections of its own only for updates: it reads a small file of this repository from GitHub, at every start of the app unless you change that, and downloads a new version when you press **Download the update**. If the User Agreement of that version is another one, it reads that, too, while the window for updates is open. It connects to `raw.githubusercontent.com` and `github.com`, and to the servers under `githubusercontent.com` that GitHub sends downloads from. Windows may contact others to check their certificates.
+- The scripts make no network connections. The add-on makes connections of its own only for updates: it reads a small file of this repository from GitHub, at every start of the app unless you change that, and downloads a new version when you press **Download and install**, **Only download** or **Download the update**. If the User Agreement of that version is another one, it reads that, too, while the window for updates is open. It connects to `raw.githubusercontent.com` and `github.com`, and to the servers under `githubusercontent.com` that GitHub sends downloads from. Windows may contact others to check their certificates.
 - GitHub sees your IP address, the time, the name of the add-on and which file is requested. Nothing about your account or your cameras is sent. The first request is made only after the app has told you about it, and you can turn the check off.
 - The information about new versions is signed, and the add-on only saves a file that matches it. The key is not kept on GitHub. This does not protect your first download from this page.
 - For camera settings the add-on hands requests to the app's own function, which sends them to the Xiaomi cloud like the app's other requests.

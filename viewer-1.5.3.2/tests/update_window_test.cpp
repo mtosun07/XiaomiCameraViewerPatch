@@ -26,6 +26,7 @@
 #include <QToolButton>
 #include <QTranslator>
 #include <cstdio>
+#include <string>
 
 static int fails, checks;
 #define CHECK(...) do { checks++; if (!(__VA_ARGS__)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); } } while (0)
@@ -736,6 +737,46 @@ static void testWindowFlows(const QString &dir)
     update_show_package = show_package;
 }
 
+/* ---- "Download and install": what the window shows; the files themselves are checked in update_test.cpp ---- */
+
+static void testInstall(const QString &dir)
+{
+    setLang("tr"); fresh(); settings().setValue("update/asked", "1"); static const std::wstring own = L"Local\\update-window-test-" + std::to_wstring(GetCurrentProcessId()); install_lock = own.c_str();
+    const auto put = [](const QString &path, const QByteArray &data) { QFile f(path); CHECK(f.open(QIODevice::WriteOnly) && f.write(data) == data.size()); };
+    const auto get = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    const QString app = dir + "/app"; QDir().mkpath(app); const InstallPlace place = { app + "/Xiaomi Camera Viewer.exe", app + "/libmiss.rec" };
+    const QByteArray exe = "MZ patched", data = "MZ" + QByteArray(2000000, 'n'); put(place.exe, exe); put(place.module, "MZ old");
+    const QByteArray hash = update_sha256(data).toHex().toUpper(), direct = ", \"direct\": {\"from\": \"1.4.0\", \"size\": " + QByteArray::number(data.size()) + ", \"exe\": \"" + update_sha256(exe).toHex().toUpper() + "\"}";
+    const auto info = [&](const QByteArray &more, const QByteArray &also = QByteArray(), const QByteArray &date = WHEN) { return signedInfo(makeEntry("1.5.3.2", "1.5.0", more).replace(MOD_SHA, hash) + also, date); };
+    const auto shown = [](QWidget *w, const char *name) { return btn(w, name)->isVisible(); };
+    const auto three = [](QWidget *w, const char *tag) { for (const char *l : { "en", "zh", "tr" }) { setLang(l); tick(); asHighAsNeeded(w, QString("%1-%2").arg(tag, l)); w->resize(560, w->height()); fits(w, QString("%1-%2").arg(tag, l)); w->resize(600, w->height()); } };
+
+    Updates u(testSource(), nullptr, "1.5.3.2", "1.4.0"); QWidget *w = update_window(&u); w->show(); QApplication::setActiveWindow(w); tick();
+    /* not without the place, or without the field: as before */
+    u.checkNow(g_now); answer(Net::None, info(direct)); tick(); CHECK(btn(w, "primary")->text() == U("G\xC3\xBCncellemeyi indir") && !shown(w, "only_download"));
+    u.setPlace(place); u.checkNow(g_now); answer(Net::None, info(QByteArray())); tick(); CHECK(btn(w, "primary")->text() == U("G\xC3\xBCncellemeyi indir") && !shown(w, "only_download") && visibleText(w, "package_size").startsWith("0,"));
+    /* both ways, only with the consent, and with the size of what is read */
+    u.checkNow(g_now); answer(Net::None, info(direct)); tick(); CHECK(btn(w, "primary")->text() == U("\xC4\xB0ndir ve kur") && shown(w, "only_download") && !btn(w, "primary")->isEnabled() && !btn(w, "only_download")->isEnabled() && visibleText(w, "package_size") == "1,9 MB");
+    three(w, "both"); box(w)->setChecked(true); CHECK(btn(w, "primary")->isEnabled() && btn(w, "only_download")->isEnabled());
+    g_asked.clear(); btn(w, "only_download")->click(); CHECK(g_asked.size() == 1 && g_asked[0].address.endsWith(".zip") && !u.download().install); u.cancel(); answer(Net::Cancelled); tick(); CHECK(!box(w)->isChecked());
+    /* withdrawn meanwhile: that is said, although nothing is offered any more */
+    box(w)->setChecked(true); g_asked.clear(); btn(w, "primary")->click(); tick(); CHECK(g_asked.size() == 1 && g_asked[0].address.endsWith("/updates.txt") && w->findChild<QWidget *>("loading_box")->isVisible());
+    answer(Net::None, signedInfo(QByteArray(), "2026-12-30T18:30:00Z")); tick(); CHECK(visibleText(w, "download_error").contains("sunulmuyor") && !w->findChild<QWidget *>("ready_box")->isVisible()); three(w, "withdrawn");
+    /* no address of a page beside a file that was not the expected one */
+    const QByteArray now = "2026-12-30T19:00:00Z"; u.checkNow(g_now); answer(Net::None, info(direct, QByteArray(), now)); tick(); box(w)->setChecked(true); btn(w, "primary")->click(); answer(Net::None, info(direct, QByteArray(), now)); answer(Net::None, "MZ other"); tick();
+    CHECK(visibleText(w, "download_error").contains("Elle de") && !visibleText(w, "download_error").contains("http") && get(place.module) == "MZ old" && shown(w, "primary"));
+    /* installed: what to do next, and what if the app does not open; nothing is offered or up to date */
+    box(w)->setChecked(true); btn(w, "primary")->click(); answer(Net::None, info(direct, QByteArray(), now)); tick(); g_call->progress(1000000); tick(); CHECK(w->findChild<QProgressBar *>("progress")->value() == 49);
+    answer(Net::None, data); tick(); CHECK(get(place.module) == data && visibleText(w, "installed_title") == "Yama 1.5.0 kuruldu" && visibleText(w, "installed_step").contains(U("yeniden a\xC3\xA7")) && visibleText(w, "installed_help").contains(QDir::toNativeSeparators(app)) && visibleText(w, "installed_help").contains("libmiss.rec.old"));
+    CHECK(visibleText(w, "installed").contains("1.4.0") && visibleText(w, "status").isEmpty() && visibleText(w, "download_error").isEmpty() && !w->findChild<QWidget *>("ready_box")->isVisible() && !w->findChild<QWidget *>("saved_box")->isVisible() && !u.available()); three(w, "installed");
+    /* a later one in the same start can only be downloaded */
+    u.checkNow(g_now); answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.6.0", direct), "2026-12-30T20:00:00Z")); tick(); CHECK(btn(w, "primary")->text() == U("G\xC3\xBCncellemeyi indir") && !shown(w, "only_download") && !visibleText(w, "installed_title").isEmpty());
+    box(w)->setChecked(true); btn(w, "primary")->click(); tick(); CHECK(u.download().state == Updates::Loading && !visibleText(w, "installed_title").isEmpty()); btn(w, "cancel_download")->click(); answer(Net::Cancelled); tick();
+    /* taken away, and nothing to put back: the user must not close the app */
+    QFile::remove(place.module); QFile::remove(place.module + ".old"); u.step(g_now); tick(); CHECK(u.broken() && visibleText(w, "download_error").contains(U("kapatmay\xC4\xB1n")) && visibleText(w, "download_error").contains(QDir::toNativeSeparators(app)) && visibleText(w, "installed_title").isEmpty()); three(w, "broken");
+    delete w;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -750,6 +791,7 @@ int main(int argc, char **argv)
     testFirstNotice();
     testTitleBarAndToast();
     testWindowFlows(dir);
+    testInstall(dir);
 
     printf("%d checks, %d failed\n", checks, fails);
     /* The app ends while the notice is there, and its main window is never deleted. */

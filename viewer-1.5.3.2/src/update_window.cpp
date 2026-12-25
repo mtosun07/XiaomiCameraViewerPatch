@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
+#include <QFileInfo>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFrame>
@@ -35,8 +36,8 @@
 
 static const char UPDATE_STYLE[] =
     "QScrollArea,QWidget#page{background:#ffffff;border:0}"
-    "QLabel#installed,QLabel#offer_title_0,QLabel#saved_title{font-weight:bold}"
-    "QLabel#saved_title,QLabel#status[kind=\"good\"]{color:#008770}"
+    "QLabel#installed,QLabel#offer_title_0,QLabel#saved_title,QLabel#installed_title{font-weight:bold}"
+    "QLabel#saved_title,QLabel#installed_title,QLabel#status[kind=\"good\"]{color:#008770}"
     "QLabel#status[kind=\"quiet\"],QLabel#terms_note[kind=\"quiet\"],QLabel#offer_newer_0,QLabel#offer_newer_1,QLabel#package_size,QLabel#folder_hint,QLabel#last_check,QLabel#privacy_hint{color:#7f7f7f}"
     "QLabel#status[kind=\"bad\"],QLabel#terms_note[kind=\"bad\"],QLabel#download_error,QLabel#open_error{color:#c62828}"
     "QCheckBox:disabled,QRadioButton:disabled{color:#7f7f7f}"
@@ -93,6 +94,11 @@ static bool sameEntry(const UpdateEntry &a, const UpdateEntry &b)
 
 /* Also with the same agreement and the same file: what was accepted is good for nothing else. */
 static bool sameOffer(const UpdateEntry &a, const UpdateEntry &b) { return sameEntry(a, b) && a.terms == b.terms && a.sha256 == b.sha256; }
+
+QString update_broken_text(const Updates *updates)
+{
+    return T("Do not close the app. Its file libmiss.rec is missing, perhaps because of a virus scanner, and it does not start without that. In this folder, give libmiss.rec.old that name: %1").arg(QDir::toNativeSeparators(QFileInfo(updates->place().module).path()));
+}
 
 static bool inFront(const QWidget *w) { return w && w->isVisible() && !w->isMinimized() && w->isActiveWindow(); }
 
@@ -216,20 +222,24 @@ public:
         m_download = new QPushButton;
         m_download->setObjectName("primary");
         m_download->setAutoDefault(false);
+        m_onlyDownload = new QPushButton;
+        m_onlyDownload->setObjectName("only_download");
+        m_onlyDownload->setAutoDefault(false);
         m_size = makeLabel("package_size");
         m_size->setWordWrap(false);
         dlRow->addWidget(m_download);
+        dlRow->addWidget(m_onlyDownload);
         dlRow->addWidget(m_size);
         dlRow->addStretch();
         rv->addLayout(dlRow);
 
         m_folderHint = makeLabel("folder_hint");
         rv->addWidget(m_folderHint);
+        pv->addWidget(m_readyBox);
 
         m_downloadError = makeLabel("download_error");
         m_downloadError->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        rv->addWidget(m_downloadError);
-        pv->addWidget(m_readyBox);
+        pv->addWidget(m_downloadError);
 
         m_loadingBox = new QWidget;
         m_loadingBox->setObjectName("loading_box");
@@ -276,6 +286,20 @@ public:
         sv->addWidget(m_savedStep);
         pv->addWidget(m_savedBox);
 
+        m_installedBox = new QWidget;
+        m_installedBox->setObjectName("installed_box");
+        QVBoxLayout *iv = new QVBoxLayout(m_installedBox);
+        iv->setContentsMargins(0, 4, 0, 0);
+        iv->setSpacing(6);
+        m_installedTitle = makeLabel("installed_title");
+        iv->addWidget(m_installedTitle);
+        m_installedStep = makeLabel("installed_step");
+        iv->addWidget(m_installedStep);
+        m_installedHelp = makeLabel("installed_help");
+        m_installedHelp->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        iv->addWidget(m_installedHelp);
+        pv->addWidget(m_installedBox);
+
         pv->addStretch();
         m_area->setWidget(page);
         outer->addWidget(m_area, 1);
@@ -311,7 +335,8 @@ public:
 
         connect(m_accept, &QCheckBox::toggled, this, [this] { updateDownloadEnabled(); });
         connect(m_acceptLabel, &QLabel::linkActivated, this, [this](const QString &link) { onLink(link); });
-        connect(m_download, &QPushButton::clicked, this, [this] { startDownload(); });
+        connect(m_download, &QPushButton::clicked, this, [this] { const UpdateEntry *e = selectedOffer(); startDownload(e && m_updates->canInstall(*e)); });
+        connect(m_onlyDownload, &QPushButton::clicked, this, [this] { startDownload(false); });
         connect(m_cancel, &QPushButton::clicked, this, [this] { m_updates->cancel(); refresh(); });
         connect(m_openFolder, &QPushButton::clicked, this, [this] { openDownloadedFolder(); });
         connect(m_often, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated), this, [this](int index) {
@@ -415,6 +440,7 @@ private:
         m_accept->setEnabled(e != nullptr && termsOk && !busy);
         if (!m_accept->isEnabled() && m_accept->isChecked()) m_accept->setChecked(false);
         m_download->setEnabled(m_accept->isEnabled() && m_accept->isChecked());
+        m_onlyDownload->setEnabled(m_download->isEnabled());
     }
 
     void onLink(const QString &link)
@@ -463,7 +489,7 @@ private:
         dlg->exec();
     }
 
-    void startDownload()
+    void startDownload(bool install)
     {
         const UpdateEntry *e = selectedOffer();
         if (!e || !m_accept->isEnabled() || !m_accept->isChecked()) return;
@@ -471,13 +497,14 @@ private:
         if (t.state != Updates::TermsLocal && t.state != Updates::TermsReady) return;
         const UpdateEntry chosen = *e;
         QString folder;
-        if (!update_own_downloads()) {
+        if (!install && !update_own_downloads()) {
             const QPointer<QWidget> self(this);
             folder = update_choose_folder(this, T("Choose a folder for the update"));
             if (!self || folder.isEmpty()) return;
         }
         m_openError->hide();
-        m_updates->begin(chosen, folder);
+        if (install) m_updates->install(chosen, update_now());
+        else m_updates->begin(chosen, folder);
         m_accept->setChecked(false);
         refresh();
     }
@@ -487,7 +514,7 @@ private:
     {
         const QMargins m = layout()->contentsMargins();
         m_area->pageWidth = width() - m.left() - m.right();
-        for (QWidget *box : { m_rows[0].box, m_rows[1].box, m_offersBox, m_readyBox, m_loadingBox, m_savedBox, m_area->widget() }) box->layout()->activate();      /* from the inside out: otherwise Qt tells the outer ones later */
+        for (QWidget *box : { m_rows[0].box, m_rows[1].box, m_offersBox, m_readyBox, m_loadingBox, m_savedBox, m_installedBox, m_area->widget() }) box->layout()->activate();      /* from the inside out: otherwise Qt tells the outer ones later */
         m_area->updateGeometry();
         layout()->invalidate(); layout()->activate();
         const int wanted = qMin(MOST_HEIGHT, layout()->totalHeightForWidth(width()));
@@ -524,14 +551,21 @@ private:
         }
     }
 
+    QString placeFolder() const { return QDir::toNativeSeparators(QFileInfo(m_updates->place().module).path()); }
+
     QString downloadErrorText(const Updates::Download &dl) const
     {
+        if (m_updates->broken()) return update_broken_text(m_updates);
         switch (dl.state) {
         case Updates::SaveNoConnection: return T("No connection to GitHub. Page of the releases: %1").arg(m_updates->releases());
         case Updates::SaveNotSecure:    return T("No secure connection. Check the date and time of this computer.");
         case Updates::SaveNotExpected:  return T("The file is not the expected one and was not saved. Do not download it by hand either, and try again later.");
         case Updates::SaveNoSpace:      return T("There is not enough space on the drive");
         case Updates::SaveNotWritten:   return T("The file could not be written to %1").arg(QDir::toNativeSeparators(dl.file));
+        case Updates::NotOffered:       return T("This version is not offered any more. Nothing was installed.");
+        case Updates::NotConfirmed:     return T("The version information could not be read again. Nothing was installed.");
+        case Updates::InstallAfterStart: return T("An earlier version is still in use. Close the app, open it again, and try once more.");
+        case Updates::NotInstalled:     return T("The new version could not be put in the folder of the app, and the old one stays. You can only download it and install it yourself.");
         default:                        return QString();
         }
     }
@@ -573,7 +607,7 @@ private:
             m_status->setText(chkErr);
             setKind(m_status, "bad");
             m_status->show();
-        } else if (m_updates->informed() && entries.isEmpty()) {
+        } else if (m_updates->informed() && entries.isEmpty() && m_updates->installed().isEmpty() && !m_updates->broken()) {
             m_status->setText(off.listed ? T("This patch is up to date") : T("There is no information for your version of the app"));
             setKind(m_status, off.listed ? "good" : "quiet");
             m_status->show();
@@ -616,7 +650,7 @@ private:
         m_readyBox->setVisible(showReady);
 
         if (loading) {
-            const int pct = dl.entry.size > 0 ? qBound(0, int(100LL * dl.bytes / dl.entry.size), 100) : 0;
+            const int pct = dl.size > 0 ? qBound(0, int(100LL * dl.bytes / dl.size), 100) : 0;
             m_progress->setValue(pct);
             m_cancel->setText(T("Cancel"));
         } else if (showSaved) {
@@ -628,6 +662,7 @@ private:
                 ? T("Close the app, extract the ZIP file and follow the steps in INSTALL.txt.")
                 : T("After the download, remove the patch, update the app from Xiaomi's official source, and then install this patch."));
         } else if (showReady) {
+            const bool direct = m_updates->canInstall(*sel);
             const QByteArray local = embeddedTerms(lang);
             Updates::Terms t = m_updates->terms(*sel, lang, local);
             if (t.state == Updates::TermsNeeded && isVisible()) {        /* nothing is read for a window that is closed */
@@ -649,14 +684,26 @@ private:
             const QString lic = "<a style=\"color:#008770\" href=\"license\">" + T("MIT License").toHtmlEscaped() + "</a>";
             const QString trm = "<a style=\"color:#008770\" href=\"terms\">" + T("User Agreement").toHtmlEscaped() + "</a>";
             m_acceptLabel->setText(T("I accept the %1 and the %2").toHtmlEscaped().arg(lic, trm));
-            m_download->setText(T("Download the update"));
-            m_size->setText(megabytes(sel->size));
-            m_folderHint->setText(update_own_downloads()
+            m_download->setText(direct ? T("Download and install") : T("Download the update"));
+            m_onlyDownload->setText(T("Only download"));
+            m_onlyDownload->setVisible(direct);
+            m_size->setText(megabytes(direct ? sel->direct.size : sel->size));
+            m_folderHint->setText(direct ? T("The new version is put in the folder of the app and runs after the next start.")
+                : update_own_downloads()
                 ? T("The file goes to your Downloads folder. You start the installation yourself.")
                 : T("You choose where the file is saved. You start the installation yourself."));
-            const QString dlErr = downloadErrorText(dl);
-            m_downloadError->setVisible(!dlErr.isEmpty());
-            if (!dlErr.isEmpty()) m_downloadError->setText(dlErr);
+        }
+        /* Those after an installation also count if nothing is offered any more. */
+        const QString dlErr = !loading && (showReady || dl.install) ? downloadErrorText(dl) : QString();
+        m_downloadError->setVisible(!dlErr.isEmpty());
+        if (!dlErr.isEmpty()) m_downloadError->setText(dlErr);
+
+        const bool installed = !m_updates->installed().isEmpty();
+        m_installedBox->setVisible(installed);
+        if (installed) {
+            m_installedTitle->setText(T("Patch %1 is installed").arg(m_updates->installed()));
+            m_installedStep->setText(T("It runs after you have closed the app and opened it again."));
+            m_installedHelp->setText(T("If the app does not open then, delete libmiss.rec in this folder and give libmiss.rec.old that name: %1").arg(placeFolder()));
         }
         updateDownloadEnabled();
 
@@ -685,13 +732,13 @@ private:
 
     Updates *m_updates;
     QLabel *m_installed, *m_status, *m_termsNote, *m_acceptLabel, *m_size, *m_folderHint, *m_downloadError;
-    QLabel *m_savedTitle, *m_savedPath, *m_openError, *m_savedHash, *m_savedStep, *m_oftenLabel, *m_lastCheck, *m_privacy;
+    QLabel *m_savedTitle, *m_savedPath, *m_openError, *m_savedHash, *m_savedStep, *m_installedTitle, *m_installedStep, *m_installedHelp, *m_oftenLabel, *m_lastCheck, *m_privacy;
     PageArea *m_area;
-    QWidget *m_offersBox, *m_readyBox, *m_loadingBox, *m_savedBox;
+    QWidget *m_offersBox, *m_readyBox, *m_loadingBox, *m_savedBox, *m_installedBox;
     QButtonGroup *m_group;
     OfferRow m_rows[2];
     QCheckBox *m_accept;
-    QPushButton *m_download, *m_cancel, *m_openFolder, *m_checkNow;
+    QPushButton *m_download, *m_onlyDownload, *m_cancel, *m_openFolder, *m_checkNow;
     QProgressBar *m_progress;
     QComboBox *m_often;
     QTimer *m_poll;

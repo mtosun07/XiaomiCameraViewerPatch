@@ -19,6 +19,13 @@ struct UpdateEntry {
     QByteArray sha256, module;                                  /* of the package, and of libmiss.rec in it: 32 bytes */
     QMap<QString, QByteArray> terms;                            /* by language, the SHA-256 of the user agreement; empty: not given */
     QMap<QString, QString> notes;                               /* by language, what is new; plain text; empty: not given */
+
+    /* If only libmiss.rec is another one, that file alone can be put in place. */
+    struct Direct {
+        QString from;                                           /* the earliest patch for which that is so; empty: not given, or with something that this version does not know */
+        int size = 0;                                           /* of libmiss.rec */
+        QByteArray exe;                                         /* SHA-256 of the patched EXE that it is for */
+    } direct;
 };
 
 struct UpdateInfo {
@@ -37,6 +44,7 @@ struct UpdateSource {
     static UpdateSource from(const QJsonObject &file);
     QString packageName(const UpdateEntry &e) const;
     QString packageAddress(const UpdateEntry &e) const;
+    QString moduleAddress(const UpdateEntry &e) const;          /* libmiss.rec as a file of its own */
     QString termsAddress(const UpdateEntry &e, const QString &language) const;     /* empty: there is no such language */
 
 private:

@@ -11,6 +11,7 @@
 #include <functional>
 
 QWidget *update_window(Updates *updates);
+QString update_broken_text(const Updates *updates);             /* while updates->broken() */
 
 /* Title bar button (only created while updates->available() is true), first-start notice and 8-second release toast. */
 class UpdateBar : public QObject {

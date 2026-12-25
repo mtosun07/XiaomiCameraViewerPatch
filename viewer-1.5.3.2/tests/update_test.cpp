@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <cstdio>
 #include <random>
+#include <string>
 
 static int fails, checks;
 #define CHECK(...) do { checks++; if (!(__VA_ARGS__)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); } } while (0)
@@ -140,6 +141,21 @@ static void fields()
     CHECK(readText(text(entry("1.5.3.2", "1.4.0", ", \"notes\": {\"en\": \"patch\", \"tr\": \"\\\"patch\\\": \\\\\", \"zh\": \"{[\\\"patch\\\": \"}")), &i) == InfoGood && i.entries[0].notes["tr"] == "\"patch\": \\");
 }
 
+/* What it takes to put only libmiss.rec in place. If that is not clear, the rest of the entry can still be used. */
+static void direct()
+{
+    const auto with = [](const QByteArray &d, InfoResult want = InfoGood) { UpdateInfo i; const InfoResult r = readText(text(entry("1.5.3.2", "1.5.0", ", \"direct\": " + d)), &i); return r == want && (r != InfoGood || (i.entries.size() == 1 && i.entries[0].size == 412345)) ? i.entries.value(0).direct : UpdateEntry::Direct{ "wrong", 0, QByteArray() }; };
+    const QByteArray from = "\"from\": \"1.4.0\"", size = "\"size\": 912384", exe = "\"exe\": \"" + SHA + '"';
+    const UpdateEntry::Direct d = with('{' + from + ", " + size + ", " + exe + '}'); CHECK(d.from == "1.4.0" && d.size == 912384 && d.exe == QByteArray(32, '\xAB'));
+    { UpdateInfo i; CHECK(readText(text(entry("1.5.3.2", "1.5.0")), &i) == InfoGood && i.entries[0].direct.from.isEmpty()); }
+    for (const QByteArray &x : { QByteArray("{}"), QByteArray("null"), QByteArray("[]"), QByteArray("\"1.4.0\""), '{' + from + ", " + size + '}', '{' + from + ", " + exe + '}', '{' + size + ", " + exe + '}',
+             '{' + from + ", " + size + ", " + exe + ", \"files\": 2}", '{' + from + ", " + size + ", " + exe + ", \"until\": null}", '{' + from + ", " + from + ", " + size + ", " + exe + '}', '{' + from + ", " + size + ", " + exe + ", \"\\u0065xe\": \"" + MODULE + "\"}",
+             "{\"from\": \"1.4\", " + size + ", " + exe + '}', "{\"from\": 1.4, " + size + ", " + exe + '}', '{' + from + ", \"size\": 0, " + exe + '}', '{' + from + ", \"size\": 16777217, " + exe + '}', '{' + from + ", \"size\": 1.5, " + exe + '}', '{' + from + ", " + size + ", \"exe\": \"" + SHA.toLower() + "\"}", '{' + from + ", " + size + ", \"exe\": \"" + SHA.mid(1) + "\"}" }) {
+        const UpdateEntry::Direct none = with(x); if (!none.from.isEmpty()) printf("  %s\n", x.constData()); CHECK(none.from.isEmpty() && !none.size && none.exe.isEmpty());
+    }
+    const QByteArray good = '{' + from + ", " + size + ", " + exe + '}'; CHECK(with(good + ", \"direct\": " + good).from.isEmpty());        /* twice */
+}
+
 /* ---- 3. dates and versions ---- */
 
 static void comparisons()
@@ -177,6 +193,7 @@ static void source()
     CHECK(s.info == "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/main/updates.txt" && s.releases == "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases");
     CHECK(s.packageName(e) == "XiaomiCameraViewerPatch-1.0.2-viewer-1.6.0.0.zip");
     CHECK(s.packageAddress(e) == "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/download/viewer-1.6.0.0-v1.0.2/XiaomiCameraViewerPatch-1.0.2-viewer-1.6.0.0.zip");
+    CHECK(s.moduleAddress(e) == "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/download/viewer-1.6.0.0-v1.0.2/libmiss.rec");
     CHECK(s.termsAddress(e, "en") == "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/viewer-1.6.0.0-v1.0.2/viewer-1.6.0.0/TERMS.md" && s.termsAddress(e, "tr").endsWith("/viewer-1.6.0.0/TERMS.tr.md") && s.termsAddress(e, "zh").endsWith("/viewer-1.6.0.0/TERMS.zh.md") && s.termsAddress(e, "de").isEmpty());
 
     /* The file of the repository, signed by its script. */
@@ -481,6 +498,106 @@ static void termsLoading()
     { Start s; CHECK(s.terms(e, "de", localEn).state == Updates::TermsFailed && !s.loadTerms(e, "de", localEn)); s.stop(); CHECK(s.loadTerms(e, "tr", localTr) && s.terms(e, "tr", localTr).state == Updates::TermsFailed); }
 }
 
+/* ---- 10. a new module in the place of the one that is running ---- */
+
+static int replaces; static DWORD replace_error; static int replace_fails; static bool replace_half, replace_damages, write_damages;
+static BOOL WINAPI fakeReplace(LPCWSTR a, LPCWSTR b, LPCWSTR c, DWORD f, LPVOID x, LPVOID y)
+{
+    replaces++;
+    if (replace_half) { MoveFileExW(a, c, 0); SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2); return FALSE; }     /* as Windows can leave it */
+    if (replace_fails) { replace_fails--; SetLastError(replace_error); return FALSE; }
+    const BOOL ok = ReplaceFileW(a, b, c, f, x, y);
+    if (replace_damages) { const HANDLE h = CreateFileW(a, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr); DWORD n; WriteFile(h, "damaged", 7, &n, nullptr); CloseHandle(h); }
+    return ok;
+}
+static BOOL WINAPI shortWrite(HANDLE f, LPCVOID d, DWORD n, LPDWORD done, LPOVERLAPPED o) { if (write_damages) { const QByteArray other(int(n), 0); return WriteFile(f, other.constData(), n, done, o); } if (write_error) { WriteFile(f, d, n / 2, done, o); SetLastError(write_error); return FALSE; } return WriteFile(f, d, n - DWORD(write_short), done, o); }
+
+/* A folder like that of the app, with a module that is loaded from it. */
+struct Folder {
+    QString dir; InstallPlace place; QByteArray old, exe = "MZ the patched EXE"; HMODULE loaded;
+    explicit Folder(const QString &d) : dir(d)
+    {
+        QDir().mkpath(d); WCHAR system[MAX_PATH]; GetSystemDirectoryW(system, MAX_PATH);
+        place = { d + "/Xiaomi Camera Viewer.exe", d + "/libmiss.rec" }; old = content(QDir::fromNativeSeparators(QString::fromWCharArray(system)) + "/version.dll"); touch(place.module, old); touch(place.exe, exe);
+        loaded = LoadLibraryW(LPCWSTR(QDir::toNativeSeparators(place.module).utf16())); CHECK(loaded && old.size() > 1000);
+    }
+    ~Folder() { if (loaded) FreeLibrary(loaded); }
+    void restart() { FreeLibrary(loaded); loaded = nullptr; }
+    QByteArray now() const { return content(place.module); }
+    QStringList files() const { QStringList l = tree(dir); l.removeOne("Xiaomi Camera Viewer.exe"); return l; }
+};
+
+static void place(const QString &root)
+{
+    static const QStringList BOTH = { "libmiss.rec", "libmiss.rec.old" }, ONE("libmiss.rec");
+    const QByteArray data = "MZ" + QByteArray(5000, 'n'), later = "MZ" + QByteArray(6000, 'l'); int number = 0;
+    const auto dir = [&] { return root + "/app " + QString::number(++number); };
+    install_replace = fakeReplace; install_write = shortWrite; static const std::wstring own = L"Local\\update-test-" + std::to_wstring(GetCurrentProcessId()); install_lock = own.c_str();
+    /* while the old one is loaded; and once more, before and after the next start */
+    { Folder f(dir()); CHECK(install_module(f.place, data) == InstallDone && f.now() == data && f.files() == BOTH && content(f.place.module + ".old") == f.old);
+      CHECK(install_module(f.place, later) == InstallWaits && f.now() == data && f.files() == BOTH); f.restart(); CHECK(install_module(f.place, later) == InstallDone && f.now() == later && content(f.place.module + ".old") == data && f.files() == BOTH); }
+    { Folder f(dir()); touch(f.place.module + ".new", "half of one"); CHECK(install_module(f.place, data) == InstallDone && f.now() == data && f.files() == BOTH); }
+    /* open for a moment, and for longer */
+    { Folder f(dir()); for (DWORD e : { DWORD(ERROR_SHARING_VIOLATION), DWORD(ERROR_UNABLE_TO_REMOVE_REPLACED) }) { replaces = 0; replace_error = e; replace_fails = 100; CHECK(install_module(f.place, data) == InstallFailed && replaces == 5 && f.now() == f.old && f.files() == ONE); }
+      replaces = 0; replace_fails = 4; CHECK(install_module(f.place, data) == InstallDone && replaces == 5 && f.now() == data); replace_fails = 0; }
+    /* Windows stops after it has renamed the old one: that comes back */
+    { Folder f(dir()); replace_half = true; replaces = 0; CHECK(install_module(f.place, data) == InstallFailed && replaces == 1 && f.now() == f.old && f.files() == ONE); replace_half = false; }
+    /* another content than the one that was written, before and after it is in place */
+    { Folder f(dir()); write_damages = true; replaces = 0; CHECK(install_module(f.place, data) == InstallFailed && !replaces && f.now() == f.old && f.files() == ONE); write_damages = false; replace_damages = true; CHECK(install_module(f.place, data) == InstallFailed && f.now() == f.old && f.files() == ONE); replace_damages = false; }
+    /* the drive */
+    { Folder f(dir()); for (DWORD e : { DWORD(ERROR_DISK_FULL), DWORD(ERROR_WRITE_FAULT) }) { write_error = e; CHECK(install_module(f.place, data) == (e == ERROR_DISK_FULL ? InstallNoSpace : InstallFailed) && f.now() == f.old && f.files() == ONE); }
+      write_error = 0; write_short = 1; CHECK(install_module(f.place, data) == InstallNoSpace && f.files() == ONE); write_short = 0; CHECK(install_module(f.place, QByteArray()) == InstallFailed && f.now() == f.old); }
+    /* two at the same time */
+    { Folder f(dir()); const HANDLE m = CreateMutexW(nullptr, FALSE, install_lock); HANDLE has = CreateEventW(nullptr, TRUE, FALSE, nullptr), go = CreateEventW(nullptr, TRUE, FALSE, nullptr); struct W { HANDLE m, has, go; } w = { m, has, go };
+      const HANDLE t = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD { W *x = static_cast<W *>(p); WaitForSingleObject(x->m, INFINITE); SetEvent(x->has); WaitForSingleObject(x->go, INFINITE); ReleaseMutex(x->m); return 0; }, &w, 0, nullptr); WaitForSingleObject(has, INFINITE);
+      CHECK(install_module(f.place, data) == InstallFailed && f.now() == f.old && f.files() == ONE); SetEvent(go); WaitForSingleObject(t, INFINITE); CloseHandle(t); CloseHandle(m); CHECK(install_module(f.place, data) == InstallDone); CloseHandle(has); CloseHandle(go); }
+    /* taken away afterwards */
+    { Folder f(dir()); CHECK(install_module(f.place, data) == InstallDone && install_keep(f.place) == InstallDone && f.now() == data); QFile::remove(f.place.module); CHECK(install_keep(f.place) == InstallFailed && f.now() == f.old && f.files() == ONE); f.restart(); QFile::remove(f.place.module); CHECK(install_keep(f.place) == InstallBroken); }
+    /* other places */
+    { Folder f(dir()); InstallPlace p = f.place; CHECK(install_place_good(p)); p.module = f.dir + "/other.rec"; touch(p.module, "x"); CHECK(!install_place_good(p) && install_module(p, data) == InstallFailed); p = f.place; p.exe = f.dir + "/sub/a.exe"; CHECK(!install_place_good(p)); CHECK(!install_place_good(InstallPlace())); p = f.place; p.module = f.dir + "/sub/libmiss.rec"; p.exe = f.dir + "/sub/a.exe"; CHECK(!install_place_good(p));
+      const QString link = f.dir + "/link"; if (CreateSymbolicLinkW(LPCWSTR(QDir::toNativeSeparators(link).utf16()), LPCWSTR(QDir::toNativeSeparators(f.dir).utf16()), 3)) CHECK(!install_place_good({ link + "/Xiaomi Camera Viewer.exe", link + "/libmiss.rec" })); }
+
+    /* ---- wanted by the user ---- */
+    const auto entries = [&](const Folder &f, const QByteArray &patch = "1.5.0", const QByteArray &from = "1.4.0", const QByteArray &viewer = "1.5.3.2") {
+        return "{\"viewer\": \"" + viewer + "\", \"patch\": \"" + patch + "\", \"size\": 999, \"sha256\": \"" + SHA + "\", \"module\": \"" + update_sha256(data).toHex().toUpper() + "\", \"direct\": {\"from\": \"" + from + "\", \"size\": " + QByteArray::number(data.size()) + ", \"exe\": \"" + update_sha256(f.exe).toHex().toUpper() + "\"}}"; };
+    const auto look = [&](Start &s, const QByteArray &e, const QByteArray &date = WHEN) { return s.checkNow(NOW) && answer(Net::None, news(e, date)) && s.check() == Updates::Checked && !s.offers().entries.isEmpty(); };
+    const auto first = [](const Start &s) { return s.offers().entries.value(0); };
+    { Folder f(dir()); fresh(); Start s; CHECK(look(s, entries(f)) && !s.canInstall(first(s)) && !s.install(first(s), NOW)); s.setPlace(f.place); CHECK(s.canInstall(first(s))); asked.clear();
+      /* the information again, then the module; nothing on the disk before it is right */
+      CHECK(s.install(first(s), NOW) && s.download().install && s.download().state == Updates::Loading && !s.install(first(s), NOW) && !s.begin(first(s), f.dir) && asked.size() == 1 && asked[0].address.endsWith("/updates.txt") && s.check() == Updates::Checking);
+      CHECK(answer(Net::None, news(entries(f))) && asked.size() == 2 && asked[1].address == "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/download/viewer-1.5.3.2-v1.5.0/libmiss.rec" && asked[1].size == data.size() && !asked[1].redirects.isEmpty() && f.files() == ONE);
+      call->progress(100); CHECK(s.download().bytes == 100 && s.download().size == data.size());
+      CHECK(answer(Net::None, data) && s.download().state == Updates::Installed && s.installed() == "1.5.0" && ini("installed") == "1.5.0" && f.now() == data && f.files() == BOTH);
+      /* until the next start: not offered again, and no other one is put in place */
+      CHECK(s.offers().entries.isEmpty() && !s.available() && s.installedBefore().isEmpty()); s.installedTold(); CHECK(ini("installed") == "1.5.0"); CHECK(look(s, entries(f, "1.6.0"), "2026-12-30T19:00:00Z") && !s.canInstall(first(s)) && !s.install(first(s), NOW)); }
+    { Start s("1.5.0"); CHECK(s.installedBefore() == "1.5.0"); s.installedTold(); CHECK(s.installedBefore().isEmpty() && !settings().contains("update/installed")); }
+    put("installed", "1.5.0"); { Start s("1.4.0"); CHECK(s.installedBefore().isEmpty()); }
+    /* who can have it */
+    { Folder f(dir()); const auto can = [&](const char *patch, const QByteArray &e) { fresh(); Start s(patch); s.setPlace(f.place); return look(s, e) && s.canInstall(first(s)); };
+      CHECK(can("1.4.0", entries(f)) && can("1.4.9", entries(f)) && !can("1.3.9", entries(f)) && !can("1.4.0", entries(f, "1.10.0", "1.9.0")) && can("1.9.0", entries(f, "1.10.0", "1.9.0")) && !can("1.9.0", entries(f, "1.11.0", "1.10.0")) && !can("1.4.0", entries(f, "1.5.0", "1.4.0", "1.6.0.0")) && !can("1.4.0", entry("1.5.3.2", "1.5.0")));
+      touch(f.place.exe, "MZ another EXE"); QByteArray e = entries(f); CHECK(!can("1.4.0", e)); QFile::remove(f.place.exe); CHECK(!can("1.4.0", e)); }
+    /* what the second reading says */
+    { Folder f(dir()); const auto second = [&](Net::Error e, const QByteArray &body) { fresh(); Start s; s.setPlace(f.place); if (!look(s, entries(f)) || !s.install(first(s), NOW)) return Updates::NothingSaved; answer(e, body); if (call) answer(Net::None, data); return s.download().state; };
+      CHECK(second(Net::None, news(QByteArray(), "2026-12-30T19:00:00Z")) == Updates::NotOffered && second(Net::None, news(entries(f, "1.6.0"), "2026-12-30T19:00:00Z")) == Updates::NotOffered && second(Net::None, news(entries(f).replace(update_sha256(data).toHex().toUpper(), MODULE))) == Updates::NotOffered);
+      CHECK(second(Net::None, news(entries(f, "1.5.0", "1.4.1"))) == Updates::NotOffered && second(Net::None, news(entry("1.5.3.2", "1.5.0"))) == Updates::NotOffered);
+      CHECK(second(Net::None, "not signed") == Updates::NotConfirmed && second(Net::None, news(entries(f), "2026-12-30T17:00:00Z")) == Updates::NotConfirmed && second(Net::NoConnection, QByteArray()) == Updates::SaveNoConnection && second(Net::NotSecure, QByteArray()) == Updates::SaveNotSecure && f.files() == ONE && f.now() == f.old);
+      CHECK(second(Net::None, news(entries(f), "2026-12-30T19:00:00Z")) == Updates::Installed); }
+    /* another module than the signed one, no connection, cancelled in both parts, no space, not possible */
+    { Folder f(dir()); const auto got = [&](Net::Error e, const QByteArray &body) { fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW) && answer(Net::None, news(entries(f)))); answer(e, body); return s.download().state; }; QByteArray bad = data; bad[70] = 'x';
+      CHECK(got(Net::None, bad) == Updates::SaveNotExpected && got(Net::None, data + 'x') == Updates::SaveNotExpected && got(Net::None, QByteArray()) == Updates::SaveNotExpected && got(Net::WrongSize, QByteArray()) == Updates::SaveNotExpected && got(Net::NoConnection, QByteArray()) == Updates::SaveNoConnection && got(Net::Cancelled, QByteArray()) == Updates::SaveCancelled && f.files() == ONE && f.now() == f.old && ini("installed").isEmpty());
+      write_error = ERROR_DISK_FULL; CHECK(got(Net::None, data) == Updates::SaveNoSpace); write_error = 0; replace_fails = 100; CHECK(got(Net::None, data) == Updates::NotInstalled && ini("installed").isEmpty() && f.now() == f.old); replace_fails = 0;
+      { fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW)); s.cancel(); CHECK(s.download().state == Updates::SaveCancelled); asked.clear(); CHECK(answer(Net::None, news(entries(f))) && asked.isEmpty() && f.files() == ONE); }
+      CHECK(got(Net::None, data) == Updates::Installed && got(Net::None, data) == Updates::InstallAfterStart && f.now() == data); }      /* the second one: the app runs twice */
+    /* a check is on its way already: its answer counts */
+    { Folder f(dir()); fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.checkNow(NOW) && s.install(first(s), NOW)); asked.clear(); CHECK(answer(Net::None, news(entries(f))) && asked.size() == 1 && asked[0].address.endsWith("/libmiss.rec") && answer(Net::None, data) && s.download().state == Updates::Installed); }
+    /* taken away while the app runs, or at its end */
+    { Folder f(dir()); fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW) && answer(Net::None, news(entries(f))) && answer(Net::None, data)); s.step(NOW); CHECK(s.installed() == "1.5.0"); QFile::remove(f.place.module); const int v = s.version(); s.step(NOW);
+      CHECK(f.now() == f.old && s.installed().isEmpty() && ini("installed").isEmpty() && s.download().state == Updates::NotInstalled && !s.broken() && s.version() != v && s.available()); }
+    { Folder f(dir()); fresh(); { Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW) && answer(Net::None, news(entries(f))) && answer(Net::None, data)); QFile::remove(f.place.module); } CHECK(f.now() == f.old && ini("installed").isEmpty()); }
+    { Folder f(dir()); fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW) && answer(Net::None, news(entries(f)))); f.restart(); CHECK(answer(Net::None, data)); QFile::remove(f.place.module); QFile::remove(f.place.module + ".old"); s.step(NOW); CHECK(s.broken() && s.installed().isEmpty()); touch(f.place.module, data); s.step(NOW); CHECK(!s.broken()); }
+    install_replace = ReplaceFileW; install_write = WriteFile; fresh();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -490,6 +607,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     signature();
     fields();
+    direct();
     comparisons();
     source();
     random();
@@ -498,6 +616,7 @@ int main(int argc, char **argv)
     known();
     package(dir);
     termsLoading();
+    place(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

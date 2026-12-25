@@ -76,6 +76,7 @@ UpdateSource UpdateSource::from(const QJsonObject &file)
 
 QString UpdateSource::packageName(const UpdateEntry &e) const { return m_package.arg(e.viewer, e.patch); }
 QString UpdateSource::packageAddress(const UpdateEntry &e) const { return m_download.arg(m_tag.arg(e.viewer, e.patch), packageName(e)); }
+QString UpdateSource::moduleAddress(const UpdateEntry &e) const { return m_download.arg(m_tag.arg(e.viewer, e.patch), "libmiss.rec"); }
 QString UpdateSource::termsAddress(const UpdateEntry &e, const QString &language) const
 {
     const QString t = m_terms.value(language);
@@ -133,9 +134,8 @@ static bool isSigned(const QByteArray &file, const QVector<UpdateSource::Key> &k
 }
 
 /* Qt takes the last one if a name is in an object twice, and says nothing. For text that Qt has read without an error. */
-static bool nameTwice(const QByteArray &json)
+static bool nameTwice(const QByteArray &json, const QSet<QString> &known)
 {
-    static const QSet<QString> known = { "product", "format", "date", "viewers", "viewer", "patch", "size", "sha256", "module", "terms", "notes", "en", "tr", "zh" };
     QVector<QSet<QString>> open(1);
     for (int i = 0; i < json.size(); i++) {
         const char c = json[i];
@@ -164,6 +164,20 @@ static QByteArray readHash(const QJsonValue &v)
     return form.match(v.toString()).hasMatch() ? QByteArray::fromHex(v.toString().toLatin1()) : QByteArray();
 }
 
+/* Here a field that is not known counts, because it can be a condition of a later version. Then the file is not put in
+ * place by itself, and the rest of the entry can still be used. */
+static UpdateEntry::Direct readDirect(const QJsonValue &v)
+{
+    const QJsonObject o = v.toObject();
+    UpdateEntry::Direct d;
+    const double size = o["size"].toDouble();
+    d.exe = readHash(o["exe"]);
+    if (o.size() != 3 || !isVersion(o["from"].toString(), 3) || !(size >= 1 && size <= PACKAGE_LIMIT) || std::floor(size) != size || d.exe.isEmpty()) return UpdateEntry::Direct();
+    d.size = int(size);
+    d.from = o["from"].toString();
+    return d;
+}
+
 /* A field that is not known is left alone, so that others can be added. */
 static bool readEntry(const QJsonObject &o, UpdateEntry *e)
 {
@@ -185,6 +199,7 @@ static bool readEntry(const QJsonObject &o, UpdateEntry *e)
         if (n.trimmed().isEmpty() || n.size() > NOTES) return false;
         e->notes[l] = n;
     }
+    e->direct = readDirect(o["direct"]);
     return true;
 }
 
@@ -195,7 +210,9 @@ InfoResult read_update_info(const QByteArray &file, const QVector<UpdateSource::
     if (!isSigned(file, keys, &text)) return InfoNotVerified;
 
     const QJsonDocument document = QJsonDocument::fromJson(text);
-    if (!document.isObject() || nameTwice(text)) return InfoInvalid;
+    static const QSet<QString> names = { "product", "format", "date", "viewers", "viewer", "patch", "size", "sha256", "module", "terms", "notes", "en", "tr", "zh" }, direct = { "direct", "from", "exe" };
+    if (!document.isObject() || nameTwice(text, names)) return InfoInvalid;
+    const bool unclear = nameTwice(text, direct);
     const QJsonObject o = document.object();
     if (!o["format"].isDouble()) return InfoInvalid;
     if (o["format"].toDouble() != 1) return InfoNewFormat;
@@ -205,6 +222,7 @@ InfoResult read_update_info(const QByteArray &file, const QVector<UpdateSource::
     for (const QJsonValue &v : o["viewers"].toArray()) {
         UpdateEntry e;
         if (!readEntry(v.toObject(), &e)) return InfoInvalid;
+        if (unclear) e.direct = UpdateEntry::Direct();
         for (const UpdateEntry &other : i.entries) if (other.viewer == e.viewer) return InfoInvalid;
         i.entries << e;
     }

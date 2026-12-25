@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTranslator>
+#include "../src/version.h"
 #include "fake_cell.h"
 #include "fake_cloud.h"
 #include "fake_widgets.h"
@@ -145,6 +146,9 @@ int main(int argc, char **argv)
     { const auto left = [] { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.sync(); return s.contains("camera/902/wanted/card_recording"); }; CHECK(left() && wait([&] { return !left(); }, 12000) && sent() == 2 && cloud.sent[1].path == "/miotspec/prop/get"); }
     /* and is told once below the button, because the window for it is closed */
     CHECK(wait([] { return said() == QString::fromUtf8("Uyguland\xC4\xB1: n - SD karta kay\xC4\xB1t: S\xC3\xBCrekli"); }, 4000)); CHECK(wait([] { return said().isEmpty(); }, 9000) && !wait([] { return !said().isEmpty(); }, 2500));
+    /* a patch that was put in place before this start is told once, too; not another one */
+    { const auto kept = [](const char *patch) { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); if (patch) s.setValue("update/installed", patch); s.sync(); return s.contains("update/installed"); };
+      kept("0.0.1"); CHECK(!wait([] { return !said().isEmpty(); }, 2500)); kept(PATCH_VERSION); CHECK(wait([] { return said() == "Yama " PATCH_VERSION " kuruldu"; }, 4000) && !kept(nullptr) && wait([] { return said().isEmpty(); }, 9000)); }
     QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
     CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
     const QString play_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 a\xC3\xA7"), stop_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 kapat"), arrow = QString(" ") + QChar(0x25BE);

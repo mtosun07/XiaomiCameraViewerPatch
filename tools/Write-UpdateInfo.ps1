@@ -15,6 +15,12 @@
     The latest version of the patch for it, for example 1.4.0.
 .PARAMETER Package
     The published file: the ZIP of the release, or libmiss.rec for the releases without one.
+.PARAMETER From
+    The earliest patch from which only libmiss.rec changes. The module of that patch or a later one can then put the new
+    one in place by itself. Every release since then has to have the same patched EXE and the same camera list, which
+    the script reads from the tags. Leave it out if anything else has changed.
+.PARAMETER Module
+    With -From: libmiss.rec as it was published beside the ZIP.
 .PARAMETER Notes
     A JSON file with the texts "en", "tr" and "zh" about what is new. Optional.
 .PARAMETER Remove
@@ -39,6 +45,8 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Write')][Parameter(Mandatory, ParameterSetName = 'Remove')][string]$Viewer,
     [Parameter(Mandatory, ParameterSetName = 'Write')][string]$Patch,
     [Parameter(Mandatory, ParameterSetName = 'Write')][string]$Package,
+    [Parameter(ParameterSetName = 'Write')][string]$From,
+    [Parameter(ParameterSetName = 'Write')][string]$Module,
     [Parameter(ParameterSetName = 'Write')][string]$Notes,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
     [Parameter(Mandatory, ParameterSetName = 'Sign')][string]$Sign,
@@ -129,7 +137,7 @@ function Test-Text([byte[]]$text) {
         $seen = @()
         $short = @("date $date")
         foreach ($e in $o.viewers.EnumerateArray()) {
-            $v = Get-Field $e 'An entry' ('viewer', 'patch', 'size', 'sha256', 'module') ('terms', 'notes')
+            $v = Get-Field $e 'An entry' ('viewer', 'patch', 'size', 'sha256', 'module') ('direct', 'terms', 'notes')
             $name = Get-FieldText $v.viewer 'viewer' $version4
             if ($name -in $seen) { throw "There are two entries for $name." }
             $seen += $name
@@ -138,12 +146,22 @@ function Test-Text([byte[]]$text) {
             if ($v.size.ValueKind -ne 'Number' -or -not $v.size.TryGetInt32([ref]$size) -or $size -lt 1 -or $size -gt 16MB) { throw "${name}: size is not valid." }
             $sha = Get-FieldText $v.sha256 "${name}: sha256" '^[0-9A-F]{64}\z'
             $module = Get-FieldText $v.module "${name}: module" '^[0-9A-F]{64}\z'
+            $only = $null
+            if ($v.ContainsKey('direct')) {
+                $d = Get-Field $v.direct "${name}: direct" 'from', 'size', 'exe'
+                $first = Get-FieldText $d.from "${name}: from" $version3
+                if ([version]$first -ge [version]$patchNow) { throw "${name}: from is not an earlier patch." }
+                $bytes = 0
+                if ($d.size.ValueKind -ne 'Number' -or -not $d.size.TryGetInt32([ref]$bytes) -or $bytes -lt 1 -or $bytes -gt 16MB) { throw "${name}: size of the module is not valid." }
+                $only = "  From patch $first only the module, $bytes bytes, for the EXE $(Get-FieldText $d.exe "${name}: exe" '^[0-9A-F]{64}\z')"
+            }
             foreach ($part in 'terms', 'notes') {
                 if (-not $v.ContainsKey($part)) { continue }
                 $l = Get-Field $v[$part] "${name}: $part" 'en', 'tr', 'zh'
                 foreach ($k in $l.Keys) { $null = Get-FieldText $l[$k] "${name}: $part $k" $(if ($part -eq 'terms') { '^[0-9A-F]{64}\z' } else { '\A(?=[\s\S]*\S)[\s\S]{1,1000}\z' }) }
             }
             $short += "Viewer ${name}: patch $patchNow, $size bytes", "  SHA-256 of the file:   $sha", "  SHA-256 of the module: $module"
+            if ($only) { $short += $only }
         }
         $short
     } finally { $doc.Dispose() }
@@ -171,6 +189,33 @@ function Test-Info([string]$path, [string[]]$keyFiles) {
         if (-not $good) { throw "There is no signature with a key of $f." }
     }
     Test-Text $info.Text
+}
+
+# The version in the file properties of a module, or nothing.
+function Get-ModuleVersion([byte[]]$bytes) {
+    $at = [Text.Encoding]::Latin1.GetString($bytes).IndexOf([string]::new([char[]](0xBD, 0x04, 0xEF, 0xFE)), [StringComparison]::Ordinal)
+    if ($at -lt 0 -or $at + 16 -gt $bytes.Length) { return }
+    $high = [BitConverter]::ToUInt32($bytes, $at + 8); $low = [BitConverter]::ToUInt32($bytes, $at + 12)
+    "$($high -shr 16).$($high -band 0xFFFF).$($low -shr 16)"
+}
+
+# The hash of the patched EXE, if each release from the first to the last one has the same EXE, camera list and files.
+function Get-SameExe([string]$first, [string]$last) {
+    $tags = @(& git -C $root tag -l "viewer-$Viewer-v*" | ForEach-Object { $_.Substring("viewer-$Viewer-v".Length) } | Where-Object { $_ -match $version3 -and [version]$_ -ge [version]$first -and [version]$_ -le [version]$last } | Sort-Object { [version]$_ })
+    foreach ($t in $first, $last) { if ($t -notin $tags) { throw "There is no tag viewer-$Viewer-v$t." } }
+    $same = $null
+    foreach ($t in $tags) {
+        $at = "viewer-$Viewer-v${t}:viewer-$Viewer/scripts"
+        $build = (& git -C $root show "$at/Build-Patch.ps1") -join "`n"
+        $exe = [regex]::Match($build, '(?m)^\$patched\s*=\s*''([0-9A-F]{64})''').Groups[1].Value
+        $list = & git -C $root rev-parse "$at/camera-profiles.json"
+        $copied = @((& git -C $root show "$at/Install-Patch.ps1") | Where-Object { $_ -match '^\s*(if .*)?Copy-Checked ' } | ForEach-Object Trim) -join '|'
+        if (-not $exe -or -not $list -or -not $copied) { throw "The scripts of patch $t could not be read." }
+        $all = "$exe $list $copied"
+        if ($same -and $all -cne $same) { throw "Patch $t installs more than another module. Leave -From out, or give $t." }
+        $same = $all
+    }
+    $exe
 }
 
 function Write-Text([byte[]]$text, [string[]]$lines) {
@@ -262,6 +307,16 @@ if ($NewKey) {
                 $have = @($terms.Values | Where-Object { $_ }).Count
                 if ($have -eq 3) { $entry.terms = $terms } elseif ($have) { throw 'The terms are not in the ZIP in all three languages.' }
             } finally { $zip.Dispose() }
+        }
+        $bytesOf = if ($Module) { [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Module).ProviderPath) } elseif (-not $entry.Contains('terms')) { $bytes }
+        $is = if ($bytesOf) { Get-ModuleVersion $bytesOf }
+        if ($is -and $is -ne $Patch) { throw "The module says that it is patch $is." }
+        if ($From) {
+            if ($From -notmatch $version3) { throw "'$From' is not a version of the patch." }
+            if (-not $Module) { throw 'Give the published libmiss.rec with -Module.' }
+            if (-not $is) { throw 'The module does not say which patch it is.' }
+            if ((Get-Sha $bytesOf) -cne $entry.module) { throw 'The published libmiss.rec is not the one in the ZIP.' }
+            $entry.direct = [ordered]@{ from = $From; size = $bytesOf.Length; exe = Get-SameExe $From $Patch }
         }
         if ($Notes) { $n = Get-Content -LiteralPath $Notes -Raw | ConvertFrom-Json; $entry.notes = [ordered]@{ en = $n.en; tr = $n.tr; zh = $n.zh } }
         $entries += [pscustomobject]$entry

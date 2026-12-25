@@ -18,7 +18,7 @@ Install
 
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Patch.ps1
 
-3. Close Xiaomi Camera Viewer completely, also its icon beside the clock.
+3. Close Xiaomi Camera Viewer.
 
 4. Open PowerShell as administrator in the same folder and install:
 
@@ -34,6 +34,14 @@ Install
 
 If the app is not in C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer, add
 -AppDir "<folder>" to each command.
+
+
+
+If the app does not open after an update from its window Updates
+----------------------------------------------------------------
+
+In the folder of the app, delete libmiss.rec and rename libmiss.rec.old to
+libmiss.rec. That is the version from before the update.
 
 
 Uninstall

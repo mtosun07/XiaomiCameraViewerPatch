@@ -15,6 +15,7 @@
 #include <QBoxLayout>
 #include <QCursor>
 #include <QDateTime>
+#include <QDir>
 #include <QEvent>
 #include <QLabel>
 #include <QMenu>
@@ -25,6 +26,12 @@
 
 static const char TURKISH[] = "T\xC3\xBCrk\xC3\xA7" "e";
 static HINSTANCE g_module;
+static QString fileOf(HINSTANCE module)
+{
+    WCHAR path[1024];
+    const DWORD n = GetModuleFileNameW(module, path, 1024);
+    return n && n < 1024 ? QDir::fromNativeSeparators(QString::fromWCharArray(path, int(n))) : QString();
+}
 static Library *g_library;
 static Connector *g_connector;
 static bool g_layouts;                                          /* the main window is known, with its rooms */
@@ -85,7 +92,14 @@ public:
         if (fromButton) g_updates->pressed(QDateTime::currentDateTimeUtc());
     }
 
-    void syncUpdates() { g_update_bar->sync(m_update_window); }
+    void syncUpdates()
+    {
+        g_update_bar->sync(m_update_window);
+        const QString before = g_updates->installedBefore();
+        if (!before.isEmpty() && g_all->say(T("Patch %1 is installed").arg(before))) g_updates->installedTold();
+        if (!g_updates->broken()) m_broken_told = false;
+        else if (!m_broken_told) m_broken_told = g_all->say(update_broken_text(g_updates));
+    }
 
     /* What was changed in the cameras while the window is closed, for example when one is online again. */
     void showSettingsNews()
@@ -247,6 +261,7 @@ private:
         w->activateWindow();
     }
 
+    bool m_broken_told = false;
     QPointer<QMenu> m_main;
     QPointer<QAction> m_downloads, m_settings, m_layouts, m_updates, m_turkish, m_english;
     QPointer<QWidget> m_window, m_settings_window, m_update_window;
@@ -272,6 +287,7 @@ static void start()
     g_all = new AllCameras(g_connector, qApp);
     g_settings = new CameraSettings(text_file(g_module, L"MODELS"), nullptr, text_file(g_module, L"UNTESTED"));     /* never deleted: a request can still be on its way */
     g_updates = new Updates(UpdateSource::from(text_file(g_module, L"UPDATE")), nullptr);
+    g_updates->setPlace({ fileOf(nullptr), fileOf(g_module) });
     Hook *hook = new Hook(qApp);
     g_update_bar = new UpdateBar(g_updates, [hook](bool fromButton) { hook->openUpdates(fromButton); }, qApp);
     qApp->installEventFilter(hook);
