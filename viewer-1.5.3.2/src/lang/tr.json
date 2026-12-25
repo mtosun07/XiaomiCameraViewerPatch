@@ -212,7 +212,7 @@
     "Motion tracking": "Hareket takibi",
     "Motion detection": "Hareket algılama",
     "Time between two alarms (minutes)": "İki uyarı arası süre (dakika)",
-    "Sensitivity": "Duyarlılık",
+    "Motion sensitivity": "Hareket duyarlılığı",
     "Motion detection from": "Hareket algılama başlangıcı",
     "Motion detection until": "Hareket algılama bitişi",
     "Camera on": "Kamera açık",

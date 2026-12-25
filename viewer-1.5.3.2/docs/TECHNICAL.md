@@ -231,6 +231,8 @@ It sends nothing itself. It calls three functions of the app, in the same way as
 
 The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round. The module cannot notice such a mistake, because it writes and reads with the same table. Only a comparison with the Mi Home app shows it, so a setting needs one before it is added to this file, see [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). Settings that were not compared are in [another file](#untested-settings).
 
+A setting that the Mi Home app does not have cannot be compared this way. An example is `motion_sensitivity` (property 5.3) of `chuangmi.camera.026c02` and `xiaomi.camera.c201`: the camera takes and returns the values, but their meaning is only known from the catalogue, and their effect was not measured.
+
 So the module uses words such as `always` everywhere but in the requests. For a model that is in neither file nothing is sent, and a setting that is marked `read_only` or a value that is not listed is never written.
 
 A change of a setting that was compared goes like this:

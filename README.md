@@ -116,7 +116,9 @@ Click **All cameras** in the title bar and choose **Camera settings**, or choose
 - **Camera on** is the camera itself. While it is off, it neither films nor records to its SD card. That is not the same as **Close all cameras**, which only closes the live video in the app.
 - What is shown in grey cannot be changed here, such as the space on the SD card.
 
-The settings of the three models in the table [Tested with](#tested-with) were compared with the Mi Home app. Those of the 36 [untested models](#untested-models) were not. For any other model the window says that there are no settings.
+The settings of the three models in the table [Tested with](#tested-with) were compared with the Mi Home app, as far as the app has them. Those of the 36 [untested models](#untested-models) were not. For any other model the window says that there are no settings.
+
+Some settings may not be in the Mi Home app at all. The window gives you access to them, but there is nothing to compare them with. For some, such as **Motion sensitivity**, it is also hard to tell from the camera whether a value has an effect, or the one that its name says. That a change counts as applied only means that the camera has kept the value. You use such settings at your own risk.
 
 If a setting does something else here than in the Mi Home app, or if you would like settings for another model, please [report it](../../issues/new?template=settings-report.yml).
 

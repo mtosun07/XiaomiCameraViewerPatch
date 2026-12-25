@@ -212,7 +212,7 @@
     "Motion tracking": "移动追踪",
     "Motion detection": "移动侦测",
     "Time between two alarms (minutes)": "报警间隔（分钟）",
-    "Sensitivity": "灵敏度",
+    "Motion sensitivity": "移动侦测灵敏度",
     "Motion detection from": "移动侦测开始时间",
     "Motion detection until": "移动侦测结束时间",
     "Camera on": "摄像机开关",

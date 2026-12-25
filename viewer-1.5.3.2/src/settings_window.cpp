@@ -70,7 +70,7 @@ static const Name NAMES[] = {
     { "human_tracking", Recording, [] { return T("Person tracking"); } },
     { "motion_detection", Recording, [] { return T("Motion detection"); } },
     { "motion_interval", Recording, [] { return T("Time between two alarms (minutes)"); } },
-    { "motion_sensitivity", Recording, [] { return T("Sensitivity"); } },
+    { "motion_sensitivity", Recording, [] { return T("Motion sensitivity"); } },
     { "motion_from", Recording, [] { return T("Motion detection from"); } },
     { "motion_to", Recording, [] { return T("Motion detection until"); } },
     { "power", Itself, [] { return T("Camera on"); } },
