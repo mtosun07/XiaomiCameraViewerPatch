@@ -28,7 +28,8 @@ function Assert-Good([string]$what) { $e = Invoke-Tool @{ Check = $true }; Asser
 
 try {
     $password = Get-Password 'a password for the test'
-    foreach ($n in 1, 2) { $e = Invoke-Tool @{ NewKey = "$dir\$n.pem"; Number = $n; Password = $password }; Assert-That (-not $e) "new key $n`: $e" }
+    foreach ($n in 1, 2) { $e = Invoke-Tool @{ NewKey = "$dir\$n.pem"; Number = $n; Password = $password }; Assert-That (-not $e) "new key $n`: $e"; if ($n -eq 1) { Get-Content $keys -Raw | ConvertFrom-Json | Add-Member @{ info = 'https://x/%1'; list = @('*.b') } -PassThru | ConvertTo-Json -Depth 5 | Set-Content $keys } }
+    $all = Get-Content $keys -Raw | ConvertFrom-Json; Assert-That ($all.info -ceq 'https://x/%1' -and ($all.list -join '|') -ceq '*.b' -and ($all.keys.number -join '|') -ceq '1|2') 'a new key leaves the rest of the file'
     Assert-That ((Get-Content "$dir\1.pem" -Raw) -like '-----BEGIN ENCRYPTED PRIVATE KEY-----*') 'the key is encrypted'
     Assert-That ((Invoke-Tool @{ NewKey = "$dir\3.pem"; Number = 3; Password = (Get-Password '13 characters') }) -like '*too short*' -and -not (Test-Path "$dir\3.pem")) 'a short password'
     Assert-That ((Invoke-Tool @{ NewKey = "$dir\1.pem"; Number = 3; Password = $password }) -like '*already there*') 'a key is not overwritten'

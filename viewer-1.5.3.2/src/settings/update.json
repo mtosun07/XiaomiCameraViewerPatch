@@ -1,4 +1,18 @@
 {
+  "info": "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/main/updates.txt",
+  "releases": "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases",
+  "tag": "viewer-%1-v%2",
+  "package": "XiaomiCameraViewerPatch-%2-viewer-%1.zip",
+  "download": "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/download/%1/%2",
+  "redirects": [
+    "github.com",
+    "*.githubusercontent.com"
+  ],
+  "terms": {
+    "en": "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/%1/viewer-%2/TERMS.md",
+    "tr": "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/%1/viewer-%2/TERMS.tr.md",
+    "zh": "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/%1/viewer-%2/TERMS.zh.md"
+  },
   "keys": [
     {
       "number": 1,

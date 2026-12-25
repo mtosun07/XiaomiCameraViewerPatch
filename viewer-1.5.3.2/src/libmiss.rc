@@ -4,6 +4,7 @@ TR RCDATA "lang/tr.json"
 ZH RCDATA "lang/zh.json"
 MODELS RCDATA "settings/models.json"
 UNTESTED RCDATA "settings/untested.json"
+UPDATE RCDATA "settings/update.json"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION PATCH_VERSION_NUMBERS

@@ -205,9 +205,11 @@ if ($NewKey) {
     } finally { $key.Dispose() }
     $public = [Convert]::ToBase64String([byte[]]($q.X + $q.Y))
     foreach ($f in $Keys) {
-        $list = @(if (Test-Path -LiteralPath $f) { (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).keys })
+        # The addresses in the file stay as they are.
+        $all = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+        $list = @(if ($all.PSObject.Properties['keys']) { $all.keys })
         $list += [pscustomobject][ordered]@{ number = $Number; algorithm = $algorithm; public = $public }
-        [IO.File]::WriteAllText($f, ((([ordered]@{ keys = $list } | ConvertTo-Json -Depth 5) -replace "`r", '') + "`n"))
+        [IO.File]::WriteAllText($f, (($all | Add-Member keys $list -Force -PassThru | ConvertTo-Json -Depth 5) -replace "`r", '') + "`n")
     }
     Write-Host "Key $Number is in $NewKey. Its public part: $public"
 } elseif ($Sign) {
