@@ -66,7 +66,7 @@ An entry of `0x0000` has type `IMAGE_REL_BASED_ABSOLUTE`, which Windows skips.
 
 ## Add-on module
 
-SD card downloads, the camera layouts, the button for all cameras, the camera settings and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
+SD card downloads, the camera layouts, the button for all cameras, the camera settings, the check for updates and the Turkish texts are in a module of their own, `libmiss.rec`, a 32-bit DLL built from [`src`](../src). The EXE loads it in place of `libmiss.dll`, Xiaomi's connection library:
 
 | File offset | Address | Before | After | Effect |
 |---|---|---|---|---|
@@ -206,7 +206,7 @@ For downloads, a camera that was connected this way counts as opened by the user
 
 The module can read and change the settings of a camera through the Xiaomi cloud. The window for it is described [below](#window-for-the-settings).
 
-It has no network code. It calls three functions of the app, in the same way as the app does at `0x4C85C0` for every connection to a camera:
+It sends nothing itself. It calls three functions of the app, in the same way as the app does at `0x4C85C0` for every connection to a camera:
 
 | Address | Role | First bytes |
 |---|---|---|
@@ -229,11 +229,11 @@ It has no network code. It calls three functions of the app, in the same way as 
 | `chuangmi.camera.026c02` | 0 on, 1 off, 2 automatic | 0 always, 1 when something moves, 2 never |
 | `xiaomi.camera.c201` | 0 off, 1 on, 2 automatic | 0 never, 1 when something moves, 2 always |
 
-The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round. The module cannot notice such a mistake, because it writes and reads with the same table. Only a comparison with the Mi Home app shows it, so settings for another model need one, see [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests).
+The catalogue is not right everywhere. For `chuangmi.camera.ipc019` it says that 2 is always and 3 is when something moves (property 2.7). The camera does the opposite: a change in the Mi Home app arrives here with the numbers of the table, and the other way round. The module cannot notice such a mistake, because it writes and reads with the same table. Only a comparison with the Mi Home app shows it, so a setting needs one before it is added to this file, see [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). Settings that were not compared are in [another file](#untested-settings).
 
-So the module uses words such as `always` everywhere but in the requests. For a model that is not in the file nothing is sent, and a setting that is marked `read_only` or a value that is not listed is never written.
+So the module uses words such as `always` everywhere but in the requests. For a model that is in neither file nothing is sent, and a setting that is marked `read_only` or a value that is not listed is never written.
 
-A change goes like this:
+A change of a setting that was compared goes like this:
 
 1. It is noted in `settings.ini` and sent at once if the camera is online. If not, it waits without a limit, until the camera is back or the change is cancelled. A later change of the same setting takes its place.
 2. Two seconds after the cloud has accepted it, the setting is read again, and once more after another 3 and 5 seconds if the camera still has another value. The change is only done if the camera has the new value.
@@ -267,6 +267,53 @@ The text that the cloud sends with an error is not shown. These codes have a tex
 
 If the functions of the app are not the expected ones, the menus do not have the entry.
 
+#### Untested settings
+
+[`src/settings/untested.json`](../src/settings/untested.json) has the settings of the 36 other models. It was made from the MIoT catalogue as it was on 2026-12-24, and nothing in it was compared with a camera. The two files are separate so that a setting cannot count as tested by mistake. A model can be in both: if `models.json` has the name or the property of a setting, that one is used.
+
+| Field | Meaning |
+|---|---|
+| `id`, `type`, `values`, `range`, `read_only` | As in `models.json` |
+| `doubt` | The catalogue contradicts itself, so the meaning of the numbers is not known |
+| `other` | Numbers of the catalogue without a known meaning. They are shown as numbers and are never a choice |
+
+Names, words and fields that the module does not know make the model invalid, and only this one.
+
+| | Tested | Untested | Compared by the user | `doubt`, and recording to the card |
+|---|---|---|---|---|
+| Change | Yes | Once the current value was read | Yes | Not before the comparison |
+| Waits for a camera that is offline | Yes, in `settings.ini` | No | While the app runs | – |
+| Tried again after a failure | Yes | No | While the app runs | – |
+| **Apply to all cameras** | Yes | No, neither from it nor to it | Yes | – |
+
+A change of an untested setting is a trial:
+
+1. All settings of the camera are read. The value that it has is written to `settings.ini` as the camera calls it, not as a word, and the file is read again to see that it is there. If not, nothing is sent. A value that is there already, from an earlier trial, is never replaced.
+2. The change is sent once.
+3. All settings are read after 2, 3 and 5 seconds, all three times, because something else can change later. The window names what has changed with it.
+4. The old value stays until the camera has it again or the user presses **Keep it**. If the app ends before that, the next start tells it, and nothing is written by itself.
+
+After a change of **Camera on**, the old value is written again after 60 seconds unless the user keeps the new one. The same happens if the camera turns itself off within 60 seconds after a trial, whatever the name of the setting. This is only done for a trial of the running app, never for one that was read from the file.
+
+#### Comparison with the Mi Home app
+
+The module cannot see a wrong meaning by itself, because it writes and reads with the same table. In a comparison the Mi Home app writes, and the module only reads ([`src/compare.h`](../src/compare.h)).
+
+- The user sets each choice in the Mi Home app. A value counts when two readings, at least 3 seconds apart, are the same. A step without a change proves nothing, so it is asked again at the end. If the first step shows no change, the camera is read once more after 10 seconds.
+- A choice that turns something off is not the last one, except for a switch that was off at the beginning.
+- If another property has changed instead, the two may have each other's name. If several have changed, or two choices gave the same value, no definition counts as compared.
+- At the end every property that has changed is set back in one request and read again. Then the user is asked what the Mi Home app shows. The answer has to fit what was found; this finds a table that is shifted by one step because a value arrived late.
+- Only if all of this fits, the setting counts as compared. A correction that was made by hand never does.
+
+A correction belongs to a property of a model. It can give it another name of the same type, another order of its words, or none. It cannot add a property or a number. It is one line in `settings.ini`, with the definition that it was made for:
+
+```ini
+[correction]
+xiaomi.camera.c302n\2.11=card_recording never=0 motion=1 always=2 / untested card_recording always=0 motion=1 never=2 / compared
+```
+
+A line that cannot be used, one that gives two settings the same name, and one that was made for another definition lock the setting. The definition of the module is not used again without a word, because the user has found it to be wrong.
+
 ### Title bar
 
 The app draws its title bar itself. Its class has the same code twice, at `0x4873D0` for the main window and at `0x448510`:
@@ -285,7 +332,7 @@ The app shows the resize pointer at every edge, but at the top the title bar tak
 
 The size and the place of the window are kept in `settings.ini` (`window/place`, `window/maximized`) and used at the next start, unless its title bar would not be on any monitor. In full screen nothing is kept.
 
-The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), and the window can be as narrow as 660. With the buttons of the module beside it, the name would be drawn below them. So the module makes the name narrower when there is not enough room, and gives it its width back later.
+The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), and the window can be as narrow as 660. With the buttons of the module beside it, the name would be drawn below them. So the module makes the name narrower when there is not enough room, and gives it its width back later. If that is not enough, the button **Update** shows only its arrow.
 
 ### Trouble mark
 
@@ -301,16 +348,81 @@ Every two seconds the module checks whether downloads need the user, and marks t
 
 This applies to all downloads in the queue, not only to automatic ones. A camera that is offline or asleep is no reason. Something counts as seen when the window is open and active.
 
+### Updates
+
+[`updates.txt`](../../updates.txt) in the main folder of the repository says which patch is the latest for each version of the app. The module reads it 15 seconds after the main window is there, or once a day or a week.
+
+| Part | Content |
+|---|---|
+| Lines before the empty line, up to four | `signature`, the algorithm (`ecdsa-p256-sha256`), the number of the key, the signature in Base64 (r and s, 32 bytes each). One that is right is enough |
+| After the empty line | The signed text, JSON: `product`, `format` (1), `date`, and for each version of the app `viewer`, `patch`, `size` and `sha256` of the package, `module` (the hash of `libmiss.rec`), and, if they are given, `terms` (the hashes of the user agreement) and `notes` (what is new), both in three languages |
+
+The signature covers every byte after the empty line, and nothing of the text is read before it is checked. If anything in the text is not as it has to be, all of it is not used.
+
+[`src/settings/update.json`](../src/settings/update.json) is part of the module:
+
+| Field | Content |
+|---|---|
+| `info`, `releases` | The address of `updates.txt`, and that of the page of the releases, which is only shown |
+| `tag`, `package`, `download` | How the address of a package is put together from the two version numbers |
+| `redirects` | The hosts that a package may come from |
+| `terms` | The addresses of the user agreement, by language |
+| `keys` | The public keys |
+
+So `updates.txt` can name neither another address nor another file. `tests\check-source.ps1` checks that addresses stand only in `update.json`, that only `net.cpp` makes requests, and that there is no exception for certificates.
+
+| Limit | Version information, user agreement | Package |
+|---|---|---|
+| Size | 64 KB | 16 MB, and exactly `size` |
+| Time | 30 seconds | 5 minutes |
+| Redirects | None | 3, to `github.com` and `githubusercontent.com` |
+
+The module uses WinHTTP, on a thread of its own, for one request at a time. The package is kept in memory until its size and hash are checked, and only then written.
+
+| Result of a check | What the window shows |
+|---|---|
+| No connection, or the status 404, 429 or 5xx | The reason and the page of the releases. Tried again once after 30 minutes, as after a certificate that is not right |
+| No signature that is right | That it could not be verified, without an address: whoever has changed the file may have changed the page, too. What was offered before is taken back |
+| Another `format` | That this patch is too old to read it, and the page of the releases |
+| Older than what was seen before | That. A date that is more than a day ahead in `settings.ini` does not count |
+
+A patch with the same or a lower number is never offered. For a later version of the app, the one with the highest number is offered.
+
+- **First start:** a note in the main window tells about the check. No request is made by itself before it is answered. **OK**, **Check now**, and closing the window after a choice under **Look for new versions** are answers.
+- **Button and message:** the button **Update** is in the title bar as long as there is a later version. The message below it comes once for each version, for 8 seconds.
+- **User agreement:** `TERMS.md`, `TERMS.tr.md` and `TERMS.zh.md` are in the folder of the version, in the package and in the module. If the signed hash is that of the text in the module, that one is shown. Otherwise the text is read from the tag of the new version while the window is open, and has to have that hash. Before that, the box cannot be ticked. The box is empty each time the window opens, and also after the version, its file or its agreement has changed.
+- **Place:** `Downloads\XiaomiCameraViewerPatch-<version>-viewer-<version>\`, with the ZIP in it. A file that is there with the same content is left as it is. If it has another content, the folder gets a number, such as ` (2)`. The file gets the mark of the internet zone (`Zone.Identifier`).
+- **Another Windows account:** if the app runs with another account than the desktop, its Downloads folder cannot be opened there, so the user chooses a folder.
+
+`tools\Write-UpdateInfo.ps1` writes and signs the file. It makes no network connections. The order for a new version:
+
+1. The tag is pushed, and GitHub builds a draft release.
+2. The package and the module are downloaded from the draft. Their build records are checked against the commit of the tag on the maintainer's own computer (`gh attestation verify` with `--source-digest`), and the files in the package are compared with that commit.
+3. The release is published.
+4. `updates.txt` is written from the same package, signed and pushed. Earlier it would offer a file that is not there yet.
+
+A version is withdrawn with a new `updates.txt` that names the one before it.
+
 ### Files
 
 | Place | Content |
 |---|---|
-| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini` (also the last known camera settings and the changes that wait, in the group `camera`, by camera ID), `queue.txt` (waiting downloads, a line for each: camera ID, start, length, 1 if it goes first or 0, and then 1 only if it is saved although it is damaged), `joins.txt` (videos to be joined) |
+| `%APPDATA%\XiaomiCameraViewerPatch` | `settings.ini` (see below), `queue.txt` (waiting downloads, a line for each: camera ID, start, length, 1 if it goes first or 0, and then 1 only if it is saved although it is damaged), `joins.txt` (videos to be joined) |
+| `Downloads\XiaomiCameraViewerPatch-<version>-viewer-<version>` | A downloaded update |
 | `%TEMP%\XiaomiCameraViewerPatch-<random>` | Previews, at most 1 GB, deleted when the app closes or starts the next time |
 | `%TEMP%\XiaomiCameraViewerPatch-*.tmp` | Parts of the index while videos are joined |
 | `joined.txt` in a camera's folder | Which recordings are in which joined video. Videos that you save elsewhere yourself are not in it. Without it, these recordings count as not downloaded. Only names of `.mp4` files in the same folder are accepted |
 | `*.part`, `*.import`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
 | `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved. It is written under another name first and then replaced, so it is never incomplete |
+
+Groups of `settings.ini` for the camera settings and the updates:
+
+| Group | Content |
+|---|---|
+| `camera`, by camera ID | `known` and `read`: the last known value and its time. `wanted` and `tries`: a change that waits. `before`: the value before a trial or a comparison. A tested setting is stored with its name and a word. All others are stored with the number of the property and the value of the camera (`2.11=0`), so that a later correction does not change what the entry means |
+| `correction`, by model | The corrections, a line for each property |
+| `understood`, by model | The user has read that the settings of this model are untested |
+| `update` | `check` (`start`, `daily`, `weekly` or `off`; any other word counts as `off`), `asked` (the first note was answered), `last` (the last check), `date` (of the newest information so far), `told` (the versions that the message has shown) |
 
 The app runs as administrator, but the temporary folder and usually the folder of the recordings can be written to without these rights. The preview folder has a random name, and links in its place are not followed. In the folder of the recordings links are followed, because some people keep their videos on another drive that way.
 
@@ -372,7 +484,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Addon.ps1 -Q
 
 The result is `dist\libmiss.rec`. The same source code gives the same file in every folder, because the script compiles a copy with fixed names for all folders. The builds of the compiler and of the Windows SDK have to be the same too, and another one gives another hash. The script shows them, and `-Toolset` and `-WindowsSdk` choose one of several that are installed. The install script has no fixed hash for the module, so that you can install your own build. It checks that the file is a 32-bit DLL, compares it with `libmiss.rec.sha256` if that is in `dist` too, shows its hash and asks before it changes anything.
 
-The versions of the app and of the patch are in [`src/version.h`](../src/version.h). A tag has both: `viewer-<version of the app>-v<version of the patch>`. For a tag of this form GitHub compares them with that file, builds and tests the module and puts it into a draft release, together with a ZIP of what is needed for the installation: `INSTALL.txt`, `LICENSE`, the module and its hash in `dist`, and from `scripts` the files `Build-Patch.ps1`, `Install-Patch.ps1`, `Restore-Original.ps1` and `camera-profiles.json`. The tags up to `v1.3.0` are older than this form, and their releases have no such ZIP. The summary of the workflow shows the build of the compiler.
+The versions of the app and of the patch are in [`src/version.h`](../src/version.h). A tag has both: `viewer-<version of the app>-v<version of the patch>`. For a tag of this form GitHub compares them with that file, builds and tests the module and puts it into a draft release, together with a ZIP of what is needed for the installation: `INSTALL.txt`, `LICENSE`, the user agreement in three languages, the module and its hash in `dist`, and from `scripts` the files `Build-Patch.ps1`, `Install-Patch.ps1`, `Restore-Original.ps1` and `camera-profiles.json`. The tags up to `v1.3.0` are older than this form, and their releases have no such ZIP. The summary of the workflow shows the build of the compiler.
 
 GitHub also records where the files were built. To check that with the GitHub command line tool:
 
@@ -380,7 +492,16 @@ GitHub also records where the files were built. To check that with the GitHub co
 gh attestation verify libmiss.rec --repo mtosun07/XiaomiCameraViewerPatch
 ```
 
-`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera, and with stand-ins for the libraries of the app. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera. No test sends anything to the cloud.
+`tests\Run-Tests.ps1` builds the module and runs the tests with a simulated camera, and with stand-ins for the libraries of the app. It needs PowerShell 7 and the same `-QtDir`, but neither the app nor a camera. No test sends anything to the cloud or connects to GitHub. These groups are for the camera settings and the updates:
+
+| Group | Tests |
+|---|---|
+| `settings`, `panel` | Tested settings, and the window |
+| `untested` | Untested settings, trials and corrections |
+| `compare` | The comparison with the Mi Home app, and the report |
+| `net` | Requests, with a server on the same computer |
+| `update` | The signature, the text, the times, the download and the agreement, with a key of the test |
+| `update_window` | The window, the first note, the button and the message |
 
 ## Camera profiles
 

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Every version applies to Xiaomi Camera Viewer 1.5.3.2 only.
+All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Each version of Xiaomi Camera Viewer has version numbers of its own; those below are for Viewer 1.5.3.2.
 
 ## [1.3.0] - 2026-12-24
 

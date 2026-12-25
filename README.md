@@ -21,7 +21,8 @@ The official app hides these cameras because their models are missing from the c
 | **[SD card recordings](#sd-card-recordings)** | Download the recordings on your cameras' SD cards, by hand or automatically, and join them into longer videos |
 | **[Camera layouts](#camera-layouts)** | More arrangements for the main window, and cameras that you can move with the mouse |
 | **[All cameras](#all-cameras)** | Open, close or record the cameras of a room together |
-| **[Camera settings](#camera-settings)** | Night vision, recording to the SD card, motion detection and more, also for cameras that are offline at the moment |
+| **[Camera settings](#camera-settings)** | Night vision, recording to the SD card, motion detection and more, also for cameras that are offline at the moment. Those of the 36 other models are untested, and you can compare and correct them |
+| **[Updates](#update)** | Tells you when there is a new version of the patch, and downloads it if you want |
 | **Turkish** | As a language of the app |
 | **Full screen** | Works on every monitor. In the original app it works only on the primary one: on a monitor above or to the left of it, the window jumps to another monitor and does not fill the screen |
 | **Title bar** | The window is maximized on the monitor with the mouse pointer, does not move by itself after a double click, can be dragged while it is maximized, follows the mouse while it is resized, at every edge and corner, and opens where it was the last time |
@@ -115,9 +116,23 @@ Click **All cameras** in the title bar and choose **Camera settings**, or choose
 - **Camera on** is the camera itself. While it is off, it neither films nor records to its SD card. That is not the same as **Close all cameras**, which only closes the live video in the app.
 - What is shown in grey cannot be changed here, such as the space on the SD card.
 
-Only the three models of the table [Tested with](#tested-with) have settings here. For others the window says that there are none.
+The settings of the three models in the table [Tested with](#tested-with) were compared with the Mi Home app. Those of the 36 [untested models](#untested-models) were not. For any other model the window says that there are no settings.
 
-The meaning of the values comes from a public catalogue, which is not right for every model. If a setting does something else here than in the Mi Home app, or if you would like settings for another model, please [report it](../../issues/new?template=settings-report.yml).
+If a setting does something else here than in the Mi Home app, or if you would like settings for another model, please [report it](../../issues/new?template=settings-report.yml).
+
+### Settings of untested models
+
+These settings come from a public catalogue, which is not right for every model. A setting may do something else than its name says, or its choices may be mixed up. The window tells you so, and nothing can be changed before you have pressed **I understand**.
+
+- **A change is a trial.** It is sent once, and only to a camera that is online. The window then shows whether the camera has taken the value and what else has changed. That does not prove that the name is right: look at the picture or at the Mi Home app.
+- **Go back to the old value** is there after each trial until you decide, also after a restart of the app. If you change **Camera on**, or if the camera turns itself off after a change, the old value is set again after a minute unless you press **Keep it**. This works only while the app runs and the camera answers.
+- **Recording to the SD card**, and settings where the catalogue contradicts itself, cannot be changed until you have compared them. With a wrong value the recording would stop without a word.
+- **Compare...** goes through the choices of a setting with you. You change it in the Mi Home app step by step, and the window watches what the camera reports. Nothing is written until the end, when what has changed is set back. While **Camera on** or the recording is compared, the camera does not film or record for a short time.
+- **Corrections:** if the comparison finds another meaning, you can save it. You can also use **Correct by hand...**, without the comparison. A corrected setting is marked, applies to all your cameras of this model, and can be put back with **Back to the original definition**.
+- **Apply to all cameras** leaves out settings that nobody has compared.
+- **Report...** shows what you have found and copies it, so that you can paste it into the [form](../../issues/new?template=settings-report.yml). It holds the model and the numbers of the settings, but no names, IDs or times. Nothing is sent. Such reports decide which settings count as tested.
+
+For a tested model, the comparison and the correction are in the menu of the right mouse button.
 
 ## Untested models
 
@@ -192,6 +207,14 @@ These are from the same product families, but no public report of working video 
 - Battery, 4G and doorbell cameras, and old models that use a different protocol, are left out on purpose.
 - For any other camera, open a report with its model ID.
 
+## Versions
+
+| Xiaomi Camera Viewer | Patch | Folder |
+|---|---|---|
+| 1.5.3.2 | [1.4.0](../../releases/tag/viewer-1.5.3.2-v1.4.0) | [`viewer-1.5.3.2`](viewer-1.5.3.2) |
+
+The releases up to 1.3.0 are for Viewer 1.5.3.2, too. Their tags have the form `v1.3.0`.
+
 ## Requirements
 
 - Windows with PowerShell 5.1 or later
@@ -202,16 +225,15 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
 ## Install
 
-1. Download the source code ZIP and `libmiss.rec` from the [latest release](../../releases/latest), and extract the ZIP.
-2. Open PowerShell in the repository folder and build the patched files:
+1. Download `XiaomiCameraViewerPatch-<version>-viewer-1.5.3.2.zip` from the release in the table [Versions](#versions), and extract it.
+2. Open PowerShell in the extracted folder and build the patched files:
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Patch.ps1
    ```
 
-3. Move `libmiss.rec` to the new `dist` folder. If you also put `libmiss.rec.sha256` from the release page there, the install script compares the two. You can also [build it yourself](viewer-1.5.3.2/docs/TECHNICAL.md#building).
-4. Close Xiaomi Camera Viewer completely, including its system tray icon.
-5. Open PowerShell **as administrator** in the same folder and install:
+3. Close Xiaomi Camera Viewer completely, including its system tray icon.
+4. Open PowerShell **as administrator** in the same folder and install:
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Patch.ps1
@@ -219,13 +241,23 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
    It shows the SHA-256 hash of the module and waits. Compare the hash with the one on the release page, and type `y` only if they are the same.
 
-6. Start the app as usual. Windows now shows "Unknown publisher" in the administrator prompt; see [Security notes](#security-notes).
+5. Start the app as usual. Windows now shows "Unknown publisher" in the administrator prompt; see [Security notes](#security-notes).
 
 If the app is not in `C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer`, add `-AppDir "<folder>"` to each command.
 
+The ZIP has the add-on module in its folder `dist`. You can also [build it yourself](viewer-1.5.3.2/docs/TECHNICAL.md#building) and put yours there.
+
 ## Update
 
-To get newly added models and fixes, download the [latest release](../../releases/latest) and repeat the install steps. You do not need to uninstall first: the install script replaces an earlier version of the patch. Changes are listed in the [changelog](CHANGELOG.md).
+The add-on tells you when there is a new version, also one for a newer version of the app. Click **Update** in the title bar, which is there only then, or choose **Updates** in the user menu.
+
+- **Download the update** saves the new version in your Downloads folder, checks it and shows where it is. Before that you accept the [MIT License](LICENSE) and the [User Agreement](viewer-1.5.3.2/TERMS.md); both open in the window.
+- Nothing is installed by itself. Close the app, extract the ZIP and follow the steps in `INSTALL.txt`, which are the same as under [Install](#install). The window shows the hash that the install script has to show.
+- For the version of the app that you have, you do not need to uninstall first. For a newer version of the app, download the patch first, then [uninstall](#uninstall) the old one, update the app from Xiaomi's official source, start it once and install the new patch.
+- **Look for new versions** has the choices **At every start**, **Once a day**, **Once a week** and **Off**. **Check now** also works when it is off.
+- The first time, a note in the main window tells you about the check. Nothing is requested before you press **OK** there, choose how often, or press **Check now**.
+
+Version 1.3.0 and earlier ones cannot look for updates. You can also look at the [releases](../../releases) yourself. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Uninstall
 
@@ -243,7 +275,7 @@ Your recordings stay where they are, and so do the settings of the add-on. To re
 
 - 93 bytes in `Xiaomi Camera Viewer.exe`: 23 for the camera list, 67 for the full screen fix and 3 to load the add-on module. The original is kept beside it as `Xiaomi Camera Viewer.exe.orig`.
 - One new file, `c201_profiles.json`: your app's own camera list plus the models in [`viewer-1.5.3.2/scripts/camera-profiles.json`](viewer-1.5.3.2/scripts/camera-profiles.json). Entries Xiaomi already provides are never changed.
-- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras, the camera settings and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras and to the Xiaomi cloud.
+- Another new file, `libmiss.rec`: the add-on module with the SD card downloads, the layouts, the button for all cameras, the camera settings, the check for updates and the Turkish texts. It runs inside the app and uses the app's own connection to the cameras and to the Xiaomi cloud. It looks for updates on GitHub itself, see [Security notes](#security-notes).
 
 Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5.3.2/docs/TECHNICAL.md).
 
@@ -252,6 +284,7 @@ Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5
 - **No automatic camera list updates.** The patched app does not download new lists. To refresh yours, restore the original, start and close the app once, then build and install again.
 - **App updates remove the patch.** Versions other than 1.5.3.2 are not supported.
 - **Only the C201 is confirmed.** All other added models are [untested](#untested-models).
+- **Only three models have tested settings.** Those of the others can be wrong, see [Settings of untested models](#settings-of-untested-models).
 - **Automatic downloads need the app.** They run only while it is open and signed in.
 - **Changes that wait need the app.** A camera gets them only while the app is open and signed in.
 - **SD card downloads were tested with three models.** Others may use a different format.
@@ -264,7 +297,10 @@ Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5
 - **The add-on module runs with the same rights.** Take `libmiss.rec` only from the [releases of this repository](../../releases), where GitHub builds it from the source code, or build it yourself.
 - Get the original app only from Xiaomi's official source.
 - Read the scripts before you run them. `-ExecutionPolicy Bypass` applies only to that one command and does not change your system settings.
-- The scripts make no network connections. The add-on has no network code of its own either. For camera settings it hands requests to the app's own function, which sends them to the Xiaomi cloud like the app's other requests. It connects to no other address.
+- The scripts make no network connections. The add-on makes connections of its own only for updates: it reads a small file of this repository from GitHub, at every start of the app unless you change that, and downloads a new version when you press **Download the update**. If the User Agreement of that version is another one, it reads that, too, while the window for updates is open. It connects to `raw.githubusercontent.com` and `github.com`, and to the servers under `githubusercontent.com` that GitHub sends downloads from. Windows may contact others to check their certificates.
+- GitHub sees your IP address, the time, the name of the add-on and which file is requested. Nothing about your account or your cameras is sent. The first request is made only after the app has told you about it, and you can turn the check off.
+- The information about new versions is signed, and the add-on only saves a file that matches it. The key is not kept on GitHub. This does not protect your first download from this page.
+- For camera settings the add-on hands requests to the app's own function, which sends them to the Xiaomi cloud like the app's other requests.
 - The scripts and the add-on do not read or change your Xiaomi account, password or tokens. Only the account name in the title bar is read, to shorten it in a narrow window. It is neither stored nor sent. The app itself still connects to Xiaomi and to your cameras as usual.
 - Recordings are saved with the camera's device ID in the names of the files and folders. Rename a recording before you share it.
 - The add-on writes to the folder you choose with administrator rights, and follows links in it. Choose a folder that other Windows accounts cannot write to.
@@ -276,10 +312,11 @@ This section is general information, not legal advice.
 
 - **No affiliation.** This is an independent project. "Xiaomi", "Mi" and other product names are trademarks of their respective owners and are used here only to identify the products the patch works with.
 - **Xiaomi's software stays Xiaomi's.** The license below covers only the contents of this repository. It gives you no rights to Xiaomi Camera Viewer, its libraries or its camera list.
-- **Do not share the patched files.** The contents of `dist`, the patched EXE and the original EXE include Xiaomi's copyrighted material. Share this repository instead.
+- **Do not share the patched files.** What `Build-Patch.ps1` writes to `dist`, the patched EXE and the original EXE include Xiaomi's copyrighted material. Share this repository instead.
 - **Check your own situation.** Modifying or reverse engineering the app may breach Xiaomi's license agreement or terms of service, and the law on this differs between countries. You are responsible for making sure your use is allowed, and for any consequences, including for your Xiaomi account or warranty.
 - **Respect privacy.** Use this only with cameras you own or are authorized to access, and follow the surveillance, recording and data protection laws that apply to you.
-- **No warranty.** The project is provided "as is". To the extent the law allows, the author is not liable for any damage, data loss, loss of video or security monitoring, or other harm from its use. Do not rely on it for safety-critical monitoring.
+- **No warranty.** The project is provided "as is". To the extent the law allows, the author is not liable for any damage, data loss, loss of video or security monitoring, or other harm from its use. Do not rely on it for safety-critical monitoring. The [User Agreement](viewer-1.5.3.2/TERMS.md) ([Türkçe](viewer-1.5.3.2/TERMS.tr.md), [中文](viewer-1.5.3.2/TERMS.zh.md)) says this in full.
+- **Updates.** By downloading an update in the app you accept the [MIT License](LICENSE) and the [User Agreement](viewer-1.5.3.2/TERMS.md).
 
 Rights holders with a concern can open an issue in this repository.
 

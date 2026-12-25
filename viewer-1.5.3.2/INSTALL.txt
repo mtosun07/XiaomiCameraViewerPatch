@@ -25,7 +25,8 @@ Install
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Patch.ps1
 
    It shows the SHA-256 hash of the add-on module, libmiss.rec, and waits.
-   Compare the hash with the one on the page of the release, and type y only if
+   Compare the hash with the one on the page of the release, or in the window
+   Updates of the app if you downloaded this package there, and type y only if
    they are the same.
 
 5. Start the app as usual. Windows now shows "Unknown publisher" when it asks
@@ -48,5 +49,5 @@ It puts the original app back. Your recordings and settings stay.
 Do not share the files that Build-Patch.ps1 writes to the folder dist. They
 contain Xiaomi's copyrighted material.
 
-License: see LICENSE. The patch is not made or supported by Xiaomi and comes
-without any warranty.
+License: see LICENSE. User Agreement: see TERMS.md. The patch is not made or
+supported by Xiaomi and comes without any warranty.
