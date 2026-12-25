@@ -108,6 +108,14 @@ protected:
     }
 };
 
+/* As high as its page needs, so that the window is only as high as what it shows. */
+class PageArea : public QScrollArea {
+public:
+    int pageWidth = 0;
+    QSize sizeHint() const override { return QSize(pageWidth, widget()->layout()->totalHeightForWidth(pageWidth)); }
+    QSize minimumSizeHint() const override { return QSize(0, 0); }
+};
+
 /* ---- the "Updates" window ---- */
 
 class UpdatesDialog : public QDialog {
@@ -118,7 +126,7 @@ public:
         setStyleSheet(QString(WINDOW_STYLE) + UPDATE_STYLE);
         setAttribute(Qt::WA_QuitOnClose, false);
         setMinimumWidth(560);
-        resize(600, 480);
+        resize(600, 200);
 
         QVBoxLayout *outer = new QVBoxLayout(this);
         outer->setSpacing(8);
@@ -126,7 +134,7 @@ public:
         m_installed = makeLabel("installed");
         outer->addWidget(m_installed);
 
-        m_area = new QScrollArea;
+        m_area = new PageArea;
         m_area->setFrameShape(QFrame::NoFrame);
         m_area->setWidgetResizable(true);
         m_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -474,6 +482,20 @@ private:
         refresh();
     }
 
+    /* Follows what is shown. A height that the user has chosen stays until something else is shown. */
+    void fitHeight()
+    {
+        const QMargins m = layout()->contentsMargins();
+        m_area->pageWidth = width() - m.left() - m.right();
+        for (QWidget *box : { m_rows[0].box, m_rows[1].box, m_offersBox, m_readyBox, m_loadingBox, m_savedBox, m_area->widget() }) box->layout()->activate();      /* from the inside out: otherwise Qt tells the outer ones later */
+        m_area->updateGeometry();
+        layout()->invalidate(); layout()->activate();
+        const int wanted = qMin(MOST_HEIGHT, layout()->totalHeightForWidth(width()));
+        if (wanted == m_wanted) return;
+        m_wanted = wanted;
+        resize(width(), wanted);
+    }
+
     void openDownloadedFolder()
     {
         const Updates::Download &dl = m_updates->download();
@@ -484,6 +506,7 @@ private:
             m_openError->setText(T("Windows Explorer did not open it. It is here: %1").arg(QDir::toNativeSeparators(dl.file)));
             m_openError->show();
         }
+        fitHeight();
     }
 
     QString checkErrorText(Updates::Check c) const
@@ -566,7 +589,7 @@ private:
             if (i >= entries.size()) { r.box->hide(); continue; }
             r.box->show();
             const UpdateEntry &e = entries[i];
-            const QString heading = T("Patch %1 for Viewer %2").arg(e.patch, e.viewer);
+            const QString heading = T("New version: %1 (for Viewer %2)").arg(e.patch, e.viewer);
             if (r.singleTitle) {
                 r.singleTitle->setVisible(!two);
                 r.singleTitle->setText(heading);
@@ -655,12 +678,15 @@ private:
         m_lastCheck->setVisible(!meta.isEmpty());
         if (!meta.isEmpty()) m_lastCheck->setText(meta.join(QString::fromUtf8(" \xC2\xB7 ")));
         m_privacy->setText(T("Checking connects to GitHub; your IP address is visible there."));
+        fitHeight();
     }
+
+    static const int MOST_HEIGHT = 480;                         /* longer texts are scrolled */
 
     Updates *m_updates;
     QLabel *m_installed, *m_status, *m_termsNote, *m_acceptLabel, *m_size, *m_folderHint, *m_downloadError;
     QLabel *m_savedTitle, *m_savedPath, *m_openError, *m_savedHash, *m_savedStep, *m_oftenLabel, *m_lastCheck, *m_privacy;
-    QScrollArea *m_area;
+    PageArea *m_area;
     QWidget *m_offersBox, *m_readyBox, *m_loadingBox, *m_savedBox;
     QButtonGroup *m_group;
     OfferRow m_rows[2];
@@ -671,7 +697,7 @@ private:
     QTimer *m_poll;
     QVector<UpdateEntry> m_offers;
     UpdateEntry m_selected;
-    int m_seenVersion = -1;
+    int m_seenVersion = -1, m_wanted = 0;
     bool m_wasLoading = false;
 };
 

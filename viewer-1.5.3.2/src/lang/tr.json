@@ -398,6 +398,7 @@
     "Update": "Güncelleme",
     "Patch %1 is out": "Yama %1 çıktı",
     "Installed patch: %1 (for Viewer %2)": "Kurulu yama: %1 (Viewer %2 için)",
+    "New version: %1 (for Viewer %2)": "Yeni sürüm: %1 (Viewer %2 için)",
     "Patch %1 for Viewer %2": "Viewer %2 için yama %1",
     "New: %1": "Yeni: %1",
     "MIT License": "MIT Lisansı",

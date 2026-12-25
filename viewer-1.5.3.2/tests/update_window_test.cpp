@@ -175,6 +175,18 @@ static void fits(QWidget *w, const QString &tag)
     }
 }
 
+/* The window is as high as what it shows: nothing to scroll, and no empty space in the middle. */
+static void asHighAsNeeded(QWidget *w, const QString &tag)
+{
+    tick(); QCoreApplication::processEvents();
+    const QScrollArea *area = w->findChild<QScrollArea *>();
+    int end = 0;
+    for (const QWidget *x : area->widget()->findChildren<QWidget *>()) if (x->isVisible()) end = qMax(end, x->mapTo(area->widget(), QPoint(0, x->height())).y());
+    const bool ok = area->widget()->height() <= area->viewport()->height() && area->viewport()->height() - end <= 4;
+    if (!ok) printf("HEIGHT %s: window %d, viewport %d, page %d, used %d\n", tag.toUtf8().constData(), w->height(), area->viewport()->height(), area->widget()->height(), end);
+    CHECK(ok);
+}
+
 /* How often a widget is asked to arrange itself again while nothing changes. */
 class Requests : public QObject {
 public:
@@ -504,14 +516,17 @@ static void testWindowFlows(const QString &dir)
     Updates u(testSource(), nullptr, "1.5.3.2", "1.4.0");
     QWidget *w = update_window(&u);
     w->show(); QApplication::setActiveWindow(w); tick();
+    asHighAsNeeded(w, "nothing"); const int nothing = w->height();
 
     /* Single offer: no radio buttons, notes shown as plain text (literal <b>), checkbox required for download. */
     u.checkNow(g_now);
     answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.0", sameTerms + notes)));
     tick();
     CHECK(visibleText(w, "installed") == U("Kurulu yama: 1.4.0 (Viewer 1.5.3.2 i\xC3\xA7in)"));
-    CHECK(visibleText(w, "offer_title_0") == U("Viewer 1.5.3.2 i\xC3\xA7in yama 1.5.0"));
+    CHECK(visibleText(w, "offer_title_0") == U("Yeni s\xC3\xBCr\xC3\xBCm: 1.5.0 (Viewer 1.5.3.2 i\xC3\xA7in)"));
     CHECK(!w->findChild<QRadioButton *>("offer_radio_0")->isVisible());
+    asHighAsNeeded(w, "single"); CHECK(w->height() > nothing);
+    { const int own = w->height() + 90; w->resize(w->width(), own); u.setOften(u.often()); tick(); CHECK(w->height() == own); }      /* the user made it higher, and nothing new is shown */
     CHECK(visibleText(w, "offer_notes_0") == U("Yeni: <b>Bir</b> d\xC3\xBCzeltme"));
     CHECK(label(w, "offer_notes_0")->textFormat() == Qt::PlainText);
     CHECK(box(w)->isEnabled() && !box(w)->isChecked() && !btn(w, "primary")->isEnabled());
@@ -559,6 +574,8 @@ static void testWindowFlows(const QString &dir)
     tick();
     QRadioButton *r0 = w->findChild<QRadioButton *>("offer_radio_0"), *r1 = w->findChild<QRadioButton *>("offer_radio_1");
     CHECK(r0->isVisible() && r1->isVisible() && r0->isChecked() && !r1->isChecked());
+    CHECK(r0->text() == U("Yeni s\xC3\xBCr\xC3\xBCm: 1.5.0 (Viewer 1.5.3.2 i\xC3\xA7in)") && r1->text() == U("Yeni s\xC3\xBCr\xC3\xBCm: 1.0.0 (Viewer 1.6.0.0 i\xC3\xA7in)"));
+    for (const char *l : { "en", "zh", "tr" }) { setLang(l); asHighAsNeeded(w, QString("two-%1").arg(l)); }
     CHECK(!visibleText(w, "offer_newer_0").isEmpty() == false && !visibleText(w, "offer_newer_1").isEmpty());
     box(w)->setChecked(true); CHECK(btn(w, "primary")->isEnabled());
     r1->click(); tick();
@@ -653,12 +670,14 @@ static void testWindowFlows(const QString &dir)
     CHECK(visibleText(w, "saved_path").contains("XiaomiCameraViewerPatch-1.5.1-viewer-1.5.3.2.zip"));
     CHECK(visibleText(w, "saved_hash").contains(QString::fromLatin1(MOD_SHA)));
     CHECK(visibleText(w, "saved_step").contains("INSTALL.txt"));
+    asHighAsNeeded(w, "saved");
     shownPackage.clear(); showOk = true;
     btn(w, "open_folder")->click();
     CHECK(shownPackage == u.download().file && visibleText(w, "open_error").isEmpty());
     showOk = false;
     btn(w, "open_folder")->click();
     CHECK(visibleText(w, "open_error").contains(QDir::toNativeSeparators(u.download().file)));
+    asHighAsNeeded(w, "open-error");
     for (const char *l : { "tr", "en", "zh" }) { setLang(l); tick(); w->resize(560, 480); fits(w, QString("saved-%1").arg(l)); }
     setLang("tr");
 
