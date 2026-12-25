@@ -427,6 +427,60 @@ static void package(const QString &root)
     CHECK(Updates::ownDownloads());                             /* the tests run with the account of the desktop */
 }
 
+/* ---- 9. updated user agreement text ---- */
+
+static void termsLoading()
+{
+    fresh();
+    const QByteArray localEn = text_data(GetModuleHandleW(nullptr), L"TERMS_EN"), localTr = text_data(GetModuleHandleW(nullptr), L"TERMS_TR"), localZh = text_data(GetModuleHandleW(nullptr), L"TERMS_ZH");
+    CHECK(!localEn.isEmpty() && !localTr.isEmpty() && !localZh.isEmpty() && !text_data(GetModuleHandleW(nullptr), L"LICENSE").isEmpty());
+    CHECK(!localEn.contains('\r') && !localTr.contains('\r') && !localZh.contains('\r'));
+
+    UpdateEntry e; e.viewer = "1.5.3.2"; e.patch = "1.5.0"; e.size = 1000; e.sha256 = QByteArray(32, '\xAA'); e.module = QByteArray(32, '\xBB');
+    { Start s; const Updates::Terms t = s.terms(e, "en", localEn); CHECK(t.state == Updates::TermsLocal && t.text == QString::fromUtf8(localEn) && !s.loadTerms(e, "en", localEn) && asked.isEmpty()); }
+
+    /* Same hash as embedded: stays local, no request. */
+    e.terms["en"] = update_sha256(localEn); e.terms["tr"] = update_sha256(localTr); e.terms["zh"] = update_sha256(localZh);
+    { Start s; const Updates::Terms t = s.terms(e, "tr", localTr); CHECK(t.state == Updates::TermsLocal && t.text == QString::fromUtf8(localTr) && !s.loadTerms(e, "tr", localTr) && asked.isEmpty()); }
+
+    /* Different hash: fetched on the same single-request queue (64 KB, no redirects) and verified by SHA-256. */
+    const QByteArray newTr = "Yeni sozlesme v2\n", newEn = "New agreement v2\n";
+    e.terms["tr"] = update_sha256(newTr); e.terms["en"] = update_sha256(newEn);
+    {
+        Start s;
+        CHECK(s.terms(e, "tr", localTr).state == Updates::TermsNeeded);
+        const int v0 = s.version();
+        CHECK(s.loadTerms(e, "tr", localTr) && s.version() != v0 && s.terms(e, "tr", localTr).state == Updates::TermsLoading && asked.size() == 1);
+        const Net::Request r = asked.last();
+        CHECK(r.address == "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/viewer-1.5.3.2-v1.5.0/viewer-1.5.3.2/TERMS.tr.md" && r.limit == INFO_LIMIT && !r.size && r.seconds == 30 && r.redirects.isEmpty());
+        /* Wrong bytes rejected; stays failed until retried. */
+        CHECK(answer(Net::None, "tampered") && s.terms(e, "tr", localTr).state == Updates::TermsFailed);
+        /* Network error / oversized / redirected rejected. */
+        for (Net::Error err : { Net::NoConnection, Net::NotSecure, Net::WrongSize, Net::Redirected }) {
+            CHECK(s.loadTerms(e, "tr", localTr) && answer(err) && s.terms(e, "tr", localTr).state == Updates::TermsFailed);
+        }
+        /* Valid bytes accepted and cached. */
+        CHECK(s.loadTerms(e, "tr", localTr) && answer(Net::None, newTr));
+        const Updates::Terms t = s.terms(e, "tr", localTr);
+        CHECK(t.state == Updates::TermsReady && t.text == QString::fromUtf8(newTr) && !s.loadTerms(e, "tr", localTr));
+    }
+
+    /* Queueing with checkNow and switching language mid-request. */
+    {
+        asked.clear(); Start s;
+        CHECK(s.checkNow(NOW) && asked.size() == 1);
+        CHECK(s.loadTerms(e, "tr", localTr) && asked.size() == 1 && s.terms(e, "tr", localTr).state == Updates::TermsLoading);
+        CHECK(answer(Net::None, news()) && asked.size() == 2 && asked[1].address.endsWith("/TERMS.tr.md"));
+        /* Switching language cancels the old terms fetch and starts the new one once cancelled. */
+        CHECK(s.loadTerms(e, "en", localEn) && cancelled && s.terms(e, "en", localEn).state == Updates::TermsLoading);
+        CHECK(answer(Net::Cancelled) && asked.size() == 3 && asked[2].address.endsWith("/TERMS.md"));
+        CHECK(answer(Net::None, newEn) && s.terms(e, "en", localEn).state == Updates::TermsReady && s.terms(e, "tr", localTr).state == Updates::TermsNeeded);
+    }
+
+    /* Unknown language or stop() fails cleanly with no request. */
+    { Start s; CHECK(s.terms(e, "de", localEn).state == Updates::TermsFailed && !s.loadTerms(e, "de", localEn)); s.stop(); CHECK(s.loadTerms(e, "tr", localTr) && s.terms(e, "tr", localTr).state == Updates::TermsFailed); }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -443,6 +497,7 @@ int main(int argc, char **argv)
     schedule();
     known();
     package(dir);
+    termsLoading();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

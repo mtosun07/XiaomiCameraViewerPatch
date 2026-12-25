@@ -19,6 +19,8 @@ void Updates::stop()
 {
     m_net.stop();
     m_doing = Nothing;
+    m_termsPending = false;
+    m_termsActiveHash.clear();
 }
 
 /* ---- when ---- */
@@ -64,6 +66,7 @@ void Updates::step(const QDateTime &now)
 bool Updates::checkNow(const QDateTime &now)
 {
     if (m_doing != Nothing) return false;
+    m_termsFailed.clear();
     accept();
     look(now, false, false);
     return m_doing == Checks;
@@ -118,6 +121,7 @@ void Updates::checked(const Net::Answer &a, const QDateTime &now, bool again)
     }
     if (!again && (m_check == NoConnection || m_check == NotSecure)) m_retry = now;     /* once */
     if (m_download.state == Loading) load();                    /* it has waited for this */
+    else if (m_termsPending) startTerms();
 }
 
 QDateTime Updates::lastCheck() const { return update_date(value("last")); }
@@ -288,4 +292,75 @@ void Updates::end(Save state, const QString &file)
     m_download.state = state;
     m_download.file = file;
     m_version++;
+    if (m_doing == Nothing && m_termsPending) startTerms();
+}
+
+/* ---- user agreement ---- */
+
+Updates::Terms Updates::terms(const UpdateEntry &entry, const QString &language, const QByteArray &embedded) const
+{
+    if (entry.terms.isEmpty()) return { TermsLocal, QString::fromUtf8(embedded) };
+    const QByteArray expected = entry.terms.value(language);
+    if (expected.isEmpty()) return { TermsFailed, QString() };
+    if (!embedded.isEmpty() && update_sha256(embedded) == expected) return { TermsLocal, QString::fromUtf8(embedded) };
+    const QMap<QByteArray, QString>::const_iterator it = m_termsCache.constFind(expected);
+    if (it != m_termsCache.constEnd()) return { TermsReady, it.value() };
+    if ((m_doing == TermsLoad && m_termsActiveHash == expected) || (m_termsPending && m_termsWantHash == expected)) return { TermsLoading, QString() };
+    if (m_termsFailed.contains(expected)) return { TermsFailed, QString() };
+    return { TermsNeeded, QString() };
+}
+
+bool Updates::loadTerms(const UpdateEntry &entry, const QString &language, const QByteArray &embedded)
+{
+    if (entry.terms.isEmpty()) return false;
+    const QByteArray expected = entry.terms.value(language);
+    if (expected.isEmpty() || (!embedded.isEmpty() && update_sha256(embedded) == expected) || m_termsCache.contains(expected)) return false;
+    if ((m_doing == TermsLoad && m_termsActiveHash == expected) || (m_termsPending && m_termsWantHash == expected)) return true;
+    const QString address = m_source.valid ? m_source.termsAddress(entry, language) : QString();
+    if (address.isEmpty()) {
+        m_termsFailed.insert(expected);
+        m_version++;
+        return false;
+    }
+    m_termsFailed.remove(expected);
+    m_termsWantAddress = address;
+    m_termsWantHash = expected;
+    m_termsPending = true;
+    m_version++;
+    if (m_doing == Nothing) startTerms();
+    else if (m_doing == TermsLoad) m_net.cancel();
+    return true;
+}
+
+void Updates::startTerms()
+{
+    m_termsPending = false;
+    Net::Request r;
+    r.address = m_termsWantAddress;
+    r.limit = INFO_LIMIT;
+    r.seconds = CHECK_SECONDS;
+    const QByteArray expected = m_termsWantHash;
+    m_termsActiveHash = expected;
+    if (m_net.get(r, [this, expected](const Net::Answer &a) { termsLoaded(a, expected); })) {
+        m_doing = TermsLoad;
+    } else {
+        m_termsActiveHash.clear();
+        m_termsFailed.insert(expected);
+    }
+    m_version++;
+}
+
+void Updates::termsLoaded(const Net::Answer &a, const QByteArray &expected)
+{
+    m_doing = Nothing;
+    m_termsActiveHash.clear();
+    if (a.error == Net::None && !a.body.isEmpty() && update_sha256(a.body) == expected) {
+        m_termsCache.insert(expected, QString::fromUtf8(a.body));
+        m_termsFailed.remove(expected);
+    } else if (!(m_termsPending && m_termsWantHash != expected)) {
+        m_termsFailed.insert(expected);
+    }
+    m_version++;
+    if (m_download.state == Loading) load();
+    else if (m_termsPending) startTerms();
 }

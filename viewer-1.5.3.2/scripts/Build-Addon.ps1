@@ -40,20 +40,26 @@ $QtDir = (Resolve-Path $QtDir).Path.TrimEnd('\')
 try {
     # A copy of the source under names without a path, with the same line ends whatever Git has made of them:
     # the texts and models are part of the module as they are.
+    $viewer = Split-Path $PSScriptRoot
+    $repo = Split-Path $viewer
     foreach ($f in Get-ChildItem $src -Recurse -File) {
-        $to = "$obj\src$($f.FullName.Substring($src.Length))"
+        $to = "$obj\v\src$($f.FullName.Substring($src.Length))"
         New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
         [IO.File]::WriteAllText($to, [IO.File]::ReadAllText($f.FullName).Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
     }
+    foreach ($t in 'TERMS.md', 'TERMS.tr.md', 'TERMS.zh.md') {
+        [IO.File]::WriteAllText("$obj\v\$t", [IO.File]::ReadAllText("$viewer\$t").Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
+    }
+    [IO.File]::WriteAllText("$obj\LICENSE", [IO.File]::ReadAllText("$repo\LICENSE").Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
     # The options stand in files, so that paths with spaces need no extra care.
     $inc = '', '\QtCore', '\QtGui', '\QtWidgets' | ForEach-Object { "/I`"$QtDir\include$_`"" }
     # The folders that are left get fixed names, so that nothing in the module depends on them.
     $common = "/nologo /c /W3 /O2 /MD /GS /DUNICODE /D_UNICODE /DNDEBUG /Fo.\ /experimental:deterministic `"/pathmap:$obj=build`" `"/pathmap:$QtDir=qt`""
     $files = @{
         'c.rsp'    = "$common src\download.c src\forward.c"
-        'cpp.rsp'  = "$common /MP /EHsc /utf-8 /DQT_NO_DEBUG /D_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING $inc src\text.cpp src\library.cpp src\joined.cpp src\imported.cpp src\mp4.cpp src\connect.cpp src\all_cameras.cpp src\models.cpp src\corrections.cpp src\cloud.cpp src\camera_settings.cpp src\compare.cpp src\compare_window.cpp src\report.cpp src\net.cpp src\update_info.cpp src\updates.cpp src\settings_window.cpp src\frame.cpp src\downloads.cpp src\open_file.cpp src\video.cpp src\preview.cpp src\layout.cpp src\layout_editor.cpp src\view.cpp src\titlebar.cpp src\window.cpp"
+        'cpp.rsp'  = "$common /MP /EHsc /utf-8 /DQT_NO_DEBUG /D_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING $inc src\text.cpp src\library.cpp src\joined.cpp src\imported.cpp src\mp4.cpp src\connect.cpp src\all_cameras.cpp src\models.cpp src\corrections.cpp src\cloud.cpp src\camera_settings.cpp src\compare.cpp src\compare_window.cpp src\report.cpp src\net.cpp src\update_info.cpp src\updates.cpp src\update_window.cpp src\settings_window.cpp src\frame.cpp src\downloads.cpp src\open_file.cpp src\video.cpp src\preview.cpp src\layout.cpp src\layout_editor.cpp src\view.cpp src\titlebar.cpp src\window.cpp"
         'link.rsp' = "/nologo /DLL /MACHINE:X86 /DYNAMICBASE /NXCOMPAT /SAFESEH /OPT:REF /OPT:ICF /Brepro /DEF:src\forward.def /IMPLIB:out.lib " +
-                     "/OUT:`"$OutDir\libmiss.rec`" download.obj forward.obj text.obj library.obj joined.obj imported.obj mp4.obj connect.obj all_cameras.obj models.obj corrections.obj cloud.obj camera_settings.obj compare.obj compare_window.obj report.obj net.obj update_info.obj updates.obj settings_window.obj frame.obj downloads.obj open_file.obj video.obj preview.obj layout.obj layout_editor.obj view.obj titlebar.obj window.obj libmiss.res real.lib " +
+                     "/OUT:`"$OutDir\libmiss.rec`" download.obj forward.obj text.obj library.obj joined.obj imported.obj mp4.obj connect.obj all_cameras.obj models.obj corrections.obj cloud.obj camera_settings.obj compare.obj compare_window.obj report.obj net.obj update_info.obj updates.obj update_window.obj settings_window.obj frame.obj downloads.obj open_file.obj video.obj preview.obj layout.obj layout_editor.obj view.obj titlebar.obj window.obj libmiss.res real.lib " +
                      "`"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib winhttp.lib bcrypt.lib advapi32.lib"
         'build.cmd' = @"
 @echo off
@@ -69,11 +75,11 @@ link @link.rsp || exit /b 1
 "@
     }
     # The compiler reads UTF-16 with a mark, the command prompt UTF-8 without one.
-    foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$obj\$f", $files[$f], $(if ($f -like '*.rsp') { [Text.Encoding]::Unicode } else { New-Object Text.UTF8Encoding $false })) }
-    Push-Location $obj
+    foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$obj\v\$f", $files[$f], $(if ($f -like '*.rsp') { [Text.Encoding]::Unicode } else { New-Object Text.UTF8Encoding $false })) }
+    Push-Location "$obj\v"
     try { & cmd.exe /c '.\build.cmd'; if ($LASTEXITCODE) { throw 'The build failed.' } } finally { Pop-Location }
-    $cl = (Get-Item (Get-Content "$obj\cl.txt" -Encoding UTF8 -TotalCount 1)).VersionInfo
-    $used, $sdk = (Get-Content "$obj\tools.txt").Trim().TrimEnd('\') -split ' '
+    $cl = (Get-Item (Get-Content "$obj\v\cl.txt" -Encoding UTF8 -TotalCount 1)).VersionInfo
+    $used, $sdk = (Get-Content "$obj\v\tools.txt").Trim().TrimEnd('\') -split ' '
 }
 finally { Remove-Item $obj -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host "Compiler $($cl.FileVersionRaw), C++ tools $used, Windows SDK $sdk"

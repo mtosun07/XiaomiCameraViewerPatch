@@ -4,6 +4,7 @@
 #include "net.h"
 #include "update_info.h"
 #include "version.h"
+#include <QSet>
 #include <windows.h>
 
 /* In settings.ini, [update]: "check", "asked", "last" (the last attempt), "date" (of the newest information until now)
@@ -51,18 +52,34 @@ public:
     bool begin(const UpdateEntry &entry, const QString &folder = QString());     /* empty: the folder for downloads. false: there is one already */
     void cancel();
 
+    const QString &viewer() const { return m_viewer; }
+    const QString &patch() const { return m_patch; }
+    const QString &releases() const { return m_source.releases; }
+
+    /* If the signed hash of the user agreement differs from the one in the module, it is read on the same queue (64 KB)
+     * and compared with the hash. Until it is verified, the agreement cannot be accepted. */
+    enum TermsState { TermsLocal, TermsNeeded, TermsLoading, TermsReady, TermsFailed };
+    struct Terms {
+        TermsState state = TermsLocal;
+        QString text;                                           /* plain UTF-8 text when Local or Ready */
+    };
+    Terms terms(const UpdateEntry &entry, const QString &language, const QByteArray &embedded) const;
+    bool loadTerms(const UpdateEntry &entry, const QString &language, const QByteArray &embedded);
+
     int version() const { return m_version; }                   /* changes with everything that can be seen above */
     void stop();                                                /* nothing goes out or is written afterwards */
 
     static BOOL (WINAPI *writeFile)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
 
 private:
-    enum Doing { Nothing, Checks, Loads };
+    enum Doing { Nothing, Checks, Loads, TermsLoad };
     bool asked() const;
     void look(const QDateTime &now, bool automatic, bool again);
     void checked(const Net::Answer &a, const QDateTime &now, bool again);
     void load();
     void loaded(const Net::Answer &a);
+    void startTerms();
+    void termsLoaded(const Net::Answer &a, const QByteArray &expected);
     void end(Save state, const QString &file = QString());
 
     const UpdateSource m_source;
@@ -75,6 +92,11 @@ private:
     UpdateInfo m_info;
     Download m_download;
     QString m_folder;
+    QMap<QByteArray, QString> m_termsCache;                     /* by SHA-256 */
+    QSet<QByteArray> m_termsFailed;
+    QString m_termsWantAddress;
+    QByteArray m_termsWantHash, m_termsActiveHash;
+    bool m_termsPending = false;
     int m_version = 0;
 };
 #endif

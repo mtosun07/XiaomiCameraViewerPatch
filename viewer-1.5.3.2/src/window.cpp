@@ -6,6 +6,8 @@
 #include "settings_window.h"
 #include "text.h"
 #include "titlebar.h"
+#include "updates.h"
+#include "update_window.h"
 #include "view.h"
 #include <QAction>
 #include <QActionGroup>
@@ -28,6 +30,8 @@ static Connector *g_connector;
 static bool g_layouts;                                          /* the main window is known, with its rooms */
 static AllCameras *g_all;
 static CameraSettings *g_settings;
+static Updates *g_updates;
+static UpdateBar *g_update_bar;
 
 /* ---- the app's own windows ---- */
 
@@ -47,9 +51,13 @@ protected:
             else if (menu->objectName() == QLatin1String("QMenuLanguage")) extendLanguages(menu);
         }
         else if (e->type() == QEvent::Show && o->objectName() == QLatin1String("page_mode_cbx_")) {
-            if (g_layouts) g_all->addButton(static_cast<QWidget *>(o));
-            addButton(static_cast<QWidget *>(o));
-            frame_watch(static_cast<QWidget *>(o)->window());
+            QWidget *views = static_cast<QWidget *>(o);
+            if (g_layouts) g_all->addButton(views);
+            addButton(views);
+            g_update_bar->attach(views);
+            g_updates->shown(QDateTime::currentDateTimeUtc());
+            g_update_bar->sync(m_update_window);
+            frame_watch(views->window());
         }
         else if (e->type() == QEvent::LanguageChange && o == m_button) { m_button->setText(T("SD card recordings")); showTrouble(); }
         /* Sent whenever the app shows or hides a widget, also in a cell that is not on the page. */
@@ -68,6 +76,18 @@ public:
         if (!m_settings_window) m_settings_window = settings_window(g_library, g_settings);
         bring(m_settings_window);
     }
+
+    void openUpdates(bool fromButton)
+    {
+        g_update_bar->hideFirstNotice();
+        if (!m_update_window) m_update_window = update_window(g_updates);
+        bring(m_update_window);
+        if (fromButton && g_updates->available() && !g_updates->informed() && g_updates->often() != Updates::Off && !g_updates->noticeNeeded()) {
+            g_updates->checkNow(QDateTime::currentDateTimeUtc());
+        }
+    }
+
+    void syncUpdates() { g_update_bar->sync(m_update_window); }
 
     /* What was changed in the cameras while the window is closed, for example when one is online again. */
     void showSettingsNews()
@@ -140,16 +160,19 @@ private:
             m_settings = new QAction(menu);
             const bool settings = bool(g_all->openSettings);
             m_settings->setVisible(settings);
+            m_updates = new QAction(menu);
             const QString next = QCoreApplication::translate("FaceMenu", "QMenuManageDevices");
             QAction *before = nullptr;
             for (QAction *a : menu->actions()) if (a->text() == next) before = a;
             if (!before) menu->addSeparator();
             menu->insertAction(before, m_downloads);            /* without the entry below, at the end */
-            menu->insertSeparator(before)->setVisible(before || settings || g_layouts);
+            menu->insertSeparator(before);
             menu->insertAction(before, m_settings);
-            menu->insertSeparator(before)->setVisible(settings && (before || g_layouts));
+            menu->insertSeparator(before)->setVisible(settings);
             menu->insertAction(before, m_layouts);
-            if (before) menu->insertSeparator(before)->setVisible(g_layouts);
+            menu->insertSeparator(before)->setVisible(g_layouts);
+            menu->insertAction(before, m_updates);
+            if (before) menu->insertSeparator(before);
             connect(m_settings.data(), &QAction::triggered, this, [this] {
                 if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
                 openSettings();
@@ -157,6 +180,10 @@ private:
             connect(m_layouts.data(), &QAction::triggered, this, [this] {
                 if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
                 QTimer::singleShot(0, this, [] { view_menu(QCursor::pos()); });
+            });
+            connect(m_updates.data(), &QAction::triggered, this, [this] {
+                if (m_main) QCoreApplication::postEvent(m_main, new QEvent(QEvent::Leave));
+                openUpdates(false);
             });
             connect(m_downloads.data(), &QAction::triggered, this, [this] {
                 /* The app closes the rest of its menu after the pointer has left it. */
@@ -167,6 +194,7 @@ private:
         m_downloads->setText(T("SD card recordings"));
         m_settings->setText(T("Camera settings"));
         m_layouts->setText(T("Camera layouts"));
+        m_updates->setText(T("Updates"));
         showLanguage();
         if (menu->isVisible()) menu->resize(menu->sizeHint());
     }
@@ -222,8 +250,8 @@ private:
     }
 
     QPointer<QMenu> m_main;
-    QPointer<QAction> m_downloads, m_settings, m_layouts, m_turkish, m_english;
-    QPointer<QWidget> m_window, m_settings_window;
+    QPointer<QAction> m_downloads, m_settings, m_layouts, m_updates, m_turkish, m_english;
+    QPointer<QWidget> m_window, m_settings_window, m_update_window;
     QPointer<QToolButton> m_button;
 };
 
@@ -245,14 +273,16 @@ static void start()
     g_layouts = view_start();
     g_all = new AllCameras(g_connector, qApp);
     g_settings = new CameraSettings(text_file(g_module, L"MODELS"), nullptr, text_file(g_module, L"UNTESTED"));     /* never deleted: a request can still be on its way */
+    g_updates = new Updates(UpdateSource::from(text_file(g_module, L"UPDATE")), nullptr);
     Hook *hook = new Hook(qApp);
+    g_update_bar = new UpdateBar(g_updates, [hook](bool fromButton) { hook->openUpdates(fromButton); }, qApp);
     qApp->installEventFilter(hook);
     if (g_settings->available()) g_all->openSettings = [hook] { hook->openSettings(); };
     QTimer *t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->autoStep(QDateTime::currentDateTime()); });
     t->start(10000);
     t = new QTimer(qApp);
-    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); hook->showSettingsNews(); });
+    QObject::connect(t, &QTimer::timeout, qApp, [hook] { const QDateTime now = QDateTime::currentDateTime(); g_connector->step(now); g_library->joinStep(now); g_library->importStep(); keepAwake(); hook->showTrouble(); g_all->showRecording(); hook->showSettingsNews(); g_updates->step(now.toUTC()); hook->syncUpdates(); });
     t->start(2000);
     t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_settings->step(); });
@@ -262,7 +292,7 @@ static void start()
     t = new QTimer(qApp);
     QObject::connect(t, &QTimer::timeout, qApp, [] { g_library->storeQueue(); });
     t->start(60000);
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { g_library->stopImport(); g_library->stopJoin(); g_library->refreshJobs(); g_library->storeQueue(); Library::clearPreviews(); g_settings->stop(); });
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { g_library->stopImport(); g_library->stopJoin(); g_library->refreshJobs(); g_library->storeQueue(); Library::clearPreviews(); g_settings->stop(); g_updates->stop(); });
 }
 
 void window_register(HINSTANCE self)

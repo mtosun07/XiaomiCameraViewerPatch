@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QScreen>
+#include <QToolButton>
 #include <windows.h>
 
 /* The app maximizes on the screen that has the top left corner of the window, although most of the window can be on
@@ -44,10 +45,11 @@ void titlebar_resize_live(QWidget *window)
     if (set) for (QObject *o : window->children()) if (o->inherits("FramelessHelper")) set(o, false);
 }
 
-/* The app gives the name of the account a fixed width, so in a narrow window the buttons would be drawn over it. */
+/* The app gives the name of the account a fixed width, so in a narrow window the buttons would be drawn over it.
+ * If the update button is there and there is still not enough room after hiding the name, it shrinks to its arrow. */
 class NameFit : public QObject {
 public:
-    NameFit(QWidget *area, QLabel *name) : QObject(name), m_area(area), m_name(name), m_width(name->minimumWidth()) { area->installEventFilter(this); fit(); }
+    NameFit(QWidget *area, QLabel *name) : QObject(area), m_area(area), m_name(name), m_width(name ? name->minimumWidth() : 0) { area->installEventFilter(this); fit(); }
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override
@@ -59,23 +61,49 @@ protected:
 private:
     void fit()
     {
-        const int others = m_area->layout()->minimumSize().width() - m_name->minimumWidth(), room = m_area->width() - others;
-        const int width = room < 24 ? 0 : qMin(room, m_width);  /* less than that shows no letter */
-        if (width == m_name->minimumWidth()) return;
-        m_name->setFixedWidth(width);
-        const QString full = m_name->toolTip();                 /* the app has the whole name there */
-        if (!full.isEmpty()) m_name->setText(m_name->fontMetrics().elidedText(full, Qt::ElideRight, width));
+        if (m_fitting || !m_area || !m_area->layout()) return;
+        m_fitting = true;
+        QToolButton *upd = m_area->findChild<QToolButton *>("update_button", Qt::FindDirectChildrenOnly);
+        const QString fullUpd = upd ? upd->property("full_text").toString() : QString();
+        const QString shortUpd = upd ? upd->property("short_text").toString() : QString();
+        if (upd && !fullUpd.isEmpty() && upd->text() != fullUpd) {
+            upd->setText(fullUpd);
+            m_area->layout()->invalidate();
+        }
+        const int nameMin = m_name ? m_name->minimumWidth() : 0;
+        const int others = m_area->layout()->minimumSize().width() - nameMin;
+        const int room = m_area->width() - others;
+        if (m_name) {
+            const int width = room < 24 ? 0 : qMin(room, m_width);  /* less than that shows no letter */
+            if (width != m_name->minimumWidth()) {
+                m_name->setFixedWidth(width);
+                const QString full = m_name->toolTip();             /* the app has the whole name there */
+                if (!full.isEmpty()) m_name->setText(m_name->fontMetrics().elidedText(full, Qt::ElideRight, width));
+            }
+        }
+        if (upd && !shortUpd.isEmpty() && room < 0) {
+            upd->setText(shortUpd);
+            m_area->layout()->invalidate();
+            m_area->layout()->activate();
+        } else {
+            m_area->layout()->activate();
+        }
+        m_fitting = false;
     }
-    QWidget *m_area;
-    QLabel *m_name;
+    QPointer<QWidget> m_area;
+    QPointer<QLabel> m_name;
     int m_width;
+    bool m_fitting = false;
 };
 
 void titlebar_fit(QWidget *views)
 {
-    QWidget *area = views->parentWidget();
-    QLabel *name = area && area->layout() ? area->findChild<QLabel *>("user_name_", Qt::FindDirectChildrenOnly) : nullptr;
-    if (name && area->layout()->indexOf(name) >= 0) new NameFit(area, name);
+    QWidget *area = views ? views->parentWidget() : nullptr;
+    if (!area || !area->layout() || area->property("_titlebar_fit").toBool()) return;
+    QLabel *name = area->findChild<QLabel *>("user_name_", Qt::FindDirectChildrenOnly);
+    if (name && area->layout()->indexOf(name) < 0) name = nullptr;
+    area->setProperty("_titlebar_fit", true);
+    new NameFit(area, name);
 }
 
 bool titlebar_event(QObject *o, QEvent *e)

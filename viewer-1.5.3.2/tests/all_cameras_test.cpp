@@ -167,11 +167,11 @@ int main(int argc, char **argv)
     /* the window with the settings, from here and from the user menu, where every entry of the module has a separator */
     CHECK(!top("camera_settings")); choose(button, 4); QWidget *panel = top("camera_settings"); CHECK(panel && panel->isVisible() && panel->windowTitle() == settings_tr && panel->findChild<QListWidget *>("cameras")->count() == 3 && c[0]->plays == 0 && said().isEmpty()); if (!panel) return 1; panel->hide();
     {
-        const QString files = "files", devices = QCoreApplication::translate("FaceMenu", "QMenuManageDevices"), recordings_tr = QString::fromUtf8("SD kart kay\xC4\xB1tlar\xC4\xB1"), layouts_tr = QString::fromUtf8("Kamera d\xC3\xBCzenleri");
+        const QString files = "files", devices = QCoreApplication::translate("FaceMenu", "QMenuManageDevices"), recordings_tr = QString::fromUtf8("SD kart kay\xC4\xB1tlar\xC4\xB1"), layouts_tr = QString::fromUtf8("Kamera d\xC3\xBCzenleri"), updates_tr = QString::fromUtf8("G\xC3\xBCncellemeler");
         QMenu m; m.setObjectName("QMenuMain"); m.addAction(files); m.addSeparator(); m.addAction(devices); m.show(); m.hide(); m.show();
-        CHECK(lines(&m) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr, "-", devices }));
+        CHECK(lines(&m) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr, "-", updates_tr, "-", devices }));
         for (QAction *a : m.actions()) if (a->text() == settings_tr) a->trigger(); CHECK(panel->isVisible() && top("camera_settings") == panel); panel->hide(); m.hide();
-        QMenu other; other.setObjectName("QMenuMain"); other.addAction(files); other.show(); CHECK(lines(&other) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr })); other.hide();
+        QMenu other; other.setObjectName("QMenuMain"); other.addAction(files); other.show(); CHECK(lines(&other) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr, "-", updates_tr })); other.hide();
     }
 
     /* only the cameras of the selected room, also when they are on another page or not shown */

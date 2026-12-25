@@ -3,6 +3,7 @@
 
 # Signed: every byte counts
 updates.txt -text
+viewer-*/TERMS*.md text eol=lf
 
 # In the release package: the same bytes on every computer
 LICENSE text eol=crlf

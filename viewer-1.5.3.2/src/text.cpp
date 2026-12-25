@@ -12,6 +12,7 @@ typedef QHash<QByteArray, QString> Table;
 
 static Table g_window_tr, g_window_zh, g_app_tr;   /* key of g_app_tr: context, zero byte, source text */
 static bool g_turkish, g_busy;
+static HINSTANCE g_module;
 
 static QByteArray app_key(const QByteArray &context, const QByteArray &source) { return context + '\0' + source; }
 
@@ -28,12 +29,19 @@ public:
 };
 static AppTranslator *g_translator;
 
-QJsonObject text_file(HINSTANCE module, const wchar_t *name)
+QByteArray text_data(HINSTANCE module, const wchar_t *name)
 {
     HRSRC r = FindResourceW(module, name, MAKEINTRESOURCEW(10));    /* RT_RCDATA */
-    if (!r) return QJsonObject();
+    if (!r) return QByteArray();
     const char *p = static_cast<const char *>(LockResource(LoadResource(module, r)));
-    return QJsonDocument::fromJson(QByteArray(p, int(SizeofResource(module, r)))).object();
+    return p ? QByteArray(p, int(SizeofResource(module, r))) : QByteArray();
+}
+
+QByteArray text_resource(const wchar_t *name) { return text_data(g_module ? g_module : GetModuleHandleW(nullptr), name); }
+
+QJsonObject text_file(HINSTANCE module, const wchar_t *name)
+{
+    return QJsonDocument::fromJson(text_data(module, name)).object();
 }
 
 static void add_window(Table &to, const QJsonObject &from)
@@ -51,6 +59,7 @@ static void install()
 
 void text_init(HINSTANCE module)
 {
+    g_module = module;
     const QJsonObject tr = text_file(module, L"TR"), app = tr.value("app").toObject();
     add_window(g_window_tr, tr.value("window").toObject());
     add_window(g_window_zh, text_file(module, L"ZH").value("window").toObject());
@@ -66,6 +75,13 @@ void text_init(HINSTANCE module)
 
 bool text_turkish() { return g_turkish; }
 
+QString text_language()
+{
+    if (g_turkish) return QStringLiteral("tr");
+    /* The app has two languages; one of its own texts tells which one is on. */
+    return QCoreApplication::translate("MMessageBox", "Cancel") == QLatin1String("Cancel") ? QStringLiteral("en") : QStringLiteral("zh");
+}
+
 void text_set_turkish(bool on)
 {
     if (on == g_turkish) return;
@@ -80,7 +96,6 @@ void text_app_language_changed() { if (!g_busy && g_turkish) install(); }
 QString T(const char *english)
 {
     if (!g_turkish) {
-        /* The app has two languages; one of its own texts tells which one is on. */
         if (QCoreApplication::translate("MMessageBox", "Cancel") == QLatin1String("Cancel")) return QString::fromUtf8(english);
         return g_window_zh.value(english, QString::fromUtf8(english));
     }

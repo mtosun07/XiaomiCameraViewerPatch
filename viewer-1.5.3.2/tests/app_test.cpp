@@ -235,8 +235,8 @@ int main(int argc, char **argv)
     QMenu other; other.addAction("x"); other.popup(QPoint(0, 0)); CHECK(other.actions().size() == 1); other.hide();
     FaceMenu face(&texts); QMenu *menu = face.main, *languages = face.languages;
     face.show(); menu->move(0, 0); menu->show(); menu->hide(); menu->show();
-    const QStringList files = { QString::fromUtf8("Dosyalar\xC4\xB1 y\xC3\xB6net"), "-", entry_tr, "-", QString::fromUtf8("Cihazlar\xC4\xB1 y\xC3\xB6net"), "-", about };
-    CHECK(entries(menu).mid(3) == files && entries(menu).size() == 10);
+    const QStringList files = { QString::fromUtf8("Dosyalar\xC4\xB1 y\xC3\xB6net"), "-", entry_tr, "-", QString::fromUtf8("G\xC3\xBCncellemeler"), "-", QString::fromUtf8("Cihazlar\xC4\xB1 y\xC3\xB6net"), "-", about };
+    CHECK(entries(menu).mid(3) == files && entries(menu).size() == 12);
     CHECK(menu->sizeHint() == menu->size() && menu->rect().contains(menu->actionGeometry(menu->actions().last())));
     CHECK(face.label->text() == tr + " >" && face.title->text() == "Dil");
     menu->grab().save(dir + "/menu-tr.png");

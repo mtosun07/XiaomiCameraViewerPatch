@@ -69,6 +69,9 @@ jobs:
           $files = [ordered]@{
             'INSTALL.txt'                  = "$env:FOLDER/INSTALL.txt"
             'LICENSE'                      = 'LICENSE'
+            'TERMS.md'                     = "$env:FOLDER/TERMS.md"
+            'TERMS.tr.md'                  = "$env:FOLDER/TERMS.tr.md"
+            'TERMS.zh.md'                  = "$env:FOLDER/TERMS.zh.md"
             'scripts/Build-Patch.ps1'      = "$env:FOLDER/scripts/Build-Patch.ps1"
             'scripts/Install-Patch.ps1'    = "$env:FOLDER/scripts/Install-Patch.ps1"
             'scripts/Restore-Original.ps1' = "$env:FOLDER/scripts/Restore-Original.ps1"
