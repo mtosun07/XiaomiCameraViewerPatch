@@ -33,7 +33,7 @@ function Copy-Checked([string]$from, [string]$to, [string]$sha) {
     } finally { if ((Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath $part)) { Remove-Item -LiteralPath $part -Force } }
 }
 
-if (Get-Process -Name 'Xiaomi Camera Viewer' -ErrorAction SilentlyContinue) { throw 'Close Xiaomi Camera Viewer first.' }
+if (Get-Process -Name 'Xiaomi Camera Viewer' -ErrorAction SilentlyContinue) { throw 'Close Xiaomi Camera Viewer first. If its window is closed already, end "Xiaomi Camera Viewer" in the Task Manager.' }
 $cur = if (Test-Path -LiteralPath $exe) { Get-Sha $exe }     # a virus scanner may have taken it away
 if (-not $cur -or $patched -contains $cur) {
     if (-not (Test-Path -LiteralPath $bak)) { throw 'Backup not found. Reinstall the app from its official source instead.' }

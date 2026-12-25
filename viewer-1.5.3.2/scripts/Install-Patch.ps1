@@ -48,7 +48,7 @@ function Copy-Checked([string]$from, [string]$to, [string]$sha) {
     } finally { if ((Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath $part)) { Remove-Item -LiteralPath $part -Force } }
 }
 
-if (Get-Process -Name 'Xiaomi Camera Viewer' -ErrorAction SilentlyContinue) { throw 'Close Xiaomi Camera Viewer first.' }
+if (Get-Process -Name 'Xiaomi Camera Viewer' -ErrorAction SilentlyContinue) { throw 'Close Xiaomi Camera Viewer first. If its window is closed already, end "Xiaomi Camera Viewer" in the Task Manager.' }
 foreach ($f in $new, $prof) { if (-not (Test-Path -LiteralPath $f)) { throw "Missing '$f'. Run Build-Patch.ps1 first." } }
 if (-not (Test-Path -LiteralPath $mod)) { throw "Missing '$mod'. Download it from the release page, or build it with Build-Addon.ps1." }
 if (-not (Test-Dll32 $mod)) { throw 'libmiss.rec in .\dist is damaged or not the add-on module. Nothing changed.' }
