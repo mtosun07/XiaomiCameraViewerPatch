@@ -157,13 +157,13 @@ try {
         [IO.File]::WriteAllText("$scripts\Build-Patch.ps1", "`$expected = '$('C' * 64)'`n`$patched  = '$hash'   # patched`n"); [IO.File]::WriteAllText("$scripts\camera-profiles.json", $list); [IO.File]::WriteAllText("$scripts\Install-Patch.ps1", "try {`n    $copy`n}`n# $patch")
         & git -C $repo add viewer-1.0.0.0/scripts; & git -C $repo -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath= commit -q -m $patch; & git -C $repo tag "viewer-1.0.0.0-v$patch"
     }
-    function New-Package([string]$patch) {
+    function Write-Package([string]$patch) {
         $n = [int[]]$patch.Split('.'); $m = [byte[]]([byte[]](1..40) + [byte[]](0xBD, 0x04, 0xEF, 0xFE, 0, 0, 1, 0) + [BitConverter]::GetBytes([uint32]($n[0] * 65536 + $n[1])) + [BitConverter]::GetBytes([uint32]($n[2] * 65536))); [IO.File]::WriteAllBytes("$dir\$patch.rec", $m)
         $z = [IO.Compression.ZipFile]::Open("$dir\$patch.zip", 'Create'); foreach ($e in 'dist/libmiss.rec', 'TERMS.md', 'TERMS.tr.md', 'TERMS.zh.md') { $s = $z.CreateEntry($e).Open(); $s.Write($m); $s.Dispose() }; $z.Dispose()
     }
     $write = { param([string]$patch, [hashtable]$more) & $default (@{ Viewer = '1.0.0.0'; Patch = $patch; Package = "$dir\$patch.zip"; Module = "$dir\$patch.rec" } + $more) }
     $direct = { ([IO.File]::ReadAllText("$repo\updates.txt").TrimStart() | ConvertFrom-Json).viewers[0].direct }
-    foreach ($p in '1.4.0', '1.5.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0') { New-Package $p }
+    foreach ($p in '1.4.0', '1.5.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0') { Write-Package $p }
     Add-Release '1.4.0' $exe[0]; Add-Release '1.5.0' $exe[0]; Add-Release '1.10.0' $exe[0]
     [IO.File]::WriteAllText("$repo\updates.txt", "`n$text")
     $e = & $write '1.10.0' @{ From = '1.4.0' }; $d = & $direct
@@ -180,7 +180,7 @@ try {
     Assert-That ((& $write '1.12.0' @{ From = '1.10.0' }) -like '*Patch 1.11.0 installs more*') 'changed in between'
     Add-Release '1.13.0' $exe[1]
     Assert-That ((& $write '1.13.0' @{ From = '1.12.0' }) -like '*Patch 1.13.0 installs more*') 'another EXE'
-    New-Package '1.14.0'; Add-Release '1.14.0' $exe[1] '[]' 'Copy-Checked $mod $rec $modHash; Copy-Checked $x $y $z'
+    Write-Package '1.14.0'; Add-Release '1.14.0' $exe[1] '[]' 'Copy-Checked $mod $rec $modHash; Copy-Checked $x $y $z'
     Assert-That ((& $write '1.14.0' @{ From = '1.13.0' }) -like '*Patch 1.14.0 installs more*') 'one more file'
 } finally { Remove-Item $dir -Recurse -Force }
 Write-Host "$($script:checks) checks, $($script:failed) failed"
