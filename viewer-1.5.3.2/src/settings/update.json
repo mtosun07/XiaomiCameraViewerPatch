@@ -1,4 +1,5 @@
 {
+  "project": "https://github.com/mtosun07/XiaomiCameraViewerPatch",
   "info": "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/main/updates.txt",
   "releases": "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases",
   "tag": "viewer-%1-v%2",

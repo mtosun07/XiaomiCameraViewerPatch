@@ -18,9 +18,11 @@
 #include <QDateTime>
 #include <QDir>
 #include <QEvent>
+#include <QGridLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QPointer>
+#include <QPushButton>
 #include <QTimer>
 #include <QToolButton>
 
@@ -66,6 +68,8 @@ protected:
             g_update_bar->sync(m_update_window);
             frame_watch(views->window());
         }
+        else if (e->type() == QEvent::Show && o->isWidgetType() && o->parent() && o->parent()->inherits("QStackedWidget")) extendAbout(static_cast<QWidget *>(o));
+        else if (e->type() == QEvent::LanguageChange && o == m_about) aboutText();
         else if (e->type() == QEvent::LanguageChange && o == m_button) { titlebar_button(m_button, T("SD card recordings")); showTrouble(); }
         /* Sent whenever the app shows or hides a widget, also in a cell that is not on the page. */
         if ((e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) && o->objectName() == QLatin1String("record_btn_off_")) g_all->showRecording();
@@ -191,9 +195,52 @@ private:
         m_downloads->setText(T("SD card recordings"));
         m_settings->setText(T("Camera settings"));
         m_layouts->setText(T("Camera layouts"));
-        m_updates->setText(T("Updates"));
+        m_updates->setText(T("About the patch and updates"));
         showLanguage();
         if (menu->isVisible()) menu->resize(menu->sizeHint());
+    }
+
+    /* The page "About" in the settings of the app (0x467690) has no names, so it is known by its rows: the logo, the
+     * version, a button, three links, a button, the copyright. Below them it is told that the app is patched. */
+    void extendAbout(QWidget *page)
+    {
+        QGridLayout *rows = qobject_cast<QGridLayout *>(page->layout());
+        if (!rows || page->findChild<QLabel *>("patch_about")) return;
+        const auto at = [rows](int row) { QLayoutItem *i = rows->itemAtPosition(row, 0); return i ? i->widget() : nullptr; };
+        QLabel *logo = qobject_cast<QLabel *>(at(0));
+        const QLabel *version = qobject_cast<QLabel *>(at(4));
+        if (!logo || !logo->pixmap() || at(3) != logo || !version || !version->text().contains('.') || !qobject_cast<QPushButton *>(at(5)) || !qobject_cast<QPushButton *>(at(7))) return;
+        if (!at(6) || at(6)->findChildren<QLabel *>().size() != 3 || !at(8) || at(8)->findChildren<QLabel *>().size() != 1 || at(9)) return;
+        /* The app enlarges a small picture to 160 x 160, puts its links that far apart, and its buttons have tiny texts.
+         * Only the look is changed: the texts, the links and what the buttons do stay those of the app. */
+        const QPixmap own(":/res/xiaomi/imgs/about_logo.png");
+        if (!own.isNull() && own.width() < logo->pixmap()->width()) {
+            logo->setPixmap(own);
+            logo->setAlignment(Qt::AlignCenter);
+            logo->setFixedHeight(own.height());
+        }
+        if (at(6)->layout()) at(6)->layout()->setSpacing(36);
+        for (int row : { 5, 7 }) at(row)->setStyleSheet(at(row)->styleSheet() + "QPushButton{font-size:13px;color:rgb(50,50,50)}");
+        at(8)->findChild<QLabel *>()->setStyleSheet("font-size:12px;color:rgb(127,127,127);");
+
+        m_about = new QLabel(page);
+        m_about->setObjectName("patch_about");
+        m_about->setTextFormat(Qt::RichText);
+        m_about->setAlignment(Qt::AlignCenter);
+        m_about->setWordWrap(true);
+        m_about->setStyleSheet("font-size:13px;color:rgb(50,50,50);");
+        m_about->setOpenExternalLinks(false);
+        /* The settings are a modal window, and no other one can be used before they are closed. */
+        connect(m_about.data(), &QLabel::linkActivated, this, [this] {
+            if (m_about) m_about->window()->close();
+            QTimer::singleShot(0, this, [this] { openUpdates(false); });
+        });
+        aboutText();
+        rows->addWidget(m_about, 9, 0, 1, 12);
+    }
+    void aboutText()
+    {
+        m_about->setText(T("This app is patched (patch %1).").arg(g_updates->patch()).toHtmlEscaped() + " <a style=\"color:rgb(240,123,32)\" href=\"patch\">" + T("About the patch and updates").toHtmlEscaped() + "</a>");
     }
 
     void extendLanguages(QMenu *menu)
@@ -251,6 +298,7 @@ private:
     QPointer<QAction> m_downloads, m_settings, m_layouts, m_updates, m_turkish, m_english;
     QPointer<QWidget> m_window, m_settings_window, m_update_window;
     QPointer<QToolButton> m_button;
+    QPointer<QLabel> m_about;
 };
 
 /* Windows does not go to sleep by itself meanwhile, if the user wants that. The screen may turn off. */

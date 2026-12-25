@@ -1,4 +1,4 @@
-/* The "Updates" window, the first-start notice and the title bar button for new versions. */
+/* The window about the patch and its updates, the first-start notice and the title bar button for new versions. */
 #ifndef UPDATE_WINDOW_H
 #define UPDATE_WINDOW_H
 #include "updates.h"

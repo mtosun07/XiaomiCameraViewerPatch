@@ -251,7 +251,7 @@ The ZIP has the add-on module in its folder `dist`. You can also [build it yours
 
 ## Update
 
-The add-on tells you when there is a new version, also one for a newer version of the app. Click **Update** in the title bar, which is there only then, or choose **Updates** in the user menu.
+The add-on tells you when there is a new version, also one for a newer version of the app. Click **Update** in the title bar, which is there only then, or choose **About the patch and updates** in the menu of your profile picture. The page **About** in the settings of the app also has a link to it. That window is always there. It also shows which patch is installed, its [MIT License](LICENSE), its [User Agreement](viewer-1.5.3.2/TERMS.md) and the address of this page, and looks for a new version when you press **Check now**.
 
 - Before a download you accept the [MIT License](LICENSE) and the [User Agreement](viewer-1.5.3.2/TERMS.md); both open in the window. Nothing is downloaded or installed without you.
 - **Download and install** downloads the new add-on, checks it and puts it in the folder of the app. It runs after you have closed the app and opened it again. This is there if nothing but the add-on is new.

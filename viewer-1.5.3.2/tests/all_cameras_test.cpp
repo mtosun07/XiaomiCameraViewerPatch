@@ -1,5 +1,9 @@
 /* The button for all cameras in the title bar, with the module as it is installed and a main window like the
  * app's. Usage: all_cameras_test <empty folder> */
+#include <QDialog>
+#include <QGridLayout>
+#include <QStackedWidget>
+#include <QVBoxLayout>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -174,11 +178,32 @@ int main(int argc, char **argv)
     /* the window with the settings, from here and from the user menu, where every entry of the module has a separator */
     CHECK(!top("camera_settings")); choose(button, 4); QWidget *panel = top("camera_settings"); CHECK(panel && panel->isVisible() && panel->windowTitle() == settings_tr && panel->findChild<QListWidget *>("cameras")->count() == 3 && c[0]->plays == 0 && said().isEmpty()); if (!panel) return 1; panel->hide();
     {
-        const QString files = "files", devices = QCoreApplication::translate("FaceMenu", "QMenuManageDevices"), recordings_tr = QString::fromUtf8("SD kart kay\xC4\xB1tlar\xC4\xB1"), layouts_tr = QString::fromUtf8("Kamera d\xC3\xBCzenleri"), updates_tr = QString::fromUtf8("G\xC3\xBCncellemeler");
+        const QString files = "files", devices = QCoreApplication::translate("FaceMenu", "QMenuManageDevices"), recordings_tr = QString::fromUtf8("SD kart kay\xC4\xB1tlar\xC4\xB1"), layouts_tr = QString::fromUtf8("Kamera d\xC3\xBCzenleri"), updates_tr = QString::fromUtf8("Yama hakk\xC4\xB1nda ve g\xC3\xBCncellemeler");
         QMenu m; m.setObjectName("QMenuMain"); m.addAction(files); m.addSeparator(); m.addAction(devices); m.show(); m.hide(); m.show();
         CHECK(lines(&m) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr, "-", updates_tr, "-", devices }));
         for (QAction *a : m.actions()) if (a->text() == settings_tr) a->trigger(); CHECK(panel->isVisible() && top("camera_settings") == panel); panel->hide(); m.hide();
         QMenu other; other.setObjectName("QMenuMain"); other.addAction(files); other.show(); CHECK(lines(&other) == QStringList({ files, "-", recordings_tr, "-", settings_tr, "-", layouts_tr, "-", updates_tr })); other.hide();
+    }
+
+    /* the page "About" of the app, with its rows as in the EXE: it tells about the patch, and leads to its window */
+    {
+        struct Settings : QDialog {
+            QStackedWidget *pages = new QStackedWidget; QWidget *first = new QWidget, *page = new QWidget; QGridLayout *rows = new QGridLayout(page); QLabel *version = new QLabel("1.5.3");
+            explicit Settings(int links = 3)
+            {
+                (new QVBoxLayout(this))->addWidget(pages); (new QGridLayout(first))->addWidget(new QLabel("files"), 0, 0); pages->addWidget(first); pages->addWidget(page); resize(600, 420);
+                QLabel *logo = new QLabel; QPixmap p(160, 160); p.fill(Qt::red); logo->setPixmap(p); logo->setFixedSize(160, 160); rows->addWidget(logo, 0, 0, 4, 12, Qt::AlignCenter); rows->addWidget(version, 4, 0, 1, 12, Qt::AlignCenter); QPushButton *u = new QPushButton("Update"); u->setFixedSize(160, 40); u->setStyleSheet("QPushButton{border:1px solid #CCCCCC;border-radius:5px;}QPushButton:hover{color:rgb(240,123,32);}"); rows->addWidget(u, 5, 0, 1, 12, Qt::AlignCenter);
+                QWidget *w = new QWidget; QHBoxLayout *h = new QHBoxLayout(w); h->setSpacing(160); for (int i = 0; i < links; i++) h->addWidget(new QLabel("<a href='x'>link</a>")); rows->addWidget(w, 6, 0, 1, 12, Qt::AlignCenter); rows->addWidget(new QPushButton("Revoke"), 7, 0, 1, 12, Qt::AlignCenter);
+                QWidget *c = new QWidget; (new QHBoxLayout(c))->addWidget(new QLabel("Xiaomi Communications Co., Ltd.")); rows->addWidget(c, 8, 0, 1, 12, Qt::AlignCenter);
+            }
+        };
+        const auto told = [](QWidget *w) { return w->findChildren<QLabel *>("patch_about"); };
+        Settings a; a.setModal(true); a.show(); QCoreApplication::processEvents(); CHECK(told(&a).isEmpty()); a.pages->setCurrentIndex(1); a.pages->setCurrentIndex(0); a.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&a).size() == 1); if (told(&a).isEmpty()) return 1;
+        QLabel *l = told(&a)[0]; CHECK(l->isVisible()); CHECK(l->text().startsWith(QString::fromUtf8("Bu uygulama yamal\xC4\xB1" "d\xC4\xB1r (yama " PATCH_VERSION "). <a")) && l->y() > a.version->y() && l->height() >= l->heightForWidth(l->width())); a.grab().save(dir + "/about.png");
+        { const auto at = [&](int row) { return a.rows->itemAtPosition(row, 0)->widget(); }; CHECK(at(6)->layout()->spacing() == 36 && at(5)->styleSheet().contains(":hover") && at(5)->styleSheet().contains("font-size:13px") && at(7)->styleSheet().contains("font-size:13px") && a.version->text() == "1.5.3" && at(6)->findChildren<QLabel *>()[0]->text() == "<a href='x'>link</a>"); }
+        const auto window_of = [] { return top("update_window"); }; CHECK(!window_of() || !window_of()->isVisible()); emit l->linkActivated("patch"); QCoreApplication::processEvents(); CHECK(!a.isVisible() && window_of() && window_of()->isVisible() && !QApplication::activeModalWidget()); if (window_of()) window_of()->close();
+        /* another page, or this one in another version of the app: nothing is added */
+        Settings b(2); b.show(); b.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&b).isEmpty() && b.rows->itemAtPosition(6, 0)->widget()->layout()->spacing() == 160 && !b.rows->itemAtPosition(7, 0)->widget()->styleSheet().contains("font-size")); Settings c1; c1.version->setText("Files"); c1.show(); c1.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&c1).isEmpty()); Settings d; d.rows->addWidget(new QLabel("more"), 9, 0); d.show(); d.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&d).isEmpty());
     }
 
     /* only the cameras of the selected room, also when they are on another page or not shown */

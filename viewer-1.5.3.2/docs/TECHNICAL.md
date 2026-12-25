@@ -367,7 +367,8 @@ The signature covers every byte after the empty line, and nothing of the text is
 
 | Field | Content |
 |---|---|
-| `info`, `releases` | The address of `updates.txt`, and that of the page of the releases, which is only shown |
+| `info` | The address of `updates.txt` |
+| `project`, `releases` | The page of the project and that of the releases. They are only shown, and not beside a warning that something there may have been changed |
 | `tag`, `package`, `download` | How the address of a package is put together from the two version numbers |
 | `redirects` | The hosts that a package may come from |
 | `terms` | The addresses of the user agreement, by language |
@@ -393,6 +394,7 @@ The module uses WinHTTP, on a thread of its own, for one request at a time. The 
 A patch with the same or a lower number is never offered. For a later version of the app, the one with the highest number is offered.
 
 - **First start:** a note in the main window tells about the check. No request is made by itself before it is answered. **OK**, **Check now**, and closing the window after a choice under **Look for new versions** are answers.
+- **About the patch:** the same window, **About the patch and updates** in the user menu, always has the license and the user agreement of the installed patch and the address of the project. They come from the module, without a request. The page **About** in the settings of the app (`0x467690`) gets a line that leads there. The app shows a picture of 71 x 63 pixels enlarged to 160 x 160 there, so the module shows it in its own size, puts the links closer together and gives the buttons a larger text. The texts, the links and what the buttons do are not changed, and no picture is added. The widgets have no names, so the module compares the rows of the layout, and changes nothing if they are different.
 - **Button and message:** the button **Update** is in the title bar as long as there is a later version. The message below it comes once for each version, for 8 seconds.
 - **User agreement:** `TERMS.md`, `TERMS.tr.md` and `TERMS.zh.md` are in the folder of the version, in the package and in the module. If the signed hash is that of the text in the module, that one is shown. Otherwise the text is read from the tag of the new version while the window is open, and has to have that hash. Before that, the box cannot be ticked. The box is empty each time the window opens, and also after the version, its file or its agreement has changed.
 - **Place:** `Downloads\XiaomiCameraViewerPatch-<version>-viewer-<version>\`, with the ZIP in it. A file that is there with the same content is left as it is. If it has another content, the folder gets a number, such as ` (2)`. The file gets the mark of the internet zone (`Zone.Identifier`).

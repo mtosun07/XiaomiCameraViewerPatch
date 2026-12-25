@@ -529,6 +529,11 @@ static void testWindowFlows(const QString &dir)
     QWidget *w = update_window(&u);
     w->show(); QApplication::setActiveWindow(w); tick();
     asHighAsNeeded(w, "nothing"); const int nothing = w->height();
+    /* What there is to know about the installed patch is always there, before any check, and nothing is requested for it. */
+    const auto about = [&] { return visibleText(w, "about_label").contains("href=\"license\"") && visibleText(w, "about_label").contains("href=\"installed_terms\"") && !visibleText(w, "not_xiaomi").isEmpty(); };
+    const auto dialog = [&](const char *link, const char *name) { QString got; QTimer t; QObject::connect(&t, &QTimer::timeout, [&] { for (QWidget *x : QApplication::topLevelWidgets()) if (x->objectName() == name) { t.stop(); got = x->findChild<QPlainTextEdit *>("document_text")->toPlainText(); x->findChild<QPushButton *>("document_close")->click(); } }); t.start(15); emit label(w, "about_label")->linkActivated(link); QCoreApplication::processEvents(); return got; };
+    CHECK(w->windowTitle() == U("Yama hakk\xC4\xB1nda ve g\xC3\xBCncellemeler") && about() && visibleText(w, "project_page") == U("Proje sayfas\xC4\xB1: https://github.com/mtosun07/XiaomiCameraViewerPatch"));
+    CHECK(dialog("license", "license_dialog").contains("MIT License") && dialog("installed_terms", "terms_dialog") == QString::fromUtf8(localTr).replace("\r\n", "\n")); setLang("en"); tick(); CHECK(dialog("installed_terms", "terms_dialog") == QString::fromUtf8(localEn) && g_asked.isEmpty()); setLang("tr"); tick();
 
     /* Single offer: no radio buttons, notes shown as plain text (literal <b>), checkbox required for download. */
     u.checkNow(g_now);
@@ -595,6 +600,7 @@ static void testWindowFlows(const QString &dir)
     for (const char *l : { "tr", "en", "zh" }) { setLang(l); tick(); w->resize(560, 520); fits(w, QString("two-%1").arg(l)); }
     setLang("tr"); r0->click(); tick();
 
+    CHECK(about());
     /* Remote updated terms: checkbox disabled while loading and on error, enabled only after hash matches. */
     const QByteArray newTr = "Guncel kullanici sozlesmesi v2\n", newEn = "Updated user agreement v2\n", newZh = "\xE6\x9B\xB4\xE6\x96\xB0\xE5\x8D\x8F\xE8\xAE\xAE\n";
     const QByteArray diffTerms = ", \"terms\": {\"en\": \"" + update_sha256(newEn).toHex().toUpper()
@@ -706,6 +712,7 @@ static void testWindowFlows(const QString &dir)
     CHECK(dlErr(Net::NoConnection).contains(rel));
     CHECK(!dlErr(Net::NotSecure).contains(rel) && visibleText(w, "download_error").contains(U("G\xC3\xBCvenli ba\xC4\x9Flant\xC4\xB1")));
     CHECK(!dlErr(Net::None, "bad zip").contains(rel) && visibleText(w, "download_error").contains(U("Elle de indirmeyin")));
+    CHECK(visibleText(w, "project_page").isEmpty() && about());      /* no address beside that */
     /* The address does not come back with the next check while that is still there. */
     u.checkNow(g_now.addSecs(31)); answer(Net::NoConnection); tick();
     CHECK(visibleText(w, "download_error").contains(U("Elle de indirmeyin")) && !visibleText(w, "status").isEmpty() && !visibleText(w, "status").contains(rel));
@@ -727,12 +734,14 @@ static void testWindowFlows(const QString &dir)
     u.checkNow(g_now.addSecs(45)); answer(Net::None, "bad signature\n\n{}"); tick();
     CHECK(!visibleText(w, "status").contains(rel) && visibleText(w, "status").contains(U("Elle de indirmeyin")));
     CHECK(!w->findChild<QWidget *>("offers")->isVisible() && !w->findChild<QWidget *>("ready_box")->isVisible());
+    CHECK(visibleText(w, "project_page").isEmpty() && about());
     for (const char *l : { "tr", "en", "zh" }) { setLang(l); tick(); w->resize(560, 480); fits(w, QString("notverified-%1").arg(l)); }
     setLang("tr");
 
     /* Not listed Viewer version. */
     u.checkNow(g_now.addSecs(46)); answer(Net::None, signedInfo(QByteArray())); tick();
     CHECK(visibleText(w, "status") == U("Uygulaman\xC4\xB1z\xC4\xB1n s\xC3\xBCr\xC3\xBCm\xC3\xBC i\xC3\xA7in bilgi yok"));
+    CHECK(!visibleText(w, "project_page").isEmpty());
 
     /* Deleting window while a modal dialog (license_dialog) is open does not crash (Owned). */
     u.checkNow(g_now.addSecs(47)); answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.2", sameTerms))); tick();

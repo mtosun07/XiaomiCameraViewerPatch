@@ -26,8 +26,8 @@ Install
 
    It shows the SHA-256 hash of the add-on module, libmiss.rec, and waits.
    Compare the hash with the one on the page of the release, or in the window
-   Updates of the app if you downloaded this package there, and type y only if
-   they are the same.
+   "About the patch and updates" of the app if you downloaded this package
+   there, and type y only if they are the same.
 
 5. Start the app as usual. Windows now shows "Unknown publisher" when it asks
    for permission, because the patched app has no valid signature any more.
@@ -37,8 +37,8 @@ If the app is not in C:\Program Files (x86)\Xiaomi\Xiaomi Camera Viewer, add
 
 
 
-If the app does not open after an update from its window Updates
-----------------------------------------------------------------
+If the app does not open after an update that you installed in the app
+----------------------------------------------------------------------
 
 In the folder of the app, delete libmiss.rec and rename libmiss.rec.old to
 libmiss.rec. That is the version from before the update.

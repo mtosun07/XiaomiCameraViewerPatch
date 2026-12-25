@@ -71,6 +71,7 @@ public:
     const QString &viewer() const { return m_viewer; }
     const QString &patch() const { return m_patch; }
     const QString &releases() const { return m_source.releases; }
+    const QString &project() const { return m_source.project; }
 
     /* If the signed hash of the user agreement differs from the one in the module, it is read on the same queue (64 KB)
      * and compared with the hash. Until it is verified, the agreement cannot be accepted. */

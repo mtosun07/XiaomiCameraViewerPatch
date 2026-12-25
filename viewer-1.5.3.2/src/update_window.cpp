@@ -38,7 +38,7 @@ static const char UPDATE_STYLE[] =
     "QScrollArea,QWidget#page{background:#ffffff;border:0}"
     "QLabel#installed,QLabel#offer_title_0,QLabel#saved_title,QLabel#installed_title{font-weight:bold}"
     "QLabel#saved_title,QLabel#installed_title,QLabel#status[kind=\"good\"]{color:#008770}"
-    "QLabel#status[kind=\"quiet\"],QLabel#terms_note[kind=\"quiet\"],QLabel#offer_newer_0,QLabel#offer_newer_1,QLabel#package_size,QLabel#folder_hint,QLabel#last_check,QLabel#privacy_hint{color:#7f7f7f}"
+    "QLabel#status[kind=\"quiet\"],QLabel#terms_note[kind=\"quiet\"],QLabel#offer_newer_0,QLabel#offer_newer_1,QLabel#package_size,QLabel#folder_hint,QLabel#last_check,QLabel#privacy_hint,QLabel#not_xiaomi{color:#7f7f7f}"
     "QLabel#status[kind=\"bad\"],QLabel#terms_note[kind=\"bad\"],QLabel#download_error,QLabel#open_error{color:#c62828}"
     "QCheckBox:disabled,QRadioButton:disabled{color:#7f7f7f}"
     "QComboBox:disabled{color:#7f7f7f;background:#f2f2f2}"
@@ -122,7 +122,7 @@ public:
     QSize minimumSizeHint() const override { return QSize(0, 0); }
 };
 
-/* ---- the "Updates" window ---- */
+/* ---- the window about the patch and its updates ---- */
 
 class UpdatesDialog : public QDialog {
 public:
@@ -304,10 +304,7 @@ public:
         m_area->setWidget(page);
         outer->addWidget(m_area, 1);
 
-        QFrame *sep = new QFrame;
-        sep->setFrameShape(QFrame::HLine);
-        sep->setStyleSheet("QFrame{color:#cccccc}");
-        outer->addWidget(sep);
+        outer->addWidget(makeLine());
 
         QHBoxLayout *bottom = new QHBoxLayout;
         bottom->setSpacing(8);
@@ -332,6 +329,19 @@ public:
 
         m_privacy = makeLabel("privacy_hint");
         outer->addWidget(m_privacy);
+
+        /* Always there, also without a new version. */
+        outer->addWidget(makeLine());
+        m_about = makeLabel("about_label");
+        m_about->setTextFormat(Qt::RichText);
+        m_about->setOpenExternalLinks(false);
+        outer->addWidget(m_about);
+        m_project = makeLabel("project_page");
+        m_project->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        outer->addWidget(m_project);
+        m_notXiaomi = makeLabel("not_xiaomi");
+        outer->addWidget(m_notXiaomi);
+        connect(m_about, &QLabel::linkActivated, this, [this](const QString &link) { onLink(link); });
 
         connect(m_accept, &QCheckBox::toggled, this, [this] { updateDownloadEnabled(); });
         connect(m_acceptLabel, &QLabel::linkActivated, this, [this](const QString &link) { onLink(link); });
@@ -399,6 +409,14 @@ private:
         QLabel *newerHint = nullptr;
     };
 
+    static QFrame *makeLine()
+    {
+        QFrame *l = new QFrame;
+        l->setFrameShape(QFrame::HLine);
+        l->setStyleSheet("QFrame{color:#cccccc}");
+        return l;
+    }
+
     static QLabel *makeLabel(const QString &name)
     {
         QLabel *l = new QLabel;
@@ -449,6 +467,10 @@ private:
             showTextDialog(T("MIT License"), QString::fromUtf8(text_resource(L"LICENSE")), "license_dialog");
             return;
         }
+        if (link == QLatin1String("installed_terms")) {
+            showTextDialog(T("User Agreement"), QString::fromUtf8(embeddedTerms(text_language())), "terms_dialog");
+            return;
+        }
         if (link == QLatin1String("terms")) {
             const UpdateEntry *e = selectedOffer();
             if (!e) return;
@@ -463,6 +485,8 @@ private:
             }
         }
     }
+
+    static QString linkTo(const char *target, const QString &text) { return QString("<a style=\"color:#008770\" href=\"%1\">%2</a>").arg(QLatin1String(target), text.toHtmlEscaped()); }
 
     void showTextDialog(const QString &title, const QString &text, const char *name)
     {
@@ -574,7 +598,7 @@ private:
     {
         m_seenVersion = m_updates->version();
         const QString lang = text_language();
-        setWindowTitle(T("Updates"));
+        setWindowTitle(T("About the patch and updates"));
         m_installed->setText(T("Installed patch: %1 (for Viewer %2)").arg(m_updates->patch(), m_updates->viewer()));
 
         const Updates::Check chk = m_updates->check();
@@ -681,9 +705,7 @@ private:
             } else {
                 m_termsNote->hide();
             }
-            const QString lic = "<a style=\"color:#008770\" href=\"license\">" + T("MIT License").toHtmlEscaped() + "</a>";
-            const QString trm = "<a style=\"color:#008770\" href=\"terms\">" + T("User Agreement").toHtmlEscaped() + "</a>";
-            m_acceptLabel->setText(T("I accept the %1 and the %2").toHtmlEscaped().arg(lic, trm));
+            m_acceptLabel->setText(T("I accept the %1 and the %2").toHtmlEscaped().arg(linkTo("license", T("MIT License")), linkTo("terms", T("User Agreement"))));
             m_download->setText(direct ? T("Download and install") : T("Download the update"));
             m_onlyDownload->setText(T("Only download"));
             m_onlyDownload->setVisible(direct);
@@ -725,14 +747,20 @@ private:
         m_lastCheck->setVisible(!meta.isEmpty());
         if (!meta.isEmpty()) m_lastCheck->setText(meta.join(QString::fromUtf8(" \xC2\xB7 ")));
         m_privacy->setText(T("Checking connects to GitHub; your IP address is visible there."));
+
+        m_about->setText(T("For the installed patch: %1 and %2").toHtmlEscaped().arg(linkTo("license", T("MIT License")), linkTo("installed_terms", T("User Agreement"))));
+        /* Not beside a warning that something there may have been changed. */
+        m_project->setVisible(chk != Updates::NotVerified && dl.state != Updates::SaveNotExpected);
+        m_project->setText(T("Project page: %1").arg(m_updates->project()));
+        m_notXiaomi->setText(T("This patch is not made or supported by Xiaomi."));
         fitHeight();
     }
 
-    static const int MOST_HEIGHT = 480;                         /* longer texts are scrolled */
+    static const int MOST_HEIGHT = 560;                         /* longer texts are scrolled */
 
     Updates *m_updates;
     QLabel *m_installed, *m_status, *m_termsNote, *m_acceptLabel, *m_size, *m_folderHint, *m_downloadError;
-    QLabel *m_savedTitle, *m_savedPath, *m_openError, *m_savedHash, *m_savedStep, *m_installedTitle, *m_installedStep, *m_installedHelp, *m_oftenLabel, *m_lastCheck, *m_privacy;
+    QLabel *m_savedTitle, *m_savedPath, *m_openError, *m_savedHash, *m_savedStep, *m_installedTitle, *m_installedStep, *m_installedHelp, *m_oftenLabel, *m_lastCheck, *m_privacy, *m_about, *m_project, *m_notXiaomi;
     PageArea *m_area;
     QWidget *m_offersBox, *m_readyBox, *m_loadingBox, *m_savedBox, *m_installedBox;
     QButtonGroup *m_group;
@@ -843,7 +871,7 @@ void UpdateBar::updateButtonText()
     m_button->setProperty("full_text", full);
     m_button->setProperty("short_text", arrow);
     m_button->setText(full);
-    m_button->setToolTip(T("Updates"));
+    m_button->setToolTip(T("About the patch and updates"));
     if (m_views && m_views->parentWidget()) QCoreApplication::postEvent(m_views->parentWidget(), new QEvent(QEvent::LayoutRequest));
 }
 

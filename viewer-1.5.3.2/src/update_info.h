@@ -36,7 +36,7 @@ struct UpdateInfo {
 /* From settings\update.json in the module. None of it can be changed in settings.ini. */
 struct UpdateSource {
     struct Key { int number; QByteArray point; };               /* X and Y, 64 bytes */
-    QString info, releases;                                     /* addresses of updates.txt and of the page for the user */
+    QString project, info, releases;                            /* addresses of the page of the project, of updates.txt and of the page with the releases; the first and the last are only shown */
     QStringList redirects;                                      /* hosts that the package may come from */
     QVector<Key> keys;
     bool valid = false;

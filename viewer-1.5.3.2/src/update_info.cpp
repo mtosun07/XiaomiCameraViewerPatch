@@ -55,6 +55,7 @@ static QByteArray base64(const QByteArray &text, int size)
 UpdateSource UpdateSource::from(const QJsonObject &file)
 {
     UpdateSource s;
+    s.project = file["project"].toString();
     s.info = file["info"].toString();
     s.releases = file["releases"].toString();
     s.m_tag = file["tag"].toString();
@@ -68,7 +69,7 @@ UpdateSource UpdateSource::from(const QJsonObject &file)
         const Key key = { k["number"].toInt(), base64(k["public"].toString().toLatin1(), POINT_SIZE) };
         if (k["algorithm"].toString() == QLatin1String(ALGORITHM) && key.number > 0 && !key.point.isEmpty()) s.keys << key;
     }
-    s.valid = !s.keys.isEmpty() && !s.info.isEmpty() && !s.releases.isEmpty() && !s.redirects.isEmpty();
+    s.valid = !s.keys.isEmpty() && !s.project.isEmpty() && !s.info.isEmpty() && !s.releases.isEmpty() && !s.redirects.isEmpty();
     for (const QString &p : { s.m_tag, s.m_package, s.m_download }) s.valid &= p.contains("%1") && p.contains("%2");
     for (const QString &t : s.m_terms) s.valid &= t.contains("%1") && t.contains("%2");
     return s;
