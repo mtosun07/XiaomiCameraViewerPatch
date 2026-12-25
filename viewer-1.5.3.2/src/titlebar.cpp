@@ -91,10 +91,35 @@ void titlebar_fit(QWidget *views)
     new NameFit(area, name);
 }
 
+/* When the pointer enters the picture of the account, the app opens its menu, and when it leaves, the app brings its
+ * window to the front. While another window is in use, that one would be gone behind the main window only because the
+ * pointer came along there. So the picture does not notice it then, until it is clicked. */
+static bool passing(QObject *o, QEvent *e)
+{
+    static QPointer<QObject> passed;
+    static bool clicked;
+    if (!o->inherits("MLabel")) return false;                   /* no other one of the app reacts to the pointer */
+    const bool was = passed == o;
+    if (e->type() == QEvent::Enter && !clicked) {
+        passed = static_cast<QWidget *>(o)->window()->isActiveWindow() ? nullptr : o;
+        return passed;
+    }
+    if (e->type() != QEvent::Leave && e->type() != QEvent::MouseButtonPress) return false;
+    passed.clear();
+    if (!was || e->type() == QEvent::Leave) return was;
+    const QMouseEvent *m = static_cast<QMouseEvent *>(e);
+    QEnterEvent enter(m->localPos(), m->windowPos(), m->screenPos());
+    clicked = true;
+    QCoreApplication::sendEvent(o, &enter);
+    clicked = false;
+    return false;
+}
+
 bool titlebar_event(QObject *o, QEvent *e)
 {
     static QPointer<QObject> pressed;                           /* a maximized window's bar */
     static QPoint from;
+    if ((e->type() == QEvent::Enter || e->type() == QEvent::Leave || e->type() == QEvent::MouseButtonPress) && passing(o, e)) return true;
     if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseButtonDblClick && e->type() != QEvent::MouseMove && e->type() != QEvent::MouseButtonRelease) return false;
     if (!o->isWidgetType()) return false;
     const QMouseEvent *m = static_cast<QMouseEvent *>(e);

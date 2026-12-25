@@ -336,6 +336,8 @@ The size and the place of the window are kept in `settings.ini` (`window/place`,
 
 The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), and the window can be as narrow as 660. With the buttons of the module beside it, the name would be drawn below them. So the module makes the name narrower when there is not enough room, and gives it its width back later. If that is not enough, the button **Update** shows only its arrow.
 
+The picture of the account is an `MLabel`. When the pointer enters it, the app opens the user menu (`0x45C970`). When the pointer leaves it, the app closes the menu after 200 ms and calls `activateWindow` for the main window (`0x45CB30`). So a pointer that only came along there put the windows of the module behind the main window. While the main window is not the active one, the module keeps both events from the picture. A click on it opens the menu.
+
 ### Trouble mark
 
 Every two seconds the module checks whether downloads need the user, and marks the button **SD card recordings** in the title bar. The tooltip has a line for each reason.

@@ -1,4 +1,4 @@
-/* The title bar that the app draws itself: a double click and dragging, as in other windows. */
+/* The title bar that the app draws itself: a double click and dragging, as in other windows, and the picture of the account. */
 #ifndef TITLEBAR_H
 #define TITLEBAR_H
 #include <QEvent>

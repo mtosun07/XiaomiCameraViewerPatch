@@ -179,6 +179,35 @@ struct Bar : QWidget {
     void mouseDoubleClickEvent(QMouseEvent *e) override { if (max->isVisible() || restore->isVisible()) (max->isVisible() ? max : restore)->click(); mousePressEvent(e); }
 };
 
+/* The picture of the account. The app opens its menu when the pointer enters, and brings its window to the front when the pointer leaves. */
+struct MLabel : QLabel {
+    using QLabel::QLabel;
+    int entered = 0, left = 0;
+    void *qt_metacast(const char *n) override { return !strcmp(n, "MLabel") ? this : QLabel::qt_metacast(n); }
+    void enterEvent(QEvent *) override { entered++; }
+    void leaveEvent(QEvent *) override { left++; window()->activateWindow(); }
+};
+
+static void picture()
+{
+    struct F : QObject { bool eventFilter(QObject *o, QEvent *e) override { return titlebar_event(o, e); } } filter; qApp->installEventFilter(&filter);
+    QWidget w; MLabel *face = new MLabel(&w); QLabel *other = new QLabel(&w); w.show(); QDialog own; own.show();
+    const auto enter = [&](QWidget *to) { QEnterEvent e({ 5, 5 }, { 5, 5 }, { 5, 5 }); QCoreApplication::sendEvent(to, &e); };
+    const auto leave = [&](QWidget *to) { QEvent e(QEvent::Leave); QCoreApplication::sendEvent(to, &e); };
+    const auto press = [&](QWidget *to) { QMouseEvent e(QEvent::MouseButtonPress, { 5, 5 }, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(to, &e); };
+    QApplication::setActiveWindow(&w); enter(face); leave(face); press(face); CHECK(face->entered == 1 && face->left == 1);
+    /* another window is in use: the pointer only passes */
+    QApplication::setActiveWindow(&own); enter(face); leave(face); CHECK(face->entered == 1 && face->left == 1 && own.isActiveWindow());
+    /* a click opens the menu, once, and then everything is as in the app */
+    enter(face); QApplication::setActiveWindow(&w); press(face); press(face); CHECK(face->entered == 2); leave(face); CHECK(face->left == 2);
+    /* the menu was open before another window came to the front: the app is told that the pointer has left */
+    enter(face); QApplication::setActiveWindow(&own); leave(face); CHECK(face->entered == 3 && face->left == 3);
+    /* the pointer was there when the window came back */
+    QApplication::setActiveWindow(&own); enter(face); QApplication::setActiveWindow(&w); leave(face); CHECK(face->entered == 3 && face->left == 3); enter(face); leave(face); CHECK(face->entered == 4 && face->left == 4);
+    QApplication::setActiveWindow(&own); struct C : QObject { int n = 0; bool eventFilter(QObject *, QEvent *e) override { n += e->type() == QEvent::Enter; return false; } } count; other->installEventFilter(&count); enter(other); CHECK(count.n == 1);      /* any other label */
+    qApp->removeEventFilter(&filter);
+}
+
 static void titleBar()
 {
     struct F : QObject { bool eventFilter(QObject *o, QEvent *e) override { return titlebar_event(o, e); } } filter; qApp->installEventFilter(&filter);
@@ -372,7 +401,7 @@ int main(int argc, char **argv)
     choose("Same size/2 cameras"); look(); CHECK(pager->isVisible());
     delete u; g = nullptr; look(); CHECK(!pager->isVisible()); mouse(&window, QEvent::MouseButtonPress, QPoint(5, 5)); view_menu(QPoint(0, 0));
     windowGoes();
-    titleBar();
+    picture(); titleBar();
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);
     return fails != 0;
