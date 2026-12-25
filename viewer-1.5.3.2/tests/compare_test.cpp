@@ -594,6 +594,30 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested)
         s["2.11"] = 0; CHECK(c.record(s) == Compare::Next); s["2.11"] = 1; CHECK(c.record(s) == Compare::Done);
         CHECK(c.result().outcome == Compare::Unclear && !c.finalCorrection(true).compared && c.result().toRestore.value("2.11") == QJsonValue(2));
     }
+
+    /* After a swap the other half can be compared, too, and the first one keeps its mark. By hand takes only its own mark away. */
+    {
+        Corrections cols(all);
+        Correction swap; swap.kind = Correction::Swap; swap.with = "2.7"; swap.withCompared = true;
+        CHECK(cols.set(C302N, "2.5", swap));
+        Correction half; half.kind = Correction::Meaning; half.name = "low_light_colour"; half.compared = true;
+        CHECK(cols.set(C302N, "2.5", half));
+        const auto standing = [&](const char *id) { return cols.model(C302N)->property(id)->standing; };
+        CHECK(cols.model(C302N)->property("2.5")->name == "low_light_colour" && standing("2.5") == Setting::Compared);
+        CHECK(cols.model(C302N)->property("2.7")->name == "time_stamp" && standing("2.7") == Setting::Compared);
+        half.name = "time_stamp"; half.compared = false;
+        CHECK(cols.set(C302N, "2.7", half) && standing("2.7") == Setting::Untested && standing("2.5") == Setting::Compared);
+        /* another meaning than that of the swap would leave two settings with one name */
+        half.name = "low_light_colour"; half.inverted = true;
+        CHECK(!cols.set(C302N, "2.5", half) && cols.model(C302N)->property("2.7")->name == "time_stamp" && !cols.model(C302N)->property("2.5")->inverted);
+    }
+    /* A swap that was made with another definition: the user can say that the new one is right. */
+    {
+        settings().setValue(QString("correction/%1/2.5").arg(C302N), "swap 2.7 / untested hdr low_light_colour / by_hand by_hand");
+        Corrections cols(all); CHECK(cols.model(C302N)->property("2.5")->lock == Setting::Outdated);
+        Correction right; right.kind = Correction::Meaning; right.name = "time_stamp"; right.compared = true;
+        CHECK(cols.set(C302N, "2.5", right) && cols.model(C302N)->property("2.5")->lock == Setting::Free && cols.model(C302N)->property("2.5")->standing == Setting::Compared && cols.model(C302N)->property("2.7")->name == "low_light_colour");
+    }
 }
 
 /* ---- 5. Report logic, privacy, preview dialog and clipboard copy ---- */

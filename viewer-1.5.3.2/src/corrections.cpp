@@ -289,6 +289,19 @@ bool Corrections::set(const QString &model, const QString &property, const Corre
         ids << c.with;
         if (qMakePair(b->siid, b->piid) < qMakePair(a->siid, a->piid)) { ids = QStringList{ c.with, property }; c.with = property; std::swap(c.compared, c.withCompared); }
     }
+    /* Of a swap the user can say about each half that it is right. The other one keeps its meaning, which it has from the same line. */
+    const Setting &now = *this->model(model)->property(property);
+    if (c.kind == Correction::Meaning && now.corrected && meaning(c.name, c.choices, c.inverted) == meaning(now)) {
+        const Lines &all = m_models[model].lines;
+        for (Lines::const_iterator l = all.constBegin(); l != all.constEnd(); ++l) {
+            Record r = parsed(l.key(), *l);
+            if (r.c.kind != Correction::Swap || !r.ids.contains(property)) continue;
+            (r.ids[0] == property ? r.c.compared : r.c.withCompared) = c.compared;
+            ids = r.ids;
+            c = r.c;
+            break;
+        }
+    }
     Lines lines = without(m_models[model].lines, ids);
     lines.insert(ids[0], text(*m, ids, c));
     QStringList news;
