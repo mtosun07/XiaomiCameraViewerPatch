@@ -17,7 +17,7 @@ $root = Split-Path $PSScriptRoot
 $QtDir = (Resolve-Path $QtDir).Path
 if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
 $WorkDir = (New-Item -ItemType Directory $WorkDir).FullName
-foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew', 'update') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
+foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew', 'net', 'update') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
 
 & "$PSScriptRoot\check-texts.ps1"
 & "$PSScriptRoot\check-source.ps1"
@@ -57,6 +57,8 @@ Set-Content "$WorkDir\video\a.rsp" "$qt `"$root\src\video.cpp`" `"$root\src\prev
 Set-Content "$WorkDir\renew\c.rsp" "/nologo /c /W4 /O2 /MD /DUNICODE /DT_NO_REPLY=200 /DT_IDLE=150 /DT_RETRY=50 /DT_SPACE=200 /DT_LATE=300 /DT_FILE=10000 /DT_CHECKED=1000 `"$root\src\download.c`""
 Set-Content "$WorkDir\renew\a.rsp" "$qt download.obj `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\text.cpp`" `"$root\src\video.cpp`" `"$root\src\preview.cpp`" `"$root\src\open_file.cpp`" `"$root\src\downloads.cpp`" `"$root\tests\renew_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib"
 & $cmd 'renew' "rc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @c.rsp || exit /b 1`r`ncl @a.rsp || exit /b 1"
+Set-Content "$WorkDir\net\a.rsp" "$qt /DNET_TEST /DNET_STEP_MS=2000 /DNET_DATA_MS=500 `"$root\src\net.cpp`" `"$root\tests\net_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" winhttp.lib ws2_32.lib"
+& $cmd 'net' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\update\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\text.cpp`" `"$root\src\update_info.cpp`" `"$root\tests\update_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" bcrypt.lib"
 & $cmd 'update' "copy /y `"$(Split-Path $root)\updates.txt`" . >nul || exit /b 1`r`nrc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @a.rsp || exit /b 1"
 Set-Content "$WorkDir\app\f.rsp" "/nologo /W3 /O2 /MT /LD `"$root\tests\fake_camera.c`" /Fe:libmiss.dll /link /DEF:`"$root\tests\fake_camera.def`" /IMPLIB:fake.lib"
@@ -82,7 +84,7 @@ $run = {
     if (-not $p.WaitForExit(240000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
     [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
 }
-$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew', 'update'
+$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew', 'net', 'update'
 $results = @($groups | Where-Object { $_ -ne 'core' } | ForEach-Object -Parallel $run)
 $results += @($groups | Where-Object { $_ -eq 'core' } | ForEach-Object -Parallel $run)      # alone: its times are very short
 $results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }
