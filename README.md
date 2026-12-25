@@ -30,7 +30,9 @@ The official app hides these cameras because their models are missing from the c
 > [!WARNING]
 > This is an unofficial modification, **not affiliated with or endorsed by Xiaomi**. You use it at your own risk. Read [Security notes](#security-notes) and [Legal notice](#legal-notice) first.
 
-This repository holds **scripts and the source code of an add-on module**. It contains no Xiaomi software. The scripts build the patched files on your PC from the copy of the app you already have.
+This repository holds **scripts and the source code of an add-on module**. It contains no Xiaomi software. The scripts build the patched files on your PC from the copy of the app you already have. If you have none yet, see [If you do not have the app yet](#if-you-do-not-have-the-app-yet).
+
+This project began with one camera that the app did not support. The app turned out to have room for much more: SD card downloads, layouts, camera settings, and even a tidier About page. Thanks to Xiaomi for leaving so much to do :)
 
 ## Tested with
 
@@ -220,10 +222,32 @@ The releases up to 1.3.0 are for Viewer 1.5.3.2, too. Their tags have the form `
 ## Requirements
 
 - Windows with PowerShell 5.1 or later
-- Xiaomi Camera Viewer **1.5.3.2**, already installed, signed in and started at least once
+- Xiaomi Camera Viewer **1.5.3.2**, already installed, signed in and started at least once. If you do not have it, see [below](#if-you-do-not-have-the-app-yet)
 - Administrator rights, to install and to restore
 
 The scripts check the SHA-256 hash of the app and stop if it is any other version.
+
+### If you do not have the app yet
+
+Skip this if Xiaomi Camera Viewer 1.5.3.2 is installed already. You do not need to install it again, only the patch.
+
+1. Download the app from [Xiaomi's page for it](https://www.mi.com/in/product/xiaomi-camera-viewer-app). In December 2026 that was `XiaomiCameraViewerInstaller_1.5.3.2_build20220614_sign.zip`. If the page offers a later version, the patch does not fit it.
+2. Extract the ZIP, open PowerShell in that folder and check the installer:
+
+   ```powershell
+   Get-FileHash .\XiaomiCameraViewerInstaller.exe
+   ```
+
+   The SHA-256 hash of the installer of 1.5.3.2 is
+
+   ```text
+   23B39863CC8762CB3F4F61B526A1D0CED0609F87748F62E5C630E53703107B1D
+   ```
+
+3. Run the installer, start the app and sign in with your Xiaomi account. Wait until the main window is there, then close the app.
+4. Go on with [Install](#install).
+
+The installer is not in this repository or its releases. It belongs to Xiaomi, and passing it on would need Xiaomi's permission. If Xiaomi does not offer it any more and you find it somewhere else, use it only if its hash is the one above: then it is the same file, wherever it comes from.
 
 ## Install
 
@@ -251,7 +275,7 @@ The ZIP has the add-on module in its folder `dist`. You can also [build it yours
 
 ## Update
 
-The add-on tells you when there is a new version, also one for a newer version of the app. Click **Update** in the title bar, which is there only then, or choose **About the patch and updates** in the menu of your profile picture. The page **About** in the settings of the app also has a link to it. That window is always there. It also shows which patch is installed, its [MIT License](LICENSE), its [User Agreement](viewer-1.5.3.2/TERMS.md) and the address of this page, and looks for a new version when you press **Check now**.
+The add-on tells you when there is a new version, also one for a newer version of the app. Click **Update** in the title bar, which is there only then, or choose **About the patch and updates** in the menu of your profile picture. That window is always there, and the page **About** in the settings of the app has a link to it. It also shows which patch is installed, its [MIT License](LICENSE), its [User Agreement](viewer-1.5.3.2/TERMS.md) and the address of this page, and looks for a new version when you press **Check now**.
 
 - Before a download you accept the [MIT License](LICENSE) and the [User Agreement](viewer-1.5.3.2/TERMS.md); both open in the window. Nothing is downloaded or installed without you.
 - **Download and install** downloads the new add-on, checks it and puts it in the folder of the app. It runs after you have closed the app and opened it again. This is there if nothing but the add-on is new.
