@@ -85,7 +85,8 @@ public:
     bool keep(const QByteArray &did, const QString &name);      /* the user wants the new value: the old one is forgotten */
     bool risky(const QByteArray &did, const QString &name);     /* the user is to be asked first: the camera may stop filming or recording */
     QVector<QByteArray> takeUnfinished();                       /* cameras with a trial that has no end; since the last call */
-    bool beginCompare(const QByteArray &did, const QString &property);  /* stores the starting snapshot in before (keeping existing ones) and stops auto-undo */
+    bool settling(const QByteArray &did) const;                 /* a change was sent, and the camera may take its value at any moment: what was read is not what it stays with */
+    bool beginCompare(const QByteArray &did, const QString &property);  /* stores the starting snapshot in before (keeping existing ones) and stops auto-undo; false also while settling() */
     void endCompare(const QByteArray &did, bool settled = true);        /* removes untouched before lines and exposes any remaining changed ones; settled: nothing can have changed since the last reading */
     bool restore(const QByteArray &did, const QMap<QString, QJsonValue> &values);  /* writes old raw values of all changed properties and reads them back */
     Restore restoreState(const QByteArray &did);

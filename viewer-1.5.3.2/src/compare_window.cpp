@@ -7,6 +7,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
@@ -39,6 +40,9 @@ static const char COMPARE_STYLE[] =
 #endif
 #ifndef LATE_MS
 #define LATE_MS 10000                                           /* a first step without a change is looked at once more after this time */
+#endif
+#ifndef SETTLE_MS
+#define SETTLE_MS 15000                                         /* a change from before the comparison is waited for as long as this */
 #endif
 static const int MAX_SETTLE_READS = 5;
 
@@ -143,7 +147,7 @@ private:
         Stopped,                                                /* the user gave up in the middle */
         Error                                                   /* cannot start (offline, unknown value, disk error) */
     };
-    enum ReadKind { ReadNone, ReadInit, ReadStep1, ReadStep2, ReadUselessCheck };
+    enum ReadKind { ReadNone, WaitInit, ReadInit, ReadStep1, ReadStep2, ReadUselessCheck };
 
     /* The user may have changed something with the Mi Home app, and nothing sets it back. */
     bool underWay() const { return m_started && (m_phase == AskStep || m_phase == ReadingStep || m_phase == AskNoChange); }
@@ -273,7 +277,18 @@ private:
     void startInitialRead()
     {
         setPhase(InitRead);
-        startRead(ReadInit);
+        m_since.start();
+        waitInitial();
+    }
+
+    /* A change of a moment ago, which the camera does not show yet, would count as one of the comparison and be taken back at its end. */
+    void waitInitial()
+    {
+        if (!m_settings->settling(m_did) || CS::reach(m_did) != CS::Online) { startRead(ReadInit); return; }
+        if (m_since.elapsed() < SETTLE_MS) { m_readKind = WaitInit; if (!m_poll->isActive()) m_poll->start(); return; }
+        halt();
+        m_errorText = T("The camera is still changing. Try again.");
+        setPhase(Error);
     }
 
     void startRead(ReadKind kind)
@@ -316,6 +331,7 @@ private:
         }
 
         if (m_readKind == ReadNone) { m_poll->stop(); return; }
+        if (m_readKind == WaitInit) { waitInitial(); return; }
         if (m_settings->reading(m_did)) return;
         if (m_settings->readCount(m_did) == m_waitReadCount) {   /* it was given up, for example because the camera was away for a moment */
             onReadFailed();
@@ -333,6 +349,7 @@ private:
         const QMap<QString, QJsonValue> snap = m_settings->snapshot(m_did);
 
         if (doneKind == ReadInit) {
+            if (m_settings->settling(m_did)) { waitInitial(); return; }
             if (const Model *cur = m_settings->model(m_did)) m_current = *cur;
             m_compare = Compare(m_original, m_current, m_property, snap);
             if (!m_compare.valid()) {
@@ -1100,6 +1117,7 @@ private:
     /* State */
     Phase m_phase = InitRead;
     ReadKind m_readKind = ReadNone;
+    QElapsedTimer m_since;                                      /* of the wait before the first reading */
     int m_waitReadCount = 0;
     int m_settleCount = 0;
     bool m_lookedAgain = false;

@@ -644,6 +644,7 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
     auto rest = [&] { step(); step(11); step(); };              /* longer than the camera is watched after a comparison */
     auto value = [](const char *id) { QMutexLocker l(&cloud.lock); return cloud.values.value(id); };
     auto button = [](QDialog *d, const char *name) { return d->findChild<QPushButton *>(name); };
+    auto shownText = [](QDialog *d) { QString t; for (const QLabel *l : d->findChildren<QLabel *>()) if (l->isVisible()) t += l->text() + '\n'; return t; };
     auto asked = [&](QDialog *d) { return wait([&] { return button(d, "done")->isVisible() && button(d, "done")->isEnabled(); }); };
     s.read("81"); settle(); s.read("82"); settle();
 
@@ -731,6 +732,31 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
         CHECK(!s.goBack("81", "low_light_colour") && s.want("82", "status_light", false)); settle(); step(5); CHECK(setCount() == 0);
         s.endCompare("81"); s.endCompare("82"); settle(); CHECK(setLines() == QStringList("82 4.1=false")); step(2);
         CHECK(s.goBack("81", "low_light_colour")); settle(); step(2); CHECK(!s.tried("81"));
+    }
+
+    /* A change that the camera has not shown yet: the comparison waits for it. Else the value from before would be the start value, and written back. */
+    {
+        { QMutexLocker l(&cloud.lock); cloud.keeps = true; }
+        CHECK(value("82/4.1") == QJsonValue(false) && s.want("82", "status_light", true)); settle(); s.read("82"); settle();
+        CHECK(s.change("82", "status_light").state == CameraSettings::Sending && s.snapshot("82").value("4.1") == QJsonValue(false) && !s.beginCompare("82", "2.3"));
+        QDialog *d = compare_window(&library, &s, "82", "2.3", nullptr);
+        d->show(); pause(300); CHECK(!button(d, "done")->isVisible() && !button(d, "read_again")->isVisible() && !s.trying("82"));
+        put("82/4.1", true); step(2); CHECK(asked(d)); delete d; settle(); rest(); settings().sync();
+        CHECK(!s.tried("82") && !onDisk().contains("\n82\\before\\") && value("82/4.1") == QJsonValue(true));
+        /* the camera goes away meanwhile: the window does not wait for ever */
+        put("82/4.1", false); CHECK(s.want("82", "status_light", true)); settle();
+        d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); b.con.state = 11; CHECK(wait([&] { return button(d, "read_again")->isVisible(); }) && shownText(d).contains(U("\xC3\xA7" "evrimd\xC4\xB1\xC5\x9F\xC4\xB1")));
+        b.con.state = 2; put("82/4.1", true); step(2); step(3); button(d, "read_again")->click(); CHECK(asked(d)); delete d; settle(); rest();
+        CHECK(!s.tried("82"));
+        /* a change that goes out while the first values are read */
+        { QMutexLocker l(&cloud.lock); cloud.keeps = false; cloud.delay = 100; }
+        d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); CHECK(s.reading("82") && s.want("82", "status_light", false)); CHECK(wait([&] { return s.change("82", "status_light").state == CameraSettings::Sending && !s.reading("82") && !s.busy(); }));
+        { QMutexLocker l(&cloud.lock); cloud.delay = 0; cloud.keeps = true; } pause(200); CHECK(!button(d, "done")->isVisible()); step(2); CHECK(asked(d)); delete d; settle(); rest(); CHECK(!s.tried("82") && value("82/4.1") == QJsonValue(false)); put("82/4.1", true); s.read("82"); settle();
+        /* nor if the camera never takes the change */
+        CHECK(s.want("82", "status_light", false)); settle();
+        d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); CHECK(wait([&] { return button(d, "read_again")->isVisible(); }, 20000) && !s.trying("82"));
+        { QMutexLocker l(&cloud.lock); cloud.keeps = false; } s.cancel("82"); step(2); button(d, "read_again")->click(); CHECK(asked(d)); delete d; settle(); rest(); CHECK(!s.tried("82"));
+        put("82/4.1", false); s.read("82"); settle();
     }
 
     /* A reading that lacks a setting, or has a value without a meaning: what was known before is not taken for the start value. */

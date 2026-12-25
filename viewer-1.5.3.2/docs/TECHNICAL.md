@@ -301,6 +301,7 @@ After a change of **Camera on**, the old value is written again after 60 seconds
 
 The module cannot see a wrong meaning by itself, because it writes and reads with the same table. In a comparison the Mi Home app writes, and the module only reads ([`src/compare.h`](../src/compare.h)).
 
+- It does not begin while a change that was sent before can still arrive at the camera, because that would look like one of the comparison and be taken back at its end. The window waits up to 15 seconds for it.
 - The user sets each choice in the Mi Home app. A value counts when two readings, at least 3 seconds apart, are the same. A step without a change proves nothing, so it is asked again at the end. If the first step shows no change, the camera is read once more after 10 seconds.
 - A choice that turns something off is not the last one, except for a switch that was off at the beginning.
 - If another property has changed instead, the two may have each other's name. If several have changed, or two choices gave the same value, no definition counts as compared.

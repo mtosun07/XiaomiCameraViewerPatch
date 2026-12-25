@@ -692,12 +692,18 @@ QVector<QByteArray> CameraSettings::takeUnfinished()
     return v;
 }
 
+bool CameraSettings::settling(const QByteArray &did) const
+{
+    const auto i = m_items.constFind(did);
+    return (m_sent == Write && m_did == did) || (i != m_items.constEnd() && !i->checks.isEmpty());
+}
+
 bool CameraSettings::beginCompare(const QByteArray &did, const QString &property)
 {
     Item *i = item(did);
     const Model *orig = i ? m_models.original(i->model) : nullptr;
     const Model *cur = i ? m_models.model(i->model) : nullptr;
-    if (!i || !orig || !cur || !available() || reach(did) != Online || i->run.number || i->comparing || i->restore.number) return false;
+    if (!i || !orig || !cur || !available() || reach(did) != Online || i->run.number || i->comparing || i->restore.number || settling(did)) return false;
     const Setting *target = orig->property(property);
     if (!target || target->readOnly || (target->name.startsWith("card_") && target->name != "card_recording")) return false;
     const QMap<QString, QJsonValue> snap = snapshot(did);
