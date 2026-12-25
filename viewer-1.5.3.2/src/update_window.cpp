@@ -91,6 +91,9 @@ static bool sameEntry(const UpdateEntry &a, const UpdateEntry &b)
     return !a.viewer.isEmpty() && a.viewer == b.viewer && a.patch == b.patch;
 }
 
+/* Also with the same agreement and the same file: what was accepted is good for nothing else. */
+static bool sameOffer(const UpdateEntry &a, const UpdateEntry &b) { return sameEntry(a, b) && a.terms == b.terms && a.sha256 == b.sha256; }
+
 static bool inFront(const QWidget *w) { return w && w->isVisible() && !w->isMinimized() && w->isActiveWindow(); }
 
 /* Wheel scrolling should not change the combo box by accident. */
@@ -485,6 +488,8 @@ private:
 
     QString checkErrorText(Updates::Check c) const
     {
+        /* Below stands that the file should not be downloaded by hand either, so no address is given here. */
+        if (m_updates->download().state == Updates::SaveNotExpected && (c == Updates::NoConnection || c == Updates::NewFormat)) return T("The version information could not be read");
         switch (c) {
         case Updates::NoConnection: return T("No connection to GitHub. Page of the releases: %1").arg(m_updates->releases());
         case Updates::NotSecure:    return T("No secure connection. Check the date and time of this computer.");
@@ -530,7 +535,7 @@ private:
         const UpdateEntry *sel = selectedOffer();
         if (!sel) {
             m_selected = UpdateEntry();
-        } else if (!sameEntry(*sel, m_selected)) {
+        } else if (!sameOffer(*sel, m_selected)) {
             m_selected = *sel;
             m_accept->setChecked(false);
         }
@@ -602,7 +607,7 @@ private:
         } else if (showReady) {
             const QByteArray local = embeddedTerms(lang);
             Updates::Terms t = m_updates->terms(*sel, lang, local);
-            if (t.state == Updates::TermsNeeded) {
+            if (t.state == Updates::TermsNeeded && isVisible()) {        /* nothing is read for a window that is closed */
                 m_updates->loadTerms(*sel, lang, local);
                 m_seenVersion = m_updates->version();
                 t = m_updates->terms(*sel, lang, local);
@@ -640,7 +645,7 @@ private:
         m_often->setItemText(Updates::Off, T("Off"));
         m_often->setCurrentIndex(int(m_updates->often()));
         m_checkNow->setText(T("Check now"));
-        m_checkNow->setEnabled(chk != Updates::Checking && !loading);
+        m_checkNow->setEnabled(m_updates->idle());
 
         QStringList meta;
         const QDateTime last = m_updates->lastCheck();
@@ -680,12 +685,6 @@ UpdateBar::UpdateBar(Updates *updates, const std::function<void(bool)> &openWind
     m_hideToast.setInterval(TOAST_MS);
     m_hideToast.setSingleShot(true);
     connect(&m_hideToast, &QTimer::timeout, this, [this] { if (m_toast) m_toast->hide(); });
-}
-
-UpdateBar::~UpdateBar()
-{
-    if (m_firstNotice) delete m_firstNotice.data();
-    if (m_toast) delete m_toast.data();
 }
 
 void UpdateBar::attach(QWidget *views)

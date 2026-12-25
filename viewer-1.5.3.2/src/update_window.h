@@ -16,7 +16,6 @@ QWidget *update_window(Updates *updates);
 class UpdateBar : public QObject {
 public:
     UpdateBar(Updates *updates, const std::function<void(bool)> &openWindow, QObject *parent);
-    ~UpdateBar() override;
 
     void attach(QWidget *views);                                /* page_mode_cbx_ in the title bar */
     void sync(const QWidget *updateWindow = nullptr);           /* button, first notice, 8-second toast */

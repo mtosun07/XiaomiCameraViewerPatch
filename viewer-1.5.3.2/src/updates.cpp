@@ -72,6 +72,8 @@ bool Updates::checkNow(const QDateTime &now)
     return m_doing == Checks;
 }
 
+bool Updates::pressed(const QDateTime &now) { return available() && !informed() && often() != Off && asked() && checkNow(now); }
+
 /* ---- a check ---- */
 
 /* The time is written before the request, so that one that ends the app is not made again and again. */

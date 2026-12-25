@@ -61,39 +61,24 @@ protected:
 private:
     void fit()
     {
-        if (m_fitting || !m_area || !m_area->layout()) return;
-        m_fitting = true;
-        QToolButton *upd = m_area->findChild<QToolButton *>("update_button", Qt::FindDirectChildrenOnly);
-        const QString fullUpd = upd ? upd->property("full_text").toString() : QString();
-        const QString shortUpd = upd ? upd->property("short_text").toString() : QString();
-        if (upd && !fullUpd.isEmpty() && upd->text() != fullUpd) {
-            upd->setText(fullUpd);
-            m_area->layout()->invalidate();
+        if (!m_area || !m_area->layout()) return;
+        QToolButton *update = m_area->findChild<QToolButton *>("update_button", Qt::FindDirectChildrenOnly);
+        const QString whole = update ? update->property("full_text").toString() : QString();
+        /* As if the button had its whole text: changing that to find it out would ask for the next arrangement, without an end. */
+        const int more = whole.isEmpty() ? 0 : textWidth(update, whole) - textWidth(update, update->text());
+        const int room = m_area->width() - (m_area->layout()->minimumSize().width() - (m_name ? m_name->minimumWidth() : 0) + more);
+        const int width = room < 24 ? 0 : qMin(room, m_width);  /* less than that shows no letter */
+        if (m_name && width != m_name->minimumWidth()) {
+            m_name->setFixedWidth(width);
+            const QString full = m_name->toolTip();             /* the app has the whole name there */
+            if (!full.isEmpty()) m_name->setText(m_name->fontMetrics().elidedText(full, Qt::ElideRight, width));
         }
-        const int nameMin = m_name ? m_name->minimumWidth() : 0;
-        const int others = m_area->layout()->minimumSize().width() - nameMin;
-        const int room = m_area->width() - others;
-        if (m_name) {
-            const int width = room < 24 ? 0 : qMin(room, m_width);  /* less than that shows no letter */
-            if (width != m_name->minimumWidth()) {
-                m_name->setFixedWidth(width);
-                const QString full = m_name->toolTip();             /* the app has the whole name there */
-                if (!full.isEmpty()) m_name->setText(m_name->fontMetrics().elidedText(full, Qt::ElideRight, width));
-            }
-        }
-        if (upd && !shortUpd.isEmpty() && room < 0) {
-            upd->setText(shortUpd);
-            m_area->layout()->invalidate();
-            m_area->layout()->activate();
-        } else {
-            m_area->layout()->activate();
-        }
-        m_fitting = false;
+        if (!whole.isEmpty()) update->setText(room < 0 ? update->property("short_text").toString() : whole);
     }
+    static int textWidth(const QWidget *w, const QString &text) { return w->fontMetrics().size(Qt::TextShowMnemonic, text).width(); }
     QPointer<QWidget> m_area;
     QPointer<QLabel> m_name;
     int m_width;
-    bool m_fitting = false;
 };
 
 void titlebar_fit(QWidget *views)

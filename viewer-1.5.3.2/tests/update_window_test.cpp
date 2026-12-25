@@ -175,6 +175,15 @@ static void fits(QWidget *w, const QString &tag)
     }
 }
 
+/* How often a widget is asked to arrange itself again while nothing changes. */
+class Requests : public QObject {
+public:
+    explicit Requests(QWidget *w) { w->installEventFilter(this); }
+    int count = 0;
+protected:
+    bool eventFilter(QObject *, QEvent *e) override { count += e->type() == QEvent::LayoutRequest; return false; }
+};
+
 /* Fake main window with a title bar shaped like Viewer's. */
 struct FakeMain {
     QWidget win;
@@ -254,7 +263,7 @@ static void testFirstNotice()
         bar.sync(win);
         CHECK(bar.firstNotice() && bar.firstNotice()->isVisible() && !bar.firstNotice()->isActiveWindow());
         CHECK(!bar.button());                                   /* no update available -> button not created */
-        fits(bar.firstNotice(), "notice-tr");
+        for (const char *l : { "en", "zh", "tr" }) { setLang(l); fits(bar.firstNotice(), QString("notice-%1").arg(l)); }
         /* Simulate 3 days passing without answering: ZERO network requests. */
         for (int i = 1; i <= 300; i++) { u.step(g_now.addSecs(i * 600)); bar.sync(win); }
         CHECK(g_asked.isEmpty() && ini("asked").isEmpty());
@@ -364,7 +373,7 @@ static void testTitleBarAndToast()
     const auto open = [&](bool fromButton) {
         if (!win) win = update_window(&u);
         win->show();
-        if (fromButton && u.available() && !u.informed() && u.often() != Updates::Off && !u.noticeNeeded()) u.checkNow(g_now);
+        if (fromButton) u.pressed(g_now);
     };
     UpdateBar bar(&u, open, nullptr);
     m.win.show(); bar.attach(m.views); u.shown(g_now); bar.sync(win);
@@ -397,10 +406,14 @@ static void testTitleBarAndToast()
         CHECK(m.apart() && m.user->width() > 0 && m.user->width() < 100 && m.user->text().endsWith(QChar(0x2026)) && bar.button()->text().size() > 1);
         m.bar->resize(fullW - 110, 40); tick();
         CHECK(m.apart() && m.user->width() == 0 && bar.button()->text() == QString(QChar(0x2193)));
+        { Requests again(m.bar); tick(); CHECK(again.count <= 1); if (again.count > 1) printf("  %d requests\n", again.count); }
         m.bar->resize(1100, 40); tick();
         CHECK(m.apart() && m.user->width() == 100 && bar.button()->text().size() > 1);
     }
     setLang("tr");
+
+    /* What is new is known already: a click only opens the window. */
+    { const int before = g_asked.size(); bar.button()->click(); CHECK(win && win->isVisible() && g_asked.size() == before); win->hide(); }
 
     /* Update withdrawn -> button removed. */
     u.checkNow(g_now.addSecs(60));
@@ -420,13 +433,32 @@ static void testTitleBarAndToast()
         UpdateBar bar2(&u2, [&](bool fromButton) {
             if (!w2) w2 = update_window(&u2);
             w2->show();
-            if (fromButton && u2.available() && !u2.informed() && u2.often() != Updates::Off && !u2.noticeNeeded()) u2.checkNow(g_now);
+            if (fromButton) u2.pressed(g_now);
         }, nullptr);
         m2.win.show(); bar2.attach(m2.views); u2.shown(g_now); bar2.sync(w2);
         CHECK(u2.available() && !u2.informed() && bar2.button() && g_asked.isEmpty());
         bar2.button()->click();
         CHECK(w2 && w2->isVisible() && g_asked.size() == 1);
         answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.0")));
+        delete w2.data();
+    }
+
+    /* The notice is there and not answered: the button does not answer it. */
+    fresh();
+    settings().setValue("update/told", "1.5.3.2-1.5.0");
+    {
+        FakeMain m2;
+        Updates u2(testSource(), nullptr, "1.5.3.2", "1.4.0");
+        QPointer<QWidget> w2;
+        UpdateBar bar2(&u2, [&](bool fromButton) {
+            if (!w2) w2 = update_window(&u2);
+            w2->show();
+            if (fromButton) u2.pressed(g_now);
+        }, nullptr);
+        m2.win.show(); bar2.attach(m2.views); u2.shown(g_now); bar2.sync(w2);
+        CHECK(bar2.button() && bar2.firstNotice() && bar2.firstNotice()->isVisible());
+        bar2.button()->click();
+        CHECK(w2 && w2->isVisible() && g_asked.isEmpty() && ini("asked").isEmpty());
         delete w2.data();
     }
 
@@ -442,7 +474,7 @@ static void testTitleBarAndToast()
         UpdateBar bar2(&u2, [&](bool fromButton) {
             if (!w2) w2 = update_window(&u2);
             w2->show();
-            if (fromButton && u2.available() && !u2.informed() && u2.often() != Updates::Off && !u2.noticeNeeded()) u2.checkNow(g_now);
+            if (fromButton) u2.pressed(g_now);
         }, nullptr);
         m2.win.show(); bar2.attach(m2.views); u2.shown(g_now); bar2.sync(w2);
         CHECK(u2.available() && !u2.informed() && bar2.button());
@@ -547,8 +579,10 @@ static void testWindowFlows(const QString &dir)
     CHECK(g_asked.size() == 2 && g_asked.last().address.endsWith("/TERMS.tr.md"));
     CHECK(!box(w)->isEnabled() && !btn(w, "primary")->isEnabled());
     CHECK(visibleText(w, "terms_note") == U("Kullan\xC4\xB1" "c\xC4\xB1 S\xC3\xB6zle\xC5\x9Fmesi okunuyor..."));
+    CHECK(!btn(w, "check_now")->isEnabled());                   /* there is one request at a time */
     /* Tampered remote terms -> checkbox stays disabled and error is shown. */
     answer(Net::None, "wrong text"); tick();
+    CHECK(btn(w, "check_now")->isEnabled());
     CHECK(!box(w)->isEnabled() && !btn(w, "primary")->isEnabled());
     CHECK(visibleText(w, "terms_note") == U("Kullan\xC4\xB1" "c\xC4\xB1 S\xC3\xB6zle\xC5\x9Fmesi okunamad\xC4\xB1."));
     /* Clicking User Agreement retries; matching bytes enable checkbox and show the new verified text. */
@@ -558,11 +592,31 @@ static void testWindowFlows(const QString &dir)
     CHECK(box(w)->isEnabled() && visibleText(w, "terms_note").isEmpty());
     checkDialog("terms", "terms_dialog", "Guncel kullanici sozlesmesi v2");
 
+    /* The same version with another agreement, one that is known already: what was accepted was not this one. */
+    u.checkNow(g_now.addSecs(21)); answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.1", sameTerms))); tick();
+    box(w)->setChecked(true); CHECK(btn(w, "primary")->isEnabled());
+    u.checkNow(g_now.addSecs(22)); answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.1", diffTerms))); tick();
+    CHECK(box(w)->isEnabled() && !box(w)->isChecked() && !btn(w, "primary")->isEnabled());
+
+    /* A closed window reads no agreement. It does when it is opened. */
+    {
+        const QByteArray later = "Kapaliyken okunmayan sozlesme\n", hash = update_sha256(later).toHex().toUpper();
+        w->hide(); g_asked.clear();
+        u.checkNow(g_now.addSecs(23)); answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.1", ", \"terms\": {\"en\": \"" + hash + "\", \"tr\": \"" + hash + "\", \"zh\": \"" + hash + "\"}"))); tick();
+        setLang("en"); setLang("tr"); tick();
+        CHECK(g_asked.size() == 1);
+        w->show(); tick();
+        CHECK(g_asked.size() == 2 && g_asked.last().address.endsWith("/TERMS.tr.md"));
+        answer(Net::None, later); tick(); CHECK(box(w)->isEnabled());
+        u.checkNow(g_now.addSecs(24)); answer(Net::None, signedInfo(makeEntry("1.5.3.2", "1.5.1", diffTerms))); tick();
+    }
+
     /* Download with ownDownloads() == false asks folder; cancel starts nothing; choosing folder downloads & verifies. */
     static QString pickedFolder;
     static int askCount = 0;
     static QString shownPackage;
     static bool showOk = true;
+    const auto choose = update_choose_folder;
     update_own_downloads = [] { return false; };
     update_choose_folder = [](QWidget *, const QString &) { askCount++; return pickedFolder; };
     update_show_package = [](const QString &p) { shownPackage = p; return showOk; };
@@ -621,6 +675,9 @@ static void testWindowFlows(const QString &dir)
     CHECK(dlErr(Net::NoConnection).contains(rel));
     CHECK(!dlErr(Net::NotSecure).contains(rel) && visibleText(w, "download_error").contains(U("G\xC3\xBCvenli ba\xC4\x9Flant\xC4\xB1")));
     CHECK(!dlErr(Net::None, "bad zip").contains(rel) && visibleText(w, "download_error").contains(U("Elle de indirmeyin")));
+    /* The address does not come back with the next check while that is still there. */
+    u.checkNow(g_now.addSecs(31)); answer(Net::NoConnection); tick();
+    CHECK(visibleText(w, "download_error").contains(U("Elle de indirmeyin")) && !visibleText(w, "status").isEmpty() && !visibleText(w, "status").contains(rel));
     pickedFolder = dir + "/not-a-dir"; { QFile f(pickedFolder); f.open(QIODevice::WriteOnly); f.write("x"); }
     CHECK(!dlErr(Net::None, PKG_DATA).contains(rel) && visibleText(w, "download_error").contains(QDir::toNativeSeparators(pickedFolder)));
 
@@ -656,7 +713,7 @@ static void testWindowFlows(const QString &dir)
 
     /* Restore default hooks. */
     update_own_downloads = Updates::ownDownloads;
-    update_choose_folder = nullptr;
+    update_choose_folder = choose;
     update_show_package = show_package;
 }
 
@@ -676,5 +733,12 @@ int main(int argc, char **argv)
     testWindowFlows(dir);
 
     printf("%d checks, %d failed\n", checks, fails);
+    /* The app ends while the notice is there, and its main window is never deleted. */
+    fresh(); setLang("tr");
+    FakeMain *m = new FakeMain; m->win.show();
+    Updates *u = new Updates(testSource(), nullptr, "1.5.3.2", "1.4.0");
+    UpdateBar *bar = new UpdateBar(u, [](bool) {}, qApp);
+    bar->attach(m->views); u->shown(g_now); bar->sync();
+    if (!bar->firstNotice() || !bar->firstNotice()->isVisible()) return 1;
     return fails != 0;
 }

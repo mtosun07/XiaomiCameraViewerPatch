@@ -254,6 +254,14 @@ int main(int argc, char **argv)
     languages->show(); click(languages, turkish); CHECK(face.switched.last() == "English" && !texts.chinese && face.about_seen == about);
     menu->hide(); menu->show();
     QAction *open = entry(menu, entry_tr); CHECK(open); if (!open) return 1;
+    {
+        const QString updates = QString::fromUtf8("G\xC3\xBCncellemeler"); QWidget *w = nullptr;
+        if (QAction *a = entry(menu, updates)) a->trigger();
+        for (QWidget *t : QApplication::topLevelWidgets()) if (t->objectName() == "update_window") w = t;
+        CHECK(w && w->isVisible() && w->windowTitle() == updates && w->findChild<QComboBox *>("often")->currentIndex() == 3 && !w->findChild<QLabel *>("status")->isVisible());
+        if (w) w->close();
+        CHECK(QSettings(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings").value("update/asked").isNull());
+    }
 
     /* a camera */
     CHECK(x_rpc(1) == 76 && x_cmd(nullptr, 1) == 83);

@@ -82,9 +82,7 @@ public:
         g_update_bar->hideFirstNotice();
         if (!m_update_window) m_update_window = update_window(g_updates);
         bring(m_update_window);
-        if (fromButton && g_updates->available() && !g_updates->informed() && g_updates->often() != Updates::Off && !g_updates->noticeNeeded()) {
-            g_updates->checkNow(QDateTime::currentDateTimeUtc());
-        }
+        if (fromButton) g_updates->pressed(QDateTime::currentDateTimeUtc());
     }
 
     void syncUpdates() { g_update_bar->sync(m_update_window); }

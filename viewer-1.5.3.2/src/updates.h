@@ -28,6 +28,8 @@ public:
     void step(const QDateTime &now);                            /* every few seconds */
     bool checkNow(const QDateTime &now);                        /* the user wants it, and knows what is sent. false: there is a request already */
 
+    bool pressed(const QDateTime &now);                         /* the button that says that there is a new version: checks if nothing more is known about it yet. Not if the user has turned that off, or has not answered the notice */
+
     enum Check { NotChecked, Checking, Checked, NoConnection, NotSecure, NotReadable, NotVerified, NewFormat, OldInfo };
     Check check() const { return m_check; }                     /* the last one of this start */
     QDateTime lastCheck() const;                                /* also of an earlier start; UTC, or invalid */
@@ -66,6 +68,7 @@ public:
     Terms terms(const UpdateEntry &entry, const QString &language, const QByteArray &embedded) const;
     bool loadTerms(const UpdateEntry &entry, const QString &language, const QByteArray &embedded);
 
+    bool idle() const { return m_doing == Nothing; }            /* no request is on its way */
     int version() const { return m_version; }                   /* changes with everything that can be seen above */
     void stop();                                                /* nothing goes out or is written afterwards */
 
