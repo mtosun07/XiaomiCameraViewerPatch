@@ -1,7 +1,9 @@
 #include "camera_settings.h"
 #include "connect.h"
 #include "library.h"
+#include <QFile>
 #include <QJsonArray>
+#include <algorithm>
 
 static const int CHECK_SECONDS[] = { 2, 3, 5 };                 /* after a change was accepted, until the camera is asked for it; the next ones if it still has another value */
 static const int RETRY_SECONDS[] = { 30, 5 * 60, 30 * 60 };     /* after each failed try; then the change has failed */
@@ -9,6 +11,7 @@ static const int OFFLINE_SECONDS = 5 * 60;                      /* the cloud say
 static const int LOOKS = int(sizeof CHECK_SECONDS / sizeof *CHECK_SECONDS);
 static const int RETRIES = int(sizeof RETRY_SECONDS / sizeof *RETRY_SECONDS);
 static const int CODE_OFFLINE = -704042011;                     /* of the cloud */
+static const int UNDO_SECONDS = 60;                             /* for the user to say that the camera is still as it should be */
 
 QDateTime (*CameraSettings::clock)() = [] { return QDateTime::currentDateTime(); };
 
@@ -17,7 +20,9 @@ QDateTime (*CameraSettings::clock)() = [] { return QDateTime::currentDateTime();
 /* camera/<ID>/known/<name>: the value; read/<name>: when it was read; wanted/<name>: a change that waits; tries/<name>:
  * "<tries> <problem> <code>" if it did not work. All of it is checked against the definition of the model.
  * known/<property> and read/<property>: the same for a setting that is not simply one of models.json. It is what the camera has
- * sent, so that no correction can make it wrong. A change of such a setting is never stored. */
+ * sent, so that no correction can make it wrong. A change of such a setting is never stored.
+ * before/<property>: "<held or sent> <value before the first trial> <value that was tried>", as the camera calls them.
+ * understood/<model>: the user knows that nobody has compared its settings. */
 static QString key(const QByteArray &did, const char *what, const QString &name = QString())
 {
     const QString group = QString("camera/%1/%2").arg(QString::fromLatin1(did), QLatin1String(what));
@@ -42,7 +47,10 @@ CameraSettings::CameraSettings(const QJsonObject &models, QObject *parent, const
         s.beginGroup("camera/" + c + "/wanted");
         const bool wanted = !s.childKeys().isEmpty();
         s.endGroup();
-        if (wanted && plain(c.toLatin1())) m_items.insert(c.toLatin1(), Item());
+        s.beginGroup("camera/" + c + "/before");
+        const bool tried = !s.childKeys().isEmpty();
+        s.endGroup();
+        if ((wanted || tried) && plain(c.toLatin1())) m_items.insert(c.toLatin1(), Item());
     }
 }
 
@@ -81,6 +89,20 @@ CameraSettings::Item *CameraSettings::item(const QByteArray &did)
             w.failed = w.tries > RETRIES;
         }
         i.wishes.insert(s.name, w);
+    }
+    /* A trial of an earlier start. Nothing is written because of it unless the user asks for that. */
+    for (const Setting &s : m_models.original(i.model)->settings) {
+        const QStringList l = settings().value(key(did, "before", s.id())).toString().split(' ');
+        Attempt a;
+        if (l.size() != 3 || (l[0] != "held" && l[0] != "sent") || s.readOnly) continue;
+        a.before = s.fromRawText(l[1]);
+        a.tried = s.fromRawText(l[2]);
+        if (a.before.isUndefined()) continue;
+        a.sent = l[0] == "sent";
+        a.unsure = !a.sent;
+        a.state = Trial::Unfinished;
+        i.attempts.insert(s.id(), a);
+        if (a.sent && !m_unfinished.contains(did)) m_unfinished << did;
     }
     return &i;
 }
@@ -138,6 +160,10 @@ CameraSettings::Change CameraSettings::change(const QByteArray &did, const QStri
 {
     Change c;
     const Item *i = item(did);
+    if (i && i->run.number) {
+        const Setting *s = m_models.model(i->model)->property(i->run.property);
+        if (s->name == name) { c.value = s->fromCamera(i->run.value); c.state = Sending; return c; }
+    }
     if (!i || !i->wishes.contains(name)) return c;
     const Wish w = i->wishes.value(name);
     c.value = w.value;
@@ -165,8 +191,9 @@ bool CameraSettings::want(const QByteArray &did, const QString &name, const QVar
     if (!i || !m) return false;                                 /* a camera that is gone is still known here */
     const Setting *s = m->find(name);
     Wish w;
-    w.value = s && s->writable() && s->standing != Setting::Untested ? s->checked(value) : QVariant();
+    w.value = s && s->writable() ? s->checked(value) : QVariant();
     if (!w.value.isValid()) return false;
+    if (s->standing == Setting::Untested) return tryOut(did, *i, *s, w.value);
     i->wishes.insert(name, w);
     store(did, name, w);
     m_version++;
@@ -259,6 +286,12 @@ void CameraSettings::redefine(const QString &model, const Model &before)
             settings().remove(key(did, "known", name));
             settings().remove(key(did, "read", name));
         }
+        if (i.run.number && !i.run.back && i.run.step != Run::Look && !alike(*now.property(i.run.property), *before.property(i.run.property))) {
+            m_dropped << Dropped{ did, now.property(i.run.property)->name };        /* it was chosen with the old meaning */
+            const QString property = i.run.property;
+            end(did, i, Trial::Failed, NoProblem, 0);
+            if (i.attempts[property].before.isUndefined()) i.attempts.remove(property);
+        }
         if (reach(did) == Online && !m_reads.contains(did)) m_reads << did;
     }
     next();
@@ -270,7 +303,9 @@ void CameraSettings::step()
 {
     for (const QByteArray &did : m_items.keys()) {
         Item *i = item(did);
-        if (!i || (i->wishes.isEmpty() && i->checks.isEmpty())) continue;
+        if (!i) continue;
+        if (i->run.number || !i->attempts.isEmpty()) watch(did, *i, reach(did));
+        if (i->wishes.isEmpty() && i->checks.isEmpty()) continue;
         const Reach r = reach(did);
         if (r == Offline) i->offline = true;
         else if (r == Online && i->offline) {                   /* it is back: what waited for it need not wait any longer */
@@ -291,10 +326,12 @@ static bool over(const QDateTime &t) { return !t.isValid() || t <= CameraSetting
 void CameraSettings::next()
 {
     if (m_sent != Nothing || m_off || m_cloud.busy()) return;
+    m_run = 0;
     for (const QByteArray &did : m_items.keys()) {
-        const Item *i = item(did);
-        if (!i || (i->wishes.isEmpty() && i->checks.isEmpty()) || !model(did) || reach(did) != Online) continue;
-        if (sendWrite(did, *i) || sendCheck(did, *i)) return;
+        Item *i = item(did);
+        if (!i || (i->wishes.isEmpty() && i->checks.isEmpty() && !i->run.number) || !model(did) || reach(did) != Online) continue;
+        if (i->run.number && sendTry(did, *i)) return;
+        if ((!i->run.number && sendWrite(did, *i)) || sendCheck(did, *i)) return;       /* the other changes wait for the end of the trial */
     }
     for (int n = 0; n < m_reads.size(); ) {
         const QByteArray did = m_reads[n];
@@ -304,11 +341,34 @@ void CameraSettings::next()
         m_version++;
         const Model *m = model(did);
         if (r != Online || !m) continue;
-        QMap<QString, QVariant> all;
-        for (const Setting &s : m->settings) all.insert(s.name, QVariant());
-        request(All, did, all);
+        readAll(did, 0);
         return;
     }
+}
+
+static QList<int> services(const Model &m)
+{
+    QList<int> l;
+    for (const Setting &s : m.settings) if (!l.contains(s.siid)) l << s.siid;
+    std::sort(l.begin(), l.end());
+    return l;
+}
+
+void CameraSettings::readAll(const QByteArray &did, int run)
+{
+    m_run = run;
+    m_some = false;
+    m_results.clear();
+    m_services = m_items[did].split ? services(*model(did)) : QList<int>{ 0 };
+    readPart(did);
+}
+
+void CameraSettings::readPart(const QByteArray &did)
+{
+    m_service = m_services.takeFirst();
+    QMap<QString, QVariant> names;
+    for (const Setting &s : model(did)->settings) if (!m_service || s.siid == m_service) names.insert(s.name, QVariant());
+    request(All, did, names);
 }
 
 bool CameraSettings::sendWrite(const QByteArray &did, const Item &i)
@@ -344,14 +404,19 @@ void CameraSettings::request(Kind kind, const QByteArray &did, const QMap<QStrin
         }
         params << o;
     }
+    m_values = values;
+    send(did, params, kind);
+}
+
+void CameraSettings::send(const QByteArray &did, const QJsonArray &params, Kind kind)
+{
     m_sent = kind;
     m_did = did;
     m_model = *model(did);
     m_name = cell_model(cell_find(did));
     m_revision = m_revisions.value(m_name);
-    m_values = values;
     m_version++;
-    m_cloud.send(kind == Write ? Cloud::Set : Cloud::Get, QJsonObject{ { "params", params } }, [this](const Cloud::Answer &a) { answered(a); });
+    m_cloud.send(kind == Write || kind == Try ? Cloud::Set : Cloud::Get, QJsonObject{ { "params", params } }, [this](const Cloud::Answer &a) { answered(a); });
 }
 
 void CameraSettings::answered(const Cloud::Answer &a)
@@ -361,13 +426,16 @@ void CameraSettings::answered(const Cloud::Answer &a)
     m_version++;
     if (!a.sent) { m_off = true; return; }
     if (!model(m_did) || !m_items.contains(m_did)) { next(); return; }      /* the user has logged out, for example; a change is sent again later */
+    Item &i = m_items[m_did];
+    const bool ours = m_run && i.run.number == m_run;           /* else that trial is over */
+    if (ours && kind == Try) i.run.due = clock().addSecs(CHECK_SECONDS[0]);
     if (m_revision != m_revisions.value(m_name) || m_name != cell_model(cell_find(m_did))) {
-        /* The meaning of a setting was changed meanwhile, and redefine() has the camera read again. */
+        /* The meaning of a setting was changed meanwhile, and redefine() has the camera read again. A trial goes on: it looks at what
+         * the camera has, or asks once more for what it wanted to read. */
         next();
         return;
     }
     const Model *m = &m_model;
-    Item &i = m_items[m_did];
 
     Problem problem = NoProblem;
     int code = codeOf(a.body);
@@ -389,7 +457,23 @@ void CameraSettings::answered(const Cloud::Answer &a)
     }
 
     if (kind == Write) written(i, results, problem, code);
-    else {
+    else if (kind == Try) {
+        const Result r = results.value(m_values.firstKey());
+        if (ours) { i.run.problem = problem ? problem : !r.there ? NoAnswer : r.code ? Refused : NoProblem; i.run.code = problem ? code : r.code; }
+    } else {
+        if (kind == All && reach(m_did) == Online) {
+            /* One property that the camera does not know can make it refuse the whole request. Only models that nobody has tested have such. */
+            bool untested = false;
+            for (const Setting &s : m->settings) untested = untested || s.untested;
+            if (problem == Refused && code != CODE_OFFLINE && !m_service && untested) { i.split = true; m_services = services(*m); readPart(m_did); return; }
+            if (!problem) m_some = true;
+            else if (problem == Refused && m_service) for (const QString &name : m_values.keys()) { Result r; r.there = true; r.code = code; results.insert(name, r); }
+            for (QMap<QString, Result>::const_iterator r = results.constBegin(); r != results.constEnd(); ++r) m_results.insert(r.key(), *r);
+            if (!m_services.isEmpty()) { readPart(m_did); return; }
+            results = m_results;
+            if (m_service && !m_some) i.split = false;          /* it is not because of one of them */
+            if (m_some) { problem = NoProblem; code = 0; }
+        }
         /* For a camera that is offline the cloud sends some of the last values that it knows, as if they were new. */
         const bool offline = reach(m_did) != Online;
         if (!offline) for (QMap<QString, Result>::const_iterator r = results.constBegin(); r != results.constEnd(); ++r) {
@@ -403,6 +487,16 @@ void CameraSettings::answered(const Cloud::Answer &a)
             if (k.value.isValid() || !s.plain()) know(m_did, i, s, k);
         }
         if (kind == Some && !offline) readAgain(*m, i, results, problem, code);     /* else the checks stay */
+        if (kind == All && !offline) {
+            for (const QString &id : i.attempts.keys()) {
+                Attempt &x = i.attempts[id];
+                const Result r = results.value(m->property(id)->name);
+                if (!x.unsure || !r.there || r.code) continue;
+                x.unsure = false;                               /* the app ended before anything was sent */
+                if (r.value == x.before) drop(m_did, i, id);
+            }
+            if (ours) looked(m_did, i, results, problem, code);
+        }
     }
     next();
 }
@@ -452,5 +546,256 @@ void CameraSettings::readAgain(const Model &m, Item &i, const QMap<QString, Resu
             failed(w, p ? p : NotTaken, c);
             store(m_did, name, w);
         }
+    }
+}
+
+/* ---- trials ---- */
+
+bool CameraSettings::understood(const QString &model) { return settings().value("understood/" + model).toBool(); }
+
+void CameraSettings::understand(const QString &model)
+{
+    settings().setValue("understood/" + model, true);
+    m_version++;
+}
+
+bool CameraSettings::tryOut(const QByteArray &did, Item &i, const Setting &s, const QVariant &value)
+{
+    const Known k = i.known.value(s.name);
+    if (!available() || reach(did) != Online || trying(did) || (s.untested && !understood(i.model)) || k.code || !s.lists(k.raw) || s.toCamera(value) == k.raw) return false;
+    begin(i, s.id(), s.toCamera(value), false);
+    next();
+    return true;
+}
+
+void CameraSettings::begin(Item &i, const QString &property, const QJsonValue &value, bool back)
+{
+    Attempt &a = i.attempts[property];
+    a.state = Trial::Running;
+    a.back = back;
+    a.problem = NoProblem;
+    a.code = 0;
+    a.until = a.watched = QDateTime();
+    if (!back) { a.also.clear(); a.off = a.recording = false; }
+    i.run = Run();
+    i.run.number = ++m_number;
+    i.run.property = property;
+    i.run.value = value;
+    i.run.back = back;
+    i.run.step = back ? Run::Send : Run::First;
+    m_version++;
+}
+
+CameraSettings::Trial CameraSettings::trial(const QByteArray &did, const QString &name)
+{
+    Trial t;
+    const Item *i = item(did);
+    const Model *m = i ? m_models.model(i->model) : nullptr;
+    const Setting *s = m ? m->find(name) : nullptr;
+    if (!s || !i->attempts.contains(s->id())) return t;
+    const Attempt a = i->attempts.value(s->id());
+    if (a.unsure) return t;
+    t.state = a.state;
+    t.back = a.back;
+    t.before = a.before;
+    t.tried = a.tried;
+    t.problem = a.problem;
+    t.code = a.code;
+    for (const QString &id : a.also) if (const Setting *x = m->property(id)) t.also << x->name;
+    t.off = a.off;
+    t.recording = a.recording;
+    if (a.until.isValid()) t.seconds = int(qMax(qint64(0), clock().secsTo(a.until)));
+    return t;
+}
+
+bool CameraSettings::trying(const QByteArray &did)
+{
+    const Item *i = item(did);
+    if (!i) return false;
+    for (const Attempt &a : i->attempts) if (a.until.isValid()) return true;
+    return i->run.number != 0;
+}
+
+bool CameraSettings::tried(const QByteArray &did)
+{
+    const Item *i = item(did);
+    if (i) for (const Attempt &a : i->attempts) if (!a.before.isUndefined() && !a.unsure) return true;
+    return false;
+}
+
+/* Neither the corrections nor the meaning of the value play a part here: it is the number that the camera had. */
+bool CameraSettings::goBack(const QByteArray &did, const QString &name)
+{
+    Item *i = item(did);
+    const Model *m = model(did);
+    const Setting *s = i && m ? m->find(name) : nullptr;
+    if (!s || !available() || reach(did) != Online || i->run.number) return false;
+    const Attempt a = i->attempts.value(s->id());
+    if (a.before.isUndefined() || !m_models.original(i->model)->property(s->id())->lists(a.before)) return false;
+    begin(*i, s->id(), a.before, true);
+    next();
+    return true;
+}
+
+bool CameraSettings::keep(const QByteArray &did, const QString &name)
+{
+    Item *i = item(did);
+    const Model *m = i ? m_models.model(i->model) : nullptr;
+    const Setting *s = m ? m->find(name) : nullptr;
+    if (!s || !i->attempts.contains(s->id()) || i->run.property == s->id()) return false;
+    drop(did, *i, s->id());
+    return true;
+}
+
+bool CameraSettings::risky(const QByteArray &did, const QString &name)
+{
+    const Model *m = model(did);
+    const Setting *s = m ? m->find(name) : nullptr;
+    if (!s || s->standing != Setting::Untested) return false;
+    const auto is = [](const Setting &x, const char *n) { return x.name == QLatin1String(n) || x.origin == QLatin1String(n); };      /* a correction can be wrong, too */
+    if (is(*s, "power") || is(*s, "card_recording")) return true;
+    if (!is(*s, "motion_detection") && !is(*s, "motion_from") && !is(*s, "motion_to")) return false;
+    const Setting *card = m->find("card_recording");
+    const QVariant mode = card && !card->obscure() ? known(did, card->name).value : QVariant();
+    return !mode.isValid() || mode == "motion";                 /* else the card gets everything, or nothing, in any case */
+}
+
+QVector<QByteArray> CameraSettings::takeUnfinished()
+{
+    const QVector<QByteArray> v = m_unfinished;
+    m_unfinished.clear();
+    return v;
+}
+
+/* Whether the line is on the disk is seen in the file itself: QSettings goes on without it if the file cannot be written. */
+bool CameraSettings::note(const QByteArray &did, const QString &property, const Attempt &a)
+{
+    const QString line = QString("%1 %2 %3").arg(a.sent ? "sent" : "held", Setting::rawText(a.before), Setting::rawText(a.tried));
+    settings().setValue(key(did, "before", property), line);
+    settings().sync();
+    QFile f(settings().fileName());
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray text = '\n' + f.readAll().replace("\r\n", "\n") + '\n';
+    return text.contains('\n' + did + "\\before\\" + property.toLatin1() + '=' + line.toLatin1() + '\n');
+}
+
+void CameraSettings::drop(const QByteArray &did, Item &i, const QString &property)
+{
+    i.attempts.remove(property);
+    settings().remove(key(did, "before", property));
+    m_version++;
+}
+
+void CameraSettings::end(const QByteArray &did, Item &i, Trial::State state, Problem problem, int code)
+{
+    const QString property = i.run.property;
+    const QJsonValue had = i.run.start.value(property, QJsonValue::Undefined);
+    Attempt &a = i.attempts[property];
+    if (state == Trial::Failed && !i.run.now.isUndefined() && i.run.now == a.before) a.until = QDateTime();     /* there is nothing to go back from */
+    i.run = Run();
+    m_version++;
+    a.state = state;
+    a.problem = problem;
+    a.code = code;
+    if (state == Trial::Unfinished) { a.until = QDateTime(); if (!m_unfinished.contains(did)) m_unfinished << did; }
+    else if (!a.back) a.watched = clock().addSecs(UNDO_SECONDS);
+    if (a.sent || a.back || (!a.before.isUndefined() && had != a.before)) return;
+    /* Nothing was sent, and the camera has the old value. Only the reason is left to be shown. */
+    a.before = QJsonValue(QJsonValue::Undefined);
+    a.until = a.watched = QDateTime();
+    a.state = Trial::Failed;
+    settings().remove(key(did, "before", property));
+}
+
+/* The next request of the trial, if it is time for it. */
+bool CameraSettings::sendTry(const QByteArray &did, Item &i)
+{
+    if (!over(i.run.due)) return false;
+    if (i.run.step != Run::Send) { readAll(did, i.run.number); return true; }
+    const Setting &s = *m_models.original(i.model)->property(i.run.property);
+    Attempt &a = i.attempts[i.run.property];
+    const bool before = a.sent;
+    if (s.readOnly || !s.lists(i.run.value)) { end(did, i, Trial::Failed, NotRead, 0); return false; }
+    a.sent = true;                                              /* the camera may get it even if the app ends now */
+    if (!i.run.back && !note(did, s.id(), a)) { a.sent = before; end(did, i, Trial::Failed, NotStored, 0); return false; }
+    i.run.step = Run::Look;                                     /* there is no second time */
+    if (!i.run.back) {
+        const Setting &now = *m_models.model(i.model)->property(s.id());
+        if (s.name == "power" || now.name == "power") a.until = clock().addSecs(UNDO_SECONDS);
+    }
+    m_values = QMap<QString, QVariant>{ { m_models.model(i.model)->property(s.id())->name, QVariant() } };
+    m_run = i.run.number;
+    send(did, QJsonArray{ QJsonObject{ { "did", QString::fromLatin1(did) }, { "siid", s.siid }, { "piid", s.piid }, { "value", i.run.value } } }, Try);
+    return true;
+}
+
+static bool asleep(const QByteArray &did) { const QWidget *c = cell_find(did); return c && cell_state(c) == CellSleeping; }
+
+/* All settings were read for the trial. */
+void CameraSettings::looked(const QByteArray &did, Item &i, const QMap<QString, Result> &results, Problem problem, int code)
+{
+    Run &r = i.run;
+    Attempt &a = i.attempts[r.property];
+    QMap<QString, QJsonValue> now;
+    for (QMap<QString, Result>::const_iterator x = results.constBegin(); x != results.constEnd(); ++x) if (!x->code) now.insert(m_model.find(x.key())->id(), x->value);
+    const Setting &own = *m_model.property(r.property);
+    const QJsonValue value = now.value(r.property, QJsonValue::Undefined);
+    if (r.step == Run::First) {
+        if (!own.lists(value)) { const Result x = results.value(own.name); end(did, i, Trial::Failed, NotRead, problem ? code : x.code); return; }
+        r.start = now;
+        for (const Setting &s : m_model.settings) if (i.wishes.contains(s.name) || i.checks.contains(s.name)) r.ours << s.id();
+        if (a.before.isUndefined()) { a.before = value; a.sent = false; }       /* the one before the first trial stays */
+        a.unsure = false;
+        a.tried = r.value;
+        a.slept = asleep(did);
+        r.step = Run::Send;
+        note(did, r.property, a);                               /* sendTry() looks whether that is possible */
+        return;
+    }
+    if (!problem) {
+        r.now = value;
+        for (const Setting &s : m_model.settings) {
+            const QString id = s.id();
+            if (r.back || id == r.property || r.ours.contains(id) || i.wishes.contains(s.name) || !now.contains(id) || !r.start.contains(id) || now[id] == r.start[id]) continue;
+            if (s.readOnly && s.type == Setting::Number) continue;      /* the space on the card changes all the time */
+            if (!a.also.contains(id)) a.also << id;
+            if (s.name == "card_recording" || s.origin == "card_recording") a.recording = true;
+            if ((s.name == "power" || s.origin == "power") && !s.fromCamera(now[id]).toBool()) a.off = true;
+        }
+    }
+    if (r.back && !r.now.isUndefined() && r.now == a.before) { const QString property = r.property; i.run = Run(); drop(did, i, property); return; }
+    if (++r.looks < LOOKS) { r.due = clock().addSecs(CHECK_SECONDS[r.looks]); return; }
+    const bool taken = !r.now.isUndefined() && r.now == r.value;
+    if (taken) end(did, i, Trial::Done, NoProblem, 0);
+    else end(did, i, Trial::Failed, r.problem ? r.problem : r.now.isUndefined() ? NoAnswer : NotTaken, r.code);
+}
+
+/* What happens to the camera while a trial is under way and for a while after it. */
+void CameraSettings::watch(const QByteArray &did, Item &i, Reach r)
+{
+    const bool away = r == Offline || r == Gone;
+    if (i.run.number && away) {
+        const bool written = i.run.step == Run::Look;
+        if (written && !i.run.back && r == Offline) i.attempts[i.run.property].off = true;
+        end(did, i, written || i.run.back ? Trial::Unfinished : Trial::Failed, Unreachable, 0);
+    }
+    for (const QString &property : i.attempts.keys()) {
+        Attempt &a = i.attempts[property];
+        const bool watched = a.watched.isValid() && !over(a.watched);
+        if (away) {
+            if (!a.until.isValid() && !watched) continue;
+            a.off = a.off || r == Offline;                      /* and nothing can be written now */
+            a.until = a.watched = QDateTime();
+            a.state = Trial::Unfinished;
+            if (!m_unfinished.contains(did)) m_unfinished << did;
+            m_version++;
+            continue;
+        }
+        const bool running = i.run.property == property;
+        if ((watched || (running && i.run.step == Run::Look && !i.run.back)) && !a.slept && !a.off && asleep(did)) { a.off = true; m_version++; }
+        if (a.off && !a.back && (watched || running) && !a.until.isValid()) { a.until = clock().addSecs(UNDO_SECONDS); m_version++; }
+        if (!a.until.isValid() || !over(a.until) || i.run.number || r != Online) continue;
+        /* Once. If that fails, it is up to the user. */
+        begin(i, property, a.before, true);
     }
 }

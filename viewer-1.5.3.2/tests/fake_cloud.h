@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <new>
 
 static const DWORD F_NEW = 0x506370, F_API = 0x4AAFD0, F_SEND = 0x4ABB30;
@@ -25,6 +26,10 @@ struct FakeCloud {
     int code = 0;                                               /* of the whole answer */
     bool silent = false, keeps = false, cuts = false;           /* no answer; accepts a change without making it; leaves the properties out */
     bool both = false, foreign = false, odd = false;            /* a value beside a code; a property of another camera, too; codes that are no numbers */
+    int refuses = 0;                                            /* the code for each change */
+    bool deaf = false;                                          /* no answer to a change, which is made all the same */
+    QString hates;                                              /* "siid.piid": a request with it is refused as a whole, with -704040003 */
+    std::function<void(const QJsonArray &)> then;               /* after a change, on the thread of the request */
     int delay = 0;                                              /* ms in an event loop, as in the app */
     int size = 0, made = 0, gone = 0, inside = 0, nested = 0, done = 0, wrong = 0;
     bool full = false;                                          /* the last wait was as long as it should be */
@@ -55,11 +60,13 @@ static int __fastcall f_send(void *, void *, void *, const QString *path, const 
     cloud.inside--; cloud.done++;
     if (cloud.silent) return 1;
     if (cloud.code) { *answer = QJsonObject{ { "code", cloud.code }, { "message", "x" } }; return 0; }
+    if (!cloud.hates.isEmpty()) for (const QJsonValue &x : params) if (QString("%1.%2").arg(x.toObject().value("siid").toInt()).arg(x.toObject().value("piid").toInt()) == cloud.hates) { *answer = QJsonObject{ { "code", -704040003 } }; return 0; }
+    const bool set = path->endsWith("/set");
     QJsonArray result;
     if (!cloud.cuts) for (const QJsonValue &x : params) {
         QJsonObject o = x.toObject();
         const QString k = QString("%1/%2.%3").arg(o.value("did").toString()).arg(o.value("siid").toInt()).arg(o.value("piid").toInt());
-        const int code = cloud.codes.value(k);
+        const int code = set && cloud.refuses ? cloud.refuses : cloud.codes.value(k);
         o.insert("code", code); o.insert("exe_time", 0);
         if (path->endsWith("/set")) { if (!code && !cloud.keeps) cloud.values[k] = o.value("value"); o.remove("value"); }
         else if (!code || cloud.both) o.insert("value", cloud.values.value(k));
@@ -67,6 +74,8 @@ static int __fastcall f_send(void *, void *, void *, const QString *path, const 
         result << o;
         if (cloud.foreign) { o.insert("did", "99"); o.insert("value", !o.value("value").toBool()); result << o; }
     }
+    if (set && cloud.then) cloud.then(params);
+    if (set && cloud.deaf) return 1;
     *answer = QJsonObject{ { "code", 0 }, { "message", "ok" }, { "result", result } };
     return 0;
 }

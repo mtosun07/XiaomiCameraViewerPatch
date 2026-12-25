@@ -1,5 +1,9 @@
 /* The settings of the cameras: what is known of them, and what the user wants changed. A change waits until the camera is
- * online, also over restarts of the app, and counts as applied once the camera has been asked for it again. */
+ * online, also over restarts of the app, and counts as applied once the camera has been asked for it again.
+ *
+ * A setting that was not compared with any camera (Setting::Untested) can only be tried: its change does not wait, is sent once and
+ * is never repeated. Before that the value that the camera has is stored on the disk, as the camera calls it, so that the user can
+ * go back to it whatever the setting turns out to be. */
 #ifndef CAMERA_SETTINGS_H
 #define CAMERA_SETTINGS_H
 #include "cloud.h"
@@ -7,12 +11,20 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QMap>
+#include <QSet>
 
 class CameraSettings : public QObject {
 public:
     enum Reach { Gone, Unclear, Offline, Online };              /* Gone: the app has no such camera now; Unclear: it still finds out */
     enum State { Settled, Waiting, Sending, Failed };           /* Sending: also until the camera was asked again */
-    enum Problem { NoProblem, Refused, NoAnswer, NotTaken };    /* stored as numbers. NotTaken: accepted, but the camera has another value */
+    enum Problem {                                              /* stored as numbers */
+        NoProblem, Refused, NoAnswer,
+        NotTaken,                                               /* accepted, but the camera has another value */
+        /* only for a trial, and never stored: */
+        NotRead,                                                /* the value that the camera has is not known, so there would be no way back */
+        NotStored,                                              /* it could not be written to the disk */
+        Unreachable                                             /* the camera went offline or away */
+    };
     struct Known {
         QVariant value;                                         /* invalid: it was never read, or what the camera has is not known here */
         QDateTime read;
@@ -21,6 +33,24 @@ public:
     };
     struct Change { QVariant value; State state = Settled; Problem problem = NoProblem; int code = 0; };     /* value: that the user wants; the problem of the last try, and the number that came with it */
     struct Applied { QByteArray did; QString name; QVariant value; };
+    struct Trial {
+        enum State {
+            None, Running,
+            Done,                                               /* the camera has the value; what it means is another question */
+            Failed,
+            Unfinished                                          /* the app ended or the camera went away before its end */
+        };
+        State state = None;
+        bool back = false;                                      /* this is about the way back to the old value */
+        QJsonValue before = QJsonValue::Undefined;              /* as the camera calls it, before the first trial; undefined: nothing was written */
+        QJsonValue tried = QJsonValue::Undefined;
+        Problem problem = NoProblem;
+        int code = 0;
+        QStringList also;                                       /* names of other settings that have changed with it */
+        bool off = false;                                       /* the camera has stopped filming after it */
+        bool recording = false;                                 /* the recording to the card has changed with it */
+        int seconds = -1;                                       /* until the old value is written again without being asked for; -1: never */
+    };
 
     CameraSettings(const QJsonObject &models, QObject *parent, const QJsonObject &untested = QJsonObject());
     bool available() const { return !m_off && Cloud::there(); } /* false: not the version of the app that this was made for */
@@ -35,6 +65,18 @@ public:
     bool want(const QByteArray &did, const QString &name, const QVariant &value);      /* takes the place of an earlier wish; false: the setting does not have this value or cannot be changed */
     void cancel(const QByteArray &did, const QString &name);    /* what is on its way is not taken back */
     void cancel(const QByteArray &did);
+
+    /* want() begins a trial for a setting that was not compared. It is refused if the camera is not online, if its value was not read
+     * or not understood, if another trial is under way, or if the user has not been told what an untested model is. */
+    Trial trial(const QByteArray &did, const QString &name);
+    bool trying(const QByteArray &did);                         /* nothing else should be changed now, or it is not clear what did what */
+    bool tried(const QByteArray &did);                          /* there is an old value that the user has not decided about */
+    bool goBack(const QByteArray &did, const QString &name);    /* writes the old value, once; it is forgotten when the camera has it. false: not possible now */
+    bool keep(const QByteArray &did, const QString &name);      /* the user wants the new value: the old one is forgotten */
+    bool risky(const QByteArray &did, const QString &name);     /* the user is to be asked first: the camera may stop filming or recording */
+    QVector<QByteArray> takeUnfinished();                       /* cameras with a trial that has no end; since the last call */
+    static bool understood(const QString &model);               /* the user knows that nobody has compared these settings */
+    void understand(const QString &model);
     QVector<Applied> takeApplied();                             /* since the last call */
 
     /* Corrections, for all cameras of a model; see Corrections. What was known of the settings that get another meaning is read
@@ -54,7 +96,7 @@ public:
     static QDateTime (*clock)();
 
 private:
-    enum Kind { Nothing, All, Some, Write };                    /* All and Some are read */
+    enum Kind { Nothing, All, Some, Write, Try };               /* All and Some are read; Try writes a value as the camera calls it */
     struct Wish {
         QVariant value;
         bool accepted = false;                                  /* by the cloud: the camera is to be asked again */
@@ -65,6 +107,35 @@ private:
         int code = 0;
         QDateTime due;                                          /* invalid: now */
     };
+    struct Attempt {                                            /* the trials of a property, from the first one until the user decides */
+        Trial::State state = Trial::None;
+        bool back = false;
+        QJsonValue before = QJsonValue::Undefined, tried = QJsonValue::Undefined;
+        bool sent = false;                                      /* perhaps: this is stored before the request */
+        bool unsure = false;                                    /* from the file and not sent: only of interest if the camera has another value */
+        Problem problem = NoProblem;
+        int code = 0;
+        QStringList also;                                       /* properties */
+        bool off = false, recording = false;
+        bool slept = false;                                     /* the camera was asleep before */
+        QDateTime until;                                        /* then the old value is written; invalid: never */
+        QDateTime watched;                                      /* until then the camera may still turn itself off because of it */
+    };
+    struct Run {                                                /* the trial that is under way */
+        enum Step { First, Send, Look };                        /* read all; write; read all again */
+        int number = 0;                                         /* 0: there is none */
+        QString property;
+        QJsonValue value;
+        bool back = false;
+        Step step = First;
+        QMap<QString, QJsonValue> start;                        /* what all properties had before */
+        QSet<QString> ours;                                     /* that are changed by the user at the same time */
+        QJsonValue now = QJsonValue::Undefined;
+        int looks = 0;
+        Problem problem = NoProblem;                            /* of the write request */
+        int code = 0;
+        QDateTime due;
+    };
     struct Item {
         bool loaded = false;
         QString model;
@@ -72,10 +143,16 @@ private:
         QMap<QString, Known> known;
         QMap<QString, Wish> wishes;
         QMap<QString, QDateTime> checks;                        /* settings to be read again, and when */
+        QMap<QString, Attempt> attempts;                        /* by the property */
+        Run run;
+        bool split = false;                                     /* the camera refuses a request for all settings, but not one for each service */
     };
     struct Result { bool there = false; int code = 0; QJsonValue value; };
     Item *item(const QByteArray &did);                          /* read from settings.ini once the model is known; nullptr before that */
     void next();
+    void send(const QByteArray &did, const QJsonArray &params, Kind kind);
+    void readAll(const QByteArray &did, int run);
+    void readPart(const QByteArray &did);
     bool sendWrite(const QByteArray &did, const Item &i);
     bool sendCheck(const QByteArray &did, const Item &i);
     void request(Kind kind, const QByteArray &did, const QMap<QString, QVariant> &values);      /* values: only used for Write */
@@ -87,6 +164,14 @@ private:
     void forget(const QByteArray &did, const QString &name);
     void know(const QByteArray &did, Item &i, const Setting &s, const Known &k);
     void redefine(const QString &model, const Model &before);
+    bool tryOut(const QByteArray &did, Item &i, const Setting &s, const QVariant &value);
+    void begin(Item &i, const QString &property, const QJsonValue &value, bool back);
+    bool sendTry(const QByteArray &did, Item &i);
+    void looked(const QByteArray &did, Item &i, const QMap<QString, Result> &results, Problem problem, int code);
+    void end(const QByteArray &did, Item &i, Trial::State state, Problem problem, int code);
+    void watch(const QByteArray &did, Item &i, Reach r);
+    bool note(const QByteArray &did, const QString &property, const Attempt &a);
+    void drop(const QByteArray &did, Item &i, const QString &property);
 
     Corrections m_models;
     QHash<QString, int> m_revisions;                            /* of the definitions of the models, since the start */
@@ -94,6 +179,8 @@ private:
     QList<QByteArray> m_reads;
     QVector<Applied> m_applied;
     QVector<Dropped> m_dropped;
+    QVector<QByteArray> m_unfinished;
+    int m_number = 0;                                           /* of the last trial */
     Cloud m_cloud;
     bool m_off = false;                                         /* the functions of the app are not the expected ones */
     int m_version = 0;
@@ -104,5 +191,10 @@ private:
     QString m_name;                                             /* of the model */
     Model m_model;                                              /* as it was when the request was made: the answer is about this one */
     int m_revision = 0;
+    int m_run = 0;                                              /* the trial that it is for; 0: none */
+    int m_service = 0;                                          /* All: it asked only for this one; 0: for everything */
+    QList<int> m_services;                                      /* All: those that are still to be asked for */
+    bool m_some = false;                                        /* All: at least one service has answered */
+    QMap<QString, Result> m_results;                            /* All: of the requests before it */
 };
 #endif

@@ -52,7 +52,7 @@ static QString line(const Sent &r)
     return r.path.mid(15) + ' ' + l.join(' ');
 }
 static QString stored(const char *what) { return settings().value(QString("camera/11/") + what).toString(); }
-static void fresh() { settings().clear(); QMutexLocker l(&cloud.lock); cloud.sent.clear(); cloud.values.clear(); cloud.codes.clear(); cloud.done = cloud.code = cloud.delay = 0; cloud.silent = cloud.keeps = cloud.cuts = cloud.both = cloud.foreign = cloud.odd = false; }
+static void fresh() { settings().clear(); QMutexLocker l(&cloud.lock); cloud.sent.clear(); cloud.values.clear(); cloud.codes.clear(); cloud.done = cloud.code = cloud.delay = 0; cloud.silent = cloud.keeps = cloud.cuts = cloud.both = cloud.foreign = cloud.odd = cloud.deaf = false; cloud.refuses = 0; cloud.hates.clear(); cloud.then = nullptr; }
 
 static QString described(const Model &m)
 {
@@ -336,6 +336,193 @@ static void corrections()
     late("13", [&] { s.read("13"); }, [&] { CHECK(s.correct(C201, "2.5", named("time_stamp", nullptr, true, true))); }); CHECK(count() == 2);        /* another model */
 }
 
+/* ---- trials ---- */
+
+static void put(const char *id, const QJsonValue &v) { QMutexLocker l(&cloud.lock); cloud.values[id] = v; }
+static int sets() { QMutexLocker l(&cloud.lock); int n = 0; for (const Sent &r : cloud.sent) n += r.path.endsWith("set"); return n; }
+static Sent lastSet() { QMutexLocker l(&cloud.lock); for (int i = cloud.sent.size() - 1; i >= 0; i--) if (cloud.sent[i].path.endsWith("set")) return cloud.sent[i]; return Sent(); }
+static QByteArray onDisk() { QFile f(settings().fileName()); return f.open(QIODevice::ReadOnly) ? f.readAll().replace("\r\n", "\n") : QByteArray(); }
+static QString before(const char *id) { return stored((QByteArray("before/") + id).constData()); }
+static void usual() { fresh(); for (const auto &v : QVector<QPair<const char *, QJsonValue>>{ { "2.1", true }, { "2.3", 0 }, { "2.4", 0 }, { "2.5", true }, { "2.7", false }, { "2.9", false }, { "2.11", 2 }, { "3.1", 0 }, { "3.2", 1000 }, { "3.3", 500 }, { "3.4", 500 }, { "3.5", true }, { "4.1", true }, { "5.1", true }, { "5.2", 5 }, { "5.3", 1 }, { "5.4", "08:00:00" }, { "5.5", "20:00:00" } }) put((QByteArray("11/") + v.first).constData(), v.second); }
+/* A camera of an untested model, and settings that have read it. */
+struct T { Cam a; S s; T() : a("11", 2, C302N), s(models(), nullptr, untested()) { s.understand(C302N); s.read("11"); settle(); { QMutexLocker l(&cloud.lock); cloud.sent.clear(); cloud.done = 0; } } S::Trial of(const char *name) { return s.trial("11", name); } void looks() { step(s, 2); step(s, 3); step(s, 5); } };
+
+static void trying()
+{
+    /* what has to be there first */
+    usual();
+    {
+        Cam a("11", 2, C302N); S s(models(), nullptr, untested()); CHECK(!s.want("11", "time_stamp", false)); s.read("11"); settle(); CHECK(s.known("11", "time_stamp").value == QVariant(true));
+        CHECK(!S::understood(C302N) && !s.want("11", "time_stamp", false)); const int v = s.version(); s.understand(C302N); CHECK(S::understood(C302N) && !S::understood("isa.camera.hlc6") && s.version() != v);
+        a.con.state = 11; CHECK(!s.want("11", "time_stamp", false)); a.con.state = 1; CHECK(!s.want("11", "time_stamp", false)); a.con.state = 2;
+        CHECK(!s.want("11", "time_stamp", true) && !s.want("11", "time_stamp", 0) && !s.want("11", "card_recording", "never") && !s.want("11", "card_status", "full") && !s.goBack("11", "time_stamp") && !s.keep("11", "time_stamp"));        /* it has this value already; not a value; to be compared first; nothing to go back to */
+        put("11/2.3", 7); cloud.codes["11/2.5"] = -704040003; s.read("11"); settle(); CHECK(!s.want("11", "night_vision", "on") && !s.want("11", "time_stamp", false)); cloud.codes.clear();
+        step(s, 4000); CHECK(sets() == 0 && !settings().allKeys().join(' ').contains("before") && !settings().allKeys().join(' ').contains("wanted") && !s.trying("11") && !s.tried("11"));
+    }
+    /* the whole way: all is read, the old value is on the disk, then one request, then three looks whatever they show; and back */
+    usual();
+    {
+        T t; static bool good; good = false; cloud.then = [](const QJsonArray &) { good = onDisk().contains("\n11\\before\\2.5=sent true false\n"); };
+        CHECK(t.s.want("11", "time_stamp", false) && t.of("time_stamp").state == S::Trial::Running && t.s.trying("11") && t.s.change("11", "time_stamp").state == S::Sending && t.s.change("11", "time_stamp").value == QVariant(false) && !t.s.want("11", "low_light_colour", true) && !t.s.want("11", "time_stamp", true)); settle();
+        CHECK(count() == 2 && cloud.sent[0].path.endsWith("get") && cloud.sent[0].params.size() == 18 && line(last()) == "set 2.5=false" && good && before("2.5") == "sent true false" && t.s.tried("11"));
+        for (int look : { 2, 3, 5 }) { CHECK(t.of("time_stamp").state == S::Trial::Running && !t.s.keep("11", "time_stamp") && !t.s.goBack("11", "time_stamp")); const int n = count(); step(t.s, look - 1); CHECK(count() == n); step(t.s, 1); CHECK(count() == n + 1 && last().params.size() == 18 && last().path.endsWith("get")); }
+        const S::Trial r = t.of("time_stamp"); CHECK(r.state == S::Trial::Done && !r.back && r.before == QJsonValue(true) && r.tried == QJsonValue(false) && r.also.isEmpty() && !r.off && !r.recording && r.seconds == -1 && !t.s.trying("11") && t.s.tried("11") && t.s.takeApplied().isEmpty() && t.s.change("11", "time_stamp").state == S::Settled && t.s.known("11", "time_stamp").value == QVariant(false));
+        step(t.s, 100000); CHECK(sets() == 1 && count() == 5 && t.of("time_stamp").state == S::Trial::Done && before("2.5") == "sent true false" && t.s.takeUnfinished().isEmpty());
+        /* another trial of the same setting, and of a second one: the first value stays */
+        CHECK(t.s.want("11", "time_stamp", true)); settle(); t.looks(); CHECK(before("2.5") == "sent true true" && t.of("time_stamp").before == QJsonValue(true)); CHECK(t.s.want("11", "time_stamp", false)); settle(); t.looks();
+        cloud.then = nullptr; CHECK(t.s.want("11", "night_vision", "auto")); settle(); t.looks(); CHECK(before("2.3") == "sent 0 2" && before("2.5") == "sent true false" && t.of("night_vision").state == S::Trial::Done && t.of("time_stamp").state == S::Trial::Done);
+        CHECK(t.s.keep("11", "time_stamp") && before("2.5").isEmpty() && t.of("time_stamp").state == S::Trial::None && !t.s.keep("11", "time_stamp") && t.s.tried("11"));
+        const int n = count(); CHECK(t.s.goBack("11", "night_vision") && t.s.change("11", "night_vision").value == QVariant("off") && t.of("night_vision").back); settle(); CHECK(count() == n + 1 && line(last()) == "set 2.3=0" && before("2.3") == "sent 0 2"); step(t.s, 2);
+        CHECK(count() == n + 2 && before("2.3").isEmpty() && t.of("night_vision").state == S::Trial::None && !t.s.tried("11") && t.s.known("11", "night_vision").value == QVariant("off")); step(t.s, 4000); CHECK(count() == n + 2);
+    }
+    /* the way back does not look at the meaning: this one was corrected in between, and is even locked now */
+    usual();
+    {
+        T t; t.s.want("11", "night_vision", "auto"); settle(); t.looks(); CHECK(t.s.correct(C302N, "2.3", named("night_vision", "off=2 on=1 auto=0"))); settle(); CHECK(t.s.known("11", "night_vision").value == QVariant("off") && t.of("night_vision").before == QJsonValue(0));
+        CHECK(t.s.correct(C302N, "2.3", plainly(Correction::Useless)) && t.of("2.3").state == S::Trial::Done && t.s.goBack("11", "2.3")); settle(); CHECK(line(lastSet()) == "set 2.3=0"); step(t.s, 2); CHECK(before("2.3").isEmpty());
+    }
+    /* a number without a meaning is no choice, but the way back to it is open */
+    usual(); { T t; CHECK(t.s.correct(C302N, "2.3", named("night_vision", "on=1 auto=2"))); settle(); CHECK(!t.s.known("11", "night_vision").value.isValid() && t.s.want("11", "night_vision", "auto")); settle(); t.looks(); CHECK(t.s.goBack("11", "night_vision") && !t.s.change("11", "night_vision").value.isValid()); settle(); CHECK(line(last()) == "set 2.3=0"); }
+}
+
+/* Nothing is sent that is not on the disk before. */
+static void notStored()
+{
+    usual(); T t; settings().sync(); const std::wstring f = settings().fileName().toStdWString(); CHECK(SetFileAttributesW(f.c_str(), FILE_ATTRIBUTE_READONLY));
+    CHECK(t.s.want("11", "time_stamp", false)); settle(); step(t.s, 5); CHECK(sets() == 0 && t.of("time_stamp").state == S::Trial::Failed && t.of("time_stamp").problem == S::NotStored && t.of("time_stamp").before.isUndefined() && !t.s.trying("11") && !t.s.tried("11"));
+    SetFileAttributesW(f.c_str(), FILE_ATTRIBUTE_NORMAL); settings().sync(); CHECK(!onDisk().contains("before")); CHECK(t.s.want("11", "time_stamp", false)); settle(); CHECK(sets() == 1 && onDisk().contains("\n11\\before\\2.5=sent true false\n")); t.looks();
+    /* one that is not written for the second time leaves the first one as it is */
+    SetFileAttributesW(f.c_str(), FILE_ATTRIBUTE_READONLY); t.s.want("11", "time_stamp", true); settle(); step(t.s, 5); CHECK(sets() == 1 && t.of("time_stamp").problem == S::NotStored && t.of("time_stamp").before == QJsonValue(true)); SetFileAttributesW(f.c_str(), FILE_ATTRIBUTE_NORMAL); settings().sync(); CHECK(t.s.goBack("11", "time_stamp")); settle(); CHECK(sets() == 2);
+}
+
+/* Whatever goes wrong, there is no second request, and the old value stays until the user decides. */
+static void failing()
+{
+    struct Way { std::function<void()> begin; S::Trial::State state; S::Problem problem; int code; };
+    const Way ways[] = {
+        { [] { cloud.refuses = -704030023; }, S::Trial::Failed, S::Refused, -704030023 }, { [] { cloud.refuses = -704042011; }, S::Trial::Failed, S::Refused, -704042011 },
+        { [] { cloud.keeps = true; }, S::Trial::Failed, S::NotTaken, 0 }, { [] { cloud.keeps = cloud.deaf = true; }, S::Trial::Failed, S::NoAnswer, 0 }, { [] { cloud.deaf = true; }, S::Trial::Done, S::NoProblem, 0 } };
+    for (const Way &w : ways) {
+        usual(); T t; w.begin(); CHECK(t.s.want("11", "time_stamp", false)); settle(); t.looks();
+        const S::Trial r = t.of("time_stamp"); CHECK(r.state == w.state && r.problem == w.problem && r.code == w.code && r.before == QJsonValue(true) && before("2.5") == "sent true false" && t.s.change("11", "time_stamp").state == S::Settled); const int n = count();
+        for (int i = 0; i < 6; i++) step(t.s, 300); t.a.con.state = 11; step(t.s, 5); t.a.con.state = 2; step(t.s, 5); step(t.s, 4000); CHECK(sets() == 1 && count() == n && before("2.5") == "sent true false");
+    }
+    /* nothing can be read: nothing is sent; or after it: the end is not known */
+    usual(); { T t; cloud.silent = true; t.s.want("11", "time_stamp", false); settle(); step(t.s, 100); CHECK(count() == 1 && t.of("time_stamp").state == S::Trial::Failed && t.of("time_stamp").problem == S::NotRead && t.of("time_stamp").before.isUndefined() && before("2.5").isEmpty()); }
+    usual(); { T t; put("11/2.5", 5); t.s.want("11", "time_stamp", false); settle(); CHECK(sets() == 0 && t.of("time_stamp").problem == S::NotRead); }
+    usual(); { T t; cloud.then = [](const QJsonArray &) { cloud.silent = true; }; t.s.want("11", "time_stamp", false); settle(); t.looks(); CHECK(sets() == 1 && t.of("time_stamp").state == S::Trial::Failed && t.of("time_stamp").problem == S::NoAnswer && before("2.5") == "sent true false"); }
+    /* the camera has it only at the last look, or loses it again */
+    usual(); { T t; cloud.keeps = true; t.s.want("11", "time_stamp", false); settle(); step(t.s, 2); step(t.s, 3); put("11/2.5", false); step(t.s, 5); CHECK(t.of("time_stamp").state == S::Trial::Done); }
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); step(t.s, 2); step(t.s, 3); put("11/2.5", true); step(t.s, 5); CHECK(t.of("time_stamp").state == S::Trial::Failed && t.of("time_stamp").problem == S::NotTaken && t.s.tried("11")); }
+    /* the way back fails: once, too; the user can ask for it again */
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); t.looks(); cloud.keeps = true; CHECK(t.s.goBack("11", "time_stamp")); settle(); t.looks(); step(t.s, 4000); const S::Trial r = t.of("time_stamp"); CHECK(sets() == 2 && r.state == S::Trial::Failed && r.back && r.problem == S::NotTaken && r.before == QJsonValue(true) && before("2.5") == "sent true false"); cloud.keeps = false; CHECK(t.s.goBack("11", "time_stamp")); settle(); step(t.s, 2); CHECK(sets() == 3 && !t.s.tried("11")); }
+
+    /* the camera goes away: before the request, after it, and on the way back */
+    usual(); { T t; cloud.delay = 80; t.s.want("11", "time_stamp", false); CHECK(wait([] { return count() == 1; })); t.a.con.state = 11; wait([] { return cloud.done == 1; }); settle(); cloud.delay = 0; step(t.s, 2); CHECK(t.of("time_stamp").state == S::Trial::Failed && t.of("time_stamp").problem == S::Unreachable && !t.s.trying("11") && !t.s.goBack("11", "time_stamp")); t.a.con.state = 2; step(t.s, 5); step(t.s, 4000); CHECK(count() == 1 && before("2.5").isEmpty() && t.s.takeUnfinished().isEmpty()); }
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); t.a.con.state = 11; step(t.s, 2); const S::Trial r = t.of("time_stamp"); CHECK(r.state == S::Trial::Unfinished && r.off && r.seconds == -1 && !t.s.trying("11") && t.s.takeUnfinished() == QVector<QByteArray>{ "11" } && t.s.takeUnfinished().isEmpty() && !t.s.goBack("11", "time_stamp")); t.a.con.state = 2; step(t.s, 5); step(t.s, 4000); CHECK(sets() == 1 && count() == 2 && t.s.goBack("11", "time_stamp")); settle(); step(t.s, 2); CHECK(sets() == 2 && !t.s.tried("11")); }
+    usual(); { T t; cloud.delay = 80; t.s.want("11", "time_stamp", false); CHECK(wait([] { return count() == 2; })); FakeCamera *c = t.a.camera; t.a.camera = nullptr; t.s.step(); wait([] { return cloud.done == 2; }); settle(); cloud.delay = 0; step(t.s, 2); t.a.camera = c; step(t.s, 5); CHECK(count() == 2 && t.of("time_stamp").state == S::Trial::Unfinished && !t.of("time_stamp").off && before("2.5") == "sent true false"); }        /* logged out while the request was on its way */
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); t.looks(); t.s.goBack("11", "time_stamp"); settle(); t.a.con.state = 11; step(t.s, 2); t.a.con.state = 2; step(t.s, 4000); CHECK(sets() == 2 && t.of("time_stamp").state == S::Trial::Unfinished && t.of("time_stamp").back && before("2.5") == "sent true false"); }
+}
+
+/* The app ends at any time. */
+static void unfinished()
+{
+    const auto again = [](const QString &line, const QJsonValue &has, std::function<void(T &)> f) { usual(); settings().setValue("camera/11/before/2.5", line); put("11/2.5", has); T t; f(t); CHECK(sets() == 0); };
+    again("sent true false", false, [](T &t) { CHECK(t.of("time_stamp").state == S::Trial::Unfinished && t.of("time_stamp").before == QJsonValue(true) && t.of("time_stamp").tried == QJsonValue(false) && t.s.takeUnfinished().size() == 1 && t.s.tried("11") && !t.s.trying("11")); step(t.s, 5); step(t.s, 4000); });       /* nothing is written without being asked for */
+    again("sent true false", true, [](T &t) { CHECK(t.of("time_stamp").state == S::Trial::Unfinished && before("2.5") == "sent true false"); });      /* the camera can still take it */
+    again("held true false", true, [](T &t) { CHECK(t.of("time_stamp").state == S::Trial::None && before("2.5").isEmpty() && t.s.takeUnfinished().isEmpty() && !t.s.tried("11")); });        /* it was never sent */
+    again("held true false", false, [](T &t) { CHECK(t.of("time_stamp").state == S::Trial::Unfinished && before("2.5") == "held true false"); });
+    for (const char *line : { "", "true false", "sent true", "gone true false", "sent 1 0", "sent yes no", "sent true false x", "sent  false" }) again(line, false, [](T &t) { CHECK(t.of("time_stamp").state == S::Trial::None && !t.s.goBack("11", "time_stamp") && !t.s.tried("11")); });
+    usual(); settings().setValue("camera/11/before/2.3", "sent 7 1"); settings().setValue("camera/11/before/3.1", "sent 1 0"); settings().setValue("camera/11/before/9.9", "sent 1 0"); settings().setValue("camera/11/before/5.2", "sent 31 5"); { T t; CHECK(!t.s.tried("11") && !t.s.goBack("11", "night_vision") && !t.s.goBack("11", "card_status")); }        /* what no definition allows */
+    /* before the camera was read, one that was not sent is not told; the camera with an old trial is found at the start */
+    usual(); settings().setValue("camera/11/before/2.5", "held true false"); { Cam a("11", 2, C302N); S s(models(), nullptr, untested()); step(s); CHECK(s.trial("11", "time_stamp").state == S::Trial::None && !s.tried("11") && s.takeUnfinished().isEmpty()); }
+    settings().setValue("camera/11/before/2.5", "sent true false"); { S s(models(), nullptr, untested()); step(s); CHECK(s.takeUnfinished().isEmpty()); Cam a("11", 11, C302N); step(s); CHECK(s.takeUnfinished().size() == 1 && count() == 0 && before("2.5") == "sent true false"); }
+    /* really in the middle */
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); step(t.s, 2); } { T t; CHECK(t.of("time_stamp").state == S::Trial::Unfinished && t.s.goBack("11", "time_stamp")); settle(); step(t.s, 2); CHECK(line(lastSet()) == "set 2.5=true" && !t.s.tried("11")); }
+    /* a change of a setting that was not compared is not taken from the file, even if a line there says that the user has compared it */
+    usual(); settings().setValue("camera/11/wanted/time_stamp", "false"); settings().setValue("camera/11/wanted/card_recording", "always"); write(C302N, "2.11", "card_recording never=0 motion=1 always=2 / untested card_recording always=0 motion=1 never=2 doubt / compared");
+    { T t; step(t.s, 5); step(t.s, 4000); CHECK(sets() == 0 && !settings().allKeys().join(' ').contains("wanted") && t.s.known("11", "card_recording").value == QVariant("always")); }
+}
+
+/* What else happens to the camera. */
+static void sideEffects()
+{
+    usual(); { T t; cloud.then = [](const QJsonArray &) { cloud.values["11/2.7"] = true; cloud.values["11/3.3"] = 400; cloud.values["11/3.1"] = 2; }; t.s.want("11", "time_stamp", false); settle(); t.looks(); const S::Trial r = t.of("time_stamp"); CHECK(r.also.toSet() == QSet<QString>({ "low_light_colour", "card_status" }) && !r.off && !r.recording && r.seconds == -1); }        /* the space on the card says nothing */
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); step(t.s, 2); step(t.s, 3); CHECK(t.of("time_stamp").also.isEmpty()); put("11/2.11", 0); step(t.s, 5); CHECK(t.of("time_stamp").also == QStringList("card_recording") && t.of("time_stamp").recording && !t.of("time_stamp").off); t.s.goBack("11", "time_stamp"); put("11/2.11", 1); settle(); step(t.s, 2); CHECK(!t.s.tried("11")); }
+    /* it turns the camera off, whatever its name is: after a minute the old value is written, once */
+    for (int way = 0; way < 3; way++) {
+        usual(); T t; if (!way) cloud.then = [](const QJsonArray &p) { cloud.values["11/2.1"] = p[0].toObject().value("value"); };
+        CHECK(t.s.want("11", "time_stamp", false)); settle(); if (way == 1) t.a.con.state = 3; t.looks(); if (way == 2) { step(t.s, 40); CHECK(t.of("time_stamp").seconds == -1); t.a.con.state = 3; step(t.s, 5); }
+        const int left = t.of("time_stamp").seconds; CHECK(t.of("time_stamp").off && left > 45 && left <= 60 && t.s.trying("11") && !t.s.want("11", "low_light_colour", true) && t.of("time_stamp").state == S::Trial::Done);
+        step(t.s, left - 1); CHECK(sets() == 1 && t.of("time_stamp").seconds == 1); step(t.s, 1); CHECK(sets() == 2 && line(lastSet()) == "set 2.5=true"); step(t.s, 2); CHECK(!t.s.tried("11") && !t.s.trying("11")); step(t.s, 4000); CHECK(sets() == 2);
+    }
+    usual(); { T t; cloud.then = [](const QJsonArray &) { cloud.values["11/2.1"] = false; cloud.keeps = true; }; t.s.want("11", "time_stamp", false); settle(); t.looks(); step(t.s, 60); t.looks(); for (int i = 0; i < 5; i++) step(t.s, 61); CHECK(sets() == 2 && t.of("time_stamp").back && t.of("time_stamp").off && t.of("time_stamp").state == S::Trial::Failed && t.of("time_stamp").seconds == -1); }        /* once also if that fails */
+    usual(); { T t; t.s.want("11", "time_stamp", false); settle(); t.looks(); step(t.s, 61); t.a.con.state = 3; step(t.s, 5); CHECK(!t.of("time_stamp").off && t.of("time_stamp").seconds == -1); }      /* much later that has another reason */
+    usual(); { T t; t.a.con.state = 3; t.s.want("11", "time_stamp", false); settle(); t.looks(); step(t.s, 5); CHECK(!t.of("time_stamp").off); }        /* it was asleep before */
+
+    /* "Camera on" itself: always */
+    usual(); { T t; CHECK(t.s.want("11", "power", false)); settle(); CHECK(t.of("power").seconds == 60); t.looks(); CHECK(t.of("power").seconds == 50 && t.of("power").state == S::Trial::Done && !t.s.want("11", "power", true)); step(t.s, 49); CHECK(sets() == 1); step(t.s, 1); CHECK(line(lastSet()) == "set 2.1=true"); step(t.s, 2); CHECK(!t.s.tried("11")); }
+    usual(); { T t; t.s.want("11", "power", false); settle(); t.looks(); CHECK(t.s.keep("11", "power") && !t.s.trying("11")); step(t.s, 100); CHECK(sets() == 1); }
+    usual(); { T t; t.s.want("11", "power", false); settle(); t.looks(); CHECK(t.s.goBack("11", "power")); settle(); step(t.s, 2); CHECK(sets() == 2 && !t.s.tried("11")); step(t.s, 100); CHECK(sets() == 2); }
+    usual(); { T t; cloud.refuses = -4003; t.s.want("11", "power", false); settle(); t.looks(); CHECK(t.of("power").seconds == -1 && t.of("power").state == S::Trial::Failed); step(t.s, 100); CHECK(sets() == 1); }
+    usual(); { T t; t.s.want("11", "power", false); settle(); t.looks(); cloud.keeps = true; step(t.s, 50); t.looks(); CHECK(sets() == 2 && t.of("power").back && t.of("power").state == S::Trial::Failed && t.of("power").seconds == -1); for (int i = 0; i < 5; i++) step(t.s, 61); CHECK(sets() == 2); }        /* the way back fails: not again */
+    usual(); { T t; t.s.want("11", "power", false); settle(); t.looks(); t.a.con.state = 11; step(t.s, 5); CHECK(t.of("power").state == S::Trial::Unfinished && t.of("power").seconds == -1 && t.s.takeUnfinished().size() == 1); t.a.con.state = 2; step(t.s, 5); step(t.s, 100); CHECK(sets() == 1 && before("2.1") == "sent true false"); }        /* offline: it is not made up for */
+    usual(); { T t; t.s.want("11", "power", false); settle(); t.looks(); } { T t; step(t.s, 5); step(t.s, 100); CHECK(sets() == 0 && t.of("power").state == S::Trial::Unfinished && t.of("power").seconds == -1); }        /* nor after another start */
+    /* under another name it is the same */
+    usual(); { T t; CHECK(t.s.correct(C302N, "2.1", swapped("2.5"))); settle(); CHECK(t.s.risky("11", "power") && t.s.risky("11", "time_stamp") && t.s.want("11", "time_stamp", false)); settle(); CHECK(line(last()) == "set 2.1=false" && t.of("time_stamp").seconds == 60); t.looks(); t.s.keep("11", "time_stamp"); CHECK(t.s.want("11", "power", false)); settle(); CHECK(line(last()) == "set 2.5=false" && t.of("power").seconds == 60); }
+    /* before which change the user is asked */
+    usual(); { T t; for (const char *n : { "power", "card_recording", "motion_detection", "motion_from", "motion_to" }) CHECK(t.s.risky("11", n)); for (const char *n : { "time_stamp", "motion_interval", "nothing" }) CHECK(!t.s.risky("11", n));
+      CHECK(t.s.correct(C302N, "2.11", named("card_recording", "always=0 motion=1 never=2", true))); settle(); CHECK(!t.s.risky("11", "motion_detection") && !t.s.risky("11", "card_recording") && t.s.risky("11", "power")); put("11/2.11", 1); t.s.read("11"); settle(); CHECK(t.s.risky("11", "motion_from")); Cam c("12", 2, C201); CHECK(!t.s.risky("12", "power") && !t.s.risky("99", "power")); }
+}
+
+/* Trials beside the rest: changes of tested settings, corrections, and a camera that refuses everything because of one property. */
+static void beside()
+{
+    const QJsonObject tested = json(R"({"some.camera":{"hdr":{"id":"2.1","type":"bool"},"wdr":{"id":"2.2","type":"bool"}}})"), more = json(R"({"some.camera":{"time_stamp":{"id":"2.3","type":"bool"},"tracking":{"id":"3.1","type":"bool"}}})");
+    fresh(); { Cam a("11", 2, "some.camera"); S s(tested, nullptr, more); s.understand("some.camera"); put("11/2.1", false); put("11/2.2", false); put("11/2.3", false); put("11/3.1", false); s.read("11"); settle();
+      s.want("11", "hdr", true); settle(); CHECK(s.want("11", "time_stamp", true) && s.want("11", "wdr", true)); settle(); CHECK(sets() == 2 && line(lastSet()) == "set 2.3=true" && s.change("11", "wdr").state == S::Waiting); step(s, 2); step(s, 3); CHECK(sets() == 2 && s.trial("11", "time_stamp").also.isEmpty() && s.known("11", "hdr").value == QVariant(true)); step(s, 5); CHECK(s.trial("11", "time_stamp").state == S::Trial::Done && line(lastSet()) == "set 2.2=true" && s.trial("11", "hdr").state == S::Trial::None); step(s, 5); CHECK(s.takeApplied().size() == 2); }
+    /* a change that the user has made a moment ago is no side effect, even if the camera makes it only now */
+    fresh(); { Cam a("11", 2, "some.camera"); S s(tested, nullptr, more); s.understand("some.camera"); put("11/2.1", false); put("11/2.2", false); put("11/2.3", false); put("11/3.1", false); s.read("11"); settle(); cloud.keeps = true; s.want("11", "hdr", true); settle(); cloud.keeps = false;
+      CHECK(s.want("11", "time_stamp", true)); settle(); put("11/2.1", true); step(s, 2); put("11/2.2", true); step(s, 3); step(s, 5); CHECK(s.trial("11", "time_stamp").state == S::Trial::Done && s.trial("11", "time_stamp").also == QStringList("wdr") && s.takeApplied().size() == 1); }
+    /* the meaning changes while the value is read: it was chosen with the old one, so it is not sent. Later the trial goes on */
+    usual(); { T t; cloud.delay = 80; t.s.want("11", "time_stamp", false); CHECK(wait([] { return count() == 1; })); CHECK(t.s.correct(C302N, "2.5", named("time_stamp", nullptr, false, true))); settle(); cloud.delay = 0; step(t.s, 5); step(t.s, 5); CHECK(sets() == 0 && t.of("time_stamp").state == S::Trial::None && t.s.takeDropped().size() == 1 && !t.s.trying("11") && before("2.5").isEmpty()); }
+    usual(); { T t; cloud.delay = 80; t.s.want("11", "time_stamp", false); CHECK(wait([] { return count() == 1; })); CHECK(t.s.correct(C302N, "2.7", named("low_light_colour", nullptr, false, true))); settle(); cloud.delay = 0; settle(); CHECK(sets() == 1); t.looks(); CHECK(t.of("time_stamp").state == S::Trial::Done && t.s.takeDropped().isEmpty()); }       /* another setting: the answer is thrown away, and it is read once more */
+    usual(); { T t; cloud.delay = 80; t.s.want("11", "time_stamp", false); CHECK(wait([] { return count() == 2; })); CHECK(t.s.correct(C302N, "2.5", named("time_stamp", nullptr, false, true))); settle(); cloud.delay = 0; settle(); t.looks(); CHECK(sets() == 1 && t.of("time_stamp").state == S::Trial::Done && t.of("time_stamp").before == QJsonValue(true) && t.s.known("11", "time_stamp").value == QVariant(true)); }
+
+    /* one request for each service, and from then on at once */
+    const auto gets = [] { QStringList l; QMutexLocker x(&cloud.lock); for (const Sent &r : cloud.sent) if (r.path.endsWith("get")) l << QString::number(r.params.size()); return l.join(' '); };
+    usual(); { cloud.hates = "4.1"; Cam a("11", 2, C302N); S s(models(), nullptr, untested()); s.understand(C302N); s.read("11"); settle(); CHECK(gets() == "18 7 5 1 5" && s.known("11", "motion_from").value == QVariant("08:00:00") && s.known("11", "power").value == QVariant(true) && s.known("11", "status_light").code == -704040003 && !s.known("11", "status_light").value.isValid() && !s.reading("11"));
+      s.read("11"); settle(); CHECK(gets() == "18 7 5 1 5 7 5 1 5"); CHECK(s.want("11", "time_stamp", false) && !s.want("11", "status_light", false)); settle(); CHECK(sets() == 1); step(s, 2); step(s, 3); step(s, 5); CHECK(s.trial("11", "time_stamp").state == S::Trial::Done && s.trial("11", "time_stamp").also.isEmpty()); }
+    usual(); { Cam a("11", 2, C302N); S s(models(), nullptr, untested()); cloud.code = -8; s.read("11"); settle(); CHECK(count() == 5); cloud.code = 0; s.read("11"); settle(); CHECK(count() == 6 && s.known("11", "power").value == QVariant(true)); cloud.code = -704042011; s.read("11"); settle(); CHECK(count() == 7); cloud.silent = true; s.read("11"); settle(); CHECK(count() == 8); }
+    usual(); { cloud.hates = "4.1"; Cam a("11", 2, C201); S s(models(), nullptr, untested()); s.read("11"); settle(); CHECK(count() == 1); }        /* not for the tested ones */
+    usual(); { cloud.hates = "4.1"; cloud.delay = 60; Cam a("11", 2, C302N); S s(models(), nullptr, untested()); s.read("11"); CHECK(wait([] { return count() == 3; })); a.con.state = 11; settle(); CHECK(count() == 3 && !s.known("11", "power").value.isValid()); cloud.delay = 0; }        /* offline in the middle: nothing of it counts */
+}
+
+/* Whatever stands in the file and whatever is clicked: the camera only gets what the files of the module list. */
+static void anything()
+{
+    static const QHash<QString, Model> all = models_read(models(), untested()); static int wrong, written; quint32 seed = 7;
+    const auto r = [&](int n) { seed = seed * 1103515245 + 12345; return int((seed >> 16) % quint32(n)); };
+    const char *const cams[] = { C302N, C201, "xiaomi.camera.096ac1", "mxiang.camera.c500ch" }; const QStringList ids = { "2.1", "2.3", "2.4", "2.5", "2.7", "2.9", "2.11", "2.13", "3.1", "3.5", "4.1", "5.1", "5.2", "5.3", "5.4", "5.5", "9.9" }, values = { "true", "false", "0", "1", "2", "3", "31", "180", "08:00:00", "x" };
+    const QStringList firsts = { "none", "other", "swap 5.1", "swap 2.5", "swap 5.3", "hdr", "wdr inverted", "time_stamp", "night_vision off=1 on=0 auto=2", "night_vision off=7", "card_recording never=0 motion=1 always=2", "power", "tracking" };
+    for (int round = 0; round < 40; round++) {
+        usual(); const char *model = cams[r(4)];
+        cloud.then = [](const QJsonArray &p) { for (const QJsonValue &x : p) { const QJsonObject o = x.toObject(); const Setting *s = all[o.value("did").toString() == "11" ? QString(settings().property("model").toString()) : QString()].property(QString("%1.%2").arg(o.value("siid").toInt()).arg(o.value("piid").toInt())); written++; if (!s || s->readOnly || !s->lists(o.value("value"))) wrong++; } };
+        settings().setProperty("model", QString(model)); const Model &m = all[model];
+        for (int i = r(4); i > 0; i--) { const QString id = ids[r(ids.size())], first = firsts[r(firsts.size())]; const Setting *s = m.property(id); QString d = s ? s->name : "power"; if (s) for (const auto &c : s->choices) d += QString(" %1=%2").arg(c.first).arg(c.second); write(model, id.toLatin1(), first + " / " + (s && !s->untested ? "tested " : "untested ") + d + (first.startsWith("swap") ? " " + (m.property(first.mid(5)) ? m.property(first.mid(5))->name : QString("x")) + " / compared by_hand" : r(2) ? QString(" / compared") : QString(" / by_hand"))); }
+        for (int i = r(4); i > 0; i--) settings().setValue("camera/11/before/" + ids[r(ids.size())], QString(r(3) ? "sent " : "held ") + values[r(values.size())] + ' ' + values[r(values.size())]);
+        for (int i = r(3); i > 0; i--) settings().setValue("camera/11/wanted/" + m.settings[r(m.settings.size())].name, values[r(values.size())]);
+        Cam a("11", 2, model); S s(models(), nullptr, untested()); s.understand(model); s.read("11"); settle();
+        for (int i = 0; i < 6; i++) {
+            const Model now_ = *s.model("11"); const Setting &x = now_.settings[r(now_.settings.size())];
+            const QVariant v = x.type == Setting::Bool ? QVariant(!s.known("11", x.name).value.toBool()) : x.type == Setting::Choice ? QVariant(x.choices[r(x.choices.size())].first) : x.type == Setting::Number ? QVariant(r(40)) : QVariant(values[r(values.size())]);
+            const bool could = s.want("11", x.name, v); CHECK(!could || x.writable()); if (r(3) == 0) s.goBack("11", x.name); settle(); step(s, 2); step(s, 3); step(s, 5); if (r(2)) s.goBack("11", x.name); step(s, 61); step(s, 5);
+        }
+        cloud.then = nullptr;
+    }
+    CHECK(wrong == 0 && written > 60); if (wrong || written <= 60) printf("%d of %d\n", wrong, written);
+}
+
 /* Requests do not begin inside one another, although the app waits in an event loop. */
 static void oneByOne()
 {
@@ -495,7 +682,7 @@ int main(int argc, char **argv)
     CHECK(put_cloud(base(), cover, cover + sizeof cover)); if (fails) return 1;
     QApplication app(argc, argv);
     S::clock = [] { return now; };
-    definitions(); catalogue(); correcting(); reading(); corrections(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
+    definitions(); catalogue(); correcting(); reading(); corrections(); trying(); notStored(); failing(); unfinished(); sideEffects(); beside(); anything(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
