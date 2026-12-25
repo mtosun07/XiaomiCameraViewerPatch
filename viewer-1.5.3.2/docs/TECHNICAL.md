@@ -245,7 +245,7 @@ A camera is offline if its cell has state 11. In the states 0 and 1 the app does
 
 #### Window for the settings
 
-The window looks at the state of the cells once a second, and at the changes five times a second, so a camera that goes offline or comes back is shown without opening it again. The settings are read when a camera is chosen, when the window is opened and when the camera comes back.
+The window looks at the state of the cells once a second, and at the changes five times a second, so a camera that goes offline or comes back is shown without opening it again. The settings are read when a camera is chosen, when the window is opened and when the camera comes back, and once by itself after a comparison that ended with the app (see below).
 
 - For each setting there is the value that the camera had when it was last read, and the change that the user wants, if there is one. A change waits, is on its way, or was not applied. While a change exists, the control shows the wanted value and the line below it the known one with its time.
 - While a change is on its way, its control is locked, so that the next one begins only after the result of the last one is known. The other settings stay free. The control is free again if the camera goes offline or if there is no result after 30 seconds. A change that is made then takes the place of the last one.
@@ -306,7 +306,7 @@ The module cannot see a wrong meaning by itself, because it writes and reads wit
 - A choice that turns something off is not the last one, except for a switch that was off at the beginning.
 - If another property has changed instead, the two may have each other's name. If several have changed, or two choices gave the same value, no definition counts as compared.
 - At the end every property that has changed is set back in one request and read again. Then the user is asked what the Mi Home app shows. The answer has to fit what was found; this finds a table that is shifted by one step because a value arrived late.
-- The values from before are in `settings.ini` until then. If the app ends in the middle, the camera is read once at the next start, and the user is told if something is still changed. Nothing is written by itself.
+- The values from before are in `settings.ini` until then. If the app ends in the middle, the camera is read at the next start, 10 seconds after it is in the list or once it is online, and the user is told if something is still changed. Without an answer it is read again after 30 seconds, after 5 minutes and then every 30 minutes. Nothing is written by itself.
 - Only if all of this fits, the setting counts as compared. A correction that was made by hand never does.
 
 A correction belongs to a property of a model. It can give it another name of the same type, another order of its words, or none. It cannot add a property or a number. It is one line in `settings.ini`, with the definition that it was made for:

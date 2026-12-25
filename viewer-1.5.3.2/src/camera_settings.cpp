@@ -104,8 +104,11 @@ CameraSettings::Item *CameraSettings::item(const QByteArray &did)
         a.unsure = !a.sent;
         a.state = Trial::Unfinished;
         i.attempts.insert(s.id(), a);
-        if (a.unsure) i.unread = true;
-        else if (!m_unfinished.contains(did)) m_unfinished << did;
+        if (a.unsure && a.tried == a.before) {                  /* of a comparison, in which the user has perhaps just changed something */
+            i.unread = true;
+            i.late = i.ask = clock().addSecs(LATE_SECONDS);
+        }
+        if (a.sent && !i.told) { m_unfinished << did; i.told = true; }
     }
     return &i;
 }
@@ -524,10 +527,10 @@ void CameraSettings::answered(const Cloud::Answer &a)
                     if (x.sent || x.before.isUndefined() || i.run.property == id || !r.there || r.code || (i.restore.number && i.restore.values.contains(id))) { i.unread = i.unread || (unread && x.unsure); continue; }
                     /* The app has sent nothing: it ended before that, or a comparison was broken off. */
                     if (r.value != x.before) {
-                        if (unread && x.unsure && !m_unfinished.contains(m_did)) m_unfinished << m_did;
+                        if (unread && x.unsure && !i.told) { m_unfinished << m_did; i.told = true; }
                         x.unsure = false;
-                    }
-                    else if (!i.late.isValid()) drop(m_did, i, id);         /* also if the user has set it back with the Mi Home app */
+                    } else if (!i.late.isValid()) drop(m_did, i, id);       /* also if the user has set it back with the Mi Home app */
+                    else i.unread = i.unread || unread;
                 }
                 if (ours) looked(m_did, i, results, problem, code);
                 if (restoring) restoredLook(m_did, i, results, problem, code);
@@ -709,7 +712,7 @@ bool CameraSettings::settling(const QByteArray &did) const
 {
     if (m_sent == Write && m_did == did) return true;
     const auto i = m_items.constFind(did);
-    if (i != m_items.constEnd()) for (const QDateTime &t : i->arriving) if (t > clock() && t <= clock().addSecs(ARRIVE_SECONDS)) return true;     /* a later time is one from before the clock was set back */
+    if (i != m_items.constEnd()) for (const QDateTime &t : i->arriving) if (t > clock() && t <= clock().addSecs(2 * ARRIVE_SECONDS)) return true;     /* a later time is one from before the clock was set back */
     return false;
 }
 

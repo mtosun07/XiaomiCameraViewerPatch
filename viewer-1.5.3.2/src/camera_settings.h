@@ -176,13 +176,14 @@ private:
         QMap<QString, QDateTime> checks;                        /* settings to be read again, and when */
         QMap<QString, QDateTime> arriving;                      /* settings that were sent and not seen since then: until when the camera may still take them, also after a request without an answer or a change that was cancelled */
         QMap<QString, Attempt> attempts;                        /* by the property */
-        bool unread = false;                                    /* the app ended before a trial was sent or in a comparison, and it is not known yet whether the camera has the old value */
+        bool unread = false;                                    /* the app ended in a comparison, and it is not known yet whether the camera has the old values */
+        bool told = false;                                      /* takeUnfinished() has this camera, or had it in this start */
         int asked = 0;                                          /* how often it was read because of that */
         QDateTime ask;                                          /* not again before this; invalid: now */
         Run run;
         bool comparing = false;
         QSet<QString> compareAdded;                             /* before lines added by beginCompare(), to clean up if unchanged */
-        QDateTime late;                                         /* after a comparison: until then a change can still arrive; invalid: no */
+        QDateTime late;                                         /* after a comparison, also one of an earlier start: until then a change can still arrive; invalid: no */
         RestoreRun restore;
         QMap<QString, QJsonValue> unlisted;                     /* by property id, only in memory for the report */
         bool split = false;                                     /* the camera refuses a request for all settings, but not one for each service */
