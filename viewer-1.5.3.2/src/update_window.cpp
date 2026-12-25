@@ -746,7 +746,7 @@ private:
         if (info.isValid()) meta << T("Version information: %1").arg(info.toLocalTime().toString("yyyy-MM-dd"));
         m_lastCheck->setVisible(!meta.isEmpty());
         if (!meta.isEmpty()) m_lastCheck->setText(meta.join(QString::fromUtf8(" \xC2\xB7 ")));
-        m_privacy->setText(T("Checking connects to GitHub, which may collect data under its own terms. Nothing is sent to us: we cannot see who uses the patch, or how."));
+        m_privacy->setText(T("Checking connects to GitHub, which may collect data under its own terms. Nothing is sent to the developer of the patch, who cannot see who uses it, or how."));
 
         m_about->setText(T("For the installed patch: %1 and %2").toHtmlEscaped().arg(linkTo("license", T("MIT License")), linkTo("installed_terms", T("User Agreement"))));
         /* Not beside a warning that something there may have been changed. */
@@ -924,7 +924,7 @@ void UpdateBar::updateFirstNoticeText()
 {
     if (!m_firstNotice) return;
     if (QLabel *l = m_firstNotice->findChild<QLabel *>("first_notice_text"))
-        l->setText(T("This patch looks for new versions on GitHub whenever the app starts. GitHub may collect data under its own terms; nothing about your cameras or your account is sent. Nothing is sent to us: we cannot see who uses the patch, or how."));
+        l->setText(T("This patch looks for new versions on GitHub whenever the app starts. GitHub may collect data under its own terms; nothing about your cameras or your account is sent. Nothing is sent to the developer of the patch, who cannot see who uses it, or how."));
     if (QPushButton *b = m_firstNotice->findChild<QPushButton *>("primary")) b->setText(T("OK"));
     if (QPushButton *b = m_firstNotice->findChild<QPushButton *>("change_often")) b->setText(T("Change how often"));
     if (m_firstNotice->isVisible()) placeFirstNotice();
