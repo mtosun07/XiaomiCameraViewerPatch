@@ -84,7 +84,7 @@ public:
     bool goBack(const QByteArray &did, const QString &name);    /* writes the old value, once; it is forgotten when the camera has it. false: not possible now */
     bool keep(const QByteArray &did, const QString &name);      /* the user wants the new value: the old one is forgotten */
     bool risky(const QByteArray &did, const QString &name);     /* the user is to be asked first: the camera may stop filming or recording */
-    QVector<QByteArray> takeUnfinished();                       /* cameras with a trial that has no end; since the last call */
+    QVector<QByteArray> takeUnfinished();                       /* cameras with a trial or a comparison that has no end; since the last call */
     bool settling(const QByteArray &did) const;                 /* a change was sent a moment ago, and the camera may still take its value: what was read is not what it stays with */
     bool beginCompare(const QByteArray &did, const QString &property);  /* stores the starting snapshot in before (keeping existing ones) and stops auto-undo; false also while settling() */
     void endCompare(const QByteArray &did, bool settled = true);        /* removes untouched before lines and exposes any remaining changed ones; settled: nothing can have changed since the last reading */
@@ -176,6 +176,9 @@ private:
         QMap<QString, QDateTime> checks;                        /* settings to be read again, and when */
         QMap<QString, QDateTime> arriving;                      /* settings that were sent and not seen since then: until when the camera may still take them, also after a request without an answer or a change that was cancelled */
         QMap<QString, Attempt> attempts;                        /* by the property */
+        bool unread = false;                                    /* the app ended before a trial was sent or in a comparison, and it is not known yet whether the camera has the old value */
+        int asked = 0;                                          /* how often it was read because of that */
+        QDateTime ask;                                          /* not again before this; invalid: now */
         Run run;
         bool comparing = false;
         QSet<QString> compareAdded;                             /* before lines added by beginCompare(), to clean up if unchanged */

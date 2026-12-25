@@ -104,7 +104,8 @@ CameraSettings::Item *CameraSettings::item(const QByteArray &did)
         a.unsure = !a.sent;
         a.state = Trial::Unfinished;
         i.attempts.insert(s.id(), a);
-        if (a.sent && !m_unfinished.contains(did)) m_unfinished << did;
+        if (a.unsure) i.unread = true;
+        else if (!m_unfinished.contains(did)) m_unfinished << did;
     }
     return &i;
 }
@@ -311,6 +312,10 @@ void CameraSettings::step()
         if (!i) continue;
         if (i->run.number || i->restore.number || !i->attempts.isEmpty()) watch(did, *i, reach(did));
         if (i->late.isValid() && over(i->late) && !i->comparing && !i->run.number && !i->restore.number && reach(did) == Online) { i->late = QDateTime(); read(did); }
+        if (i->unread && over(i->ask) && !i->comparing && !i->run.number && !i->restore.number && reach(did) == Online) {
+            i->ask = clock().addSecs(RETRY_SECONDS[qMin(i->asked++, RETRIES - 1)]);
+            read(did);
+        }
         if (i->wishes.isEmpty() && i->checks.isEmpty()) continue;
         const Reach r = reach(did);
         if (r == Offline) i->offline = true;
@@ -511,12 +516,17 @@ void CameraSettings::answered(const Cloud::Answer &a)
             i.readCount++;
             i.readOk = !offline && !problem;
             if (!offline) {
+                const bool unread = i.unread && !i.comparing;
+                if (unread) i.unread = false;
                 if (!i.comparing) for (const QString &id : i.attempts.keys()) {
                     Attempt &x = i.attempts[id];
                     const Result r = results.value(m->property(id)->name);
-                    if (x.sent || x.before.isUndefined() || i.run.property == id || !r.there || r.code || (i.restore.number && i.restore.values.contains(id))) continue;
+                    if (x.sent || x.before.isUndefined() || i.run.property == id || !r.there || r.code || (i.restore.number && i.restore.values.contains(id))) { i.unread = i.unread || (unread && x.unsure); continue; }
                     /* The app has sent nothing: it ended before that, or a comparison was broken off. */
-                    if (r.value != x.before) x.unsure = false;
+                    if (r.value != x.before) {
+                        if (unread && x.unsure && !m_unfinished.contains(m_did)) m_unfinished << m_did;
+                        x.unsure = false;
+                    }
                     else if (!i.late.isValid()) drop(m_did, i, id);         /* also if the user has set it back with the Mi Home app */
                 }
                 if (ours) looked(m_did, i, results, problem, code);
@@ -699,7 +709,7 @@ bool CameraSettings::settling(const QByteArray &did) const
 {
     if (m_sent == Write && m_did == did) return true;
     const auto i = m_items.constFind(did);
-    if (i != m_items.constEnd()) for (const QDateTime &t : i->arriving) if (t > clock()) return true;
+    if (i != m_items.constEnd()) for (const QDateTime &t : i->arriving) if (t > clock() && t <= clock().addSecs(ARRIVE_SECONDS)) return true;     /* a later time is one from before the clock was set back */
     return false;
 }
 
