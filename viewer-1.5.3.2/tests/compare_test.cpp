@@ -570,9 +570,9 @@ static void compareWindowUi(const QJsonObject &models, const QJsonObject &untest
     s.stop();
 }
 
-/* ---- 4. Steps without a change, both halves of a swap ---- */
+/* ---- 4. What stays behind: interrupted comparisons, incomplete readings, both halves of a swap ---- */
 
-static void compareEnds(const QJsonObject &models, const QJsonObject &untested)
+static void compareEnds(const QJsonObject &models, const QJsonObject &untested, AppTexts &texts)
 {
     const QHash<QString, Model> all = models_read(models, untested);
 
@@ -618,6 +618,156 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested)
         Correction right; right.kind = Correction::Meaning; right.name = "time_stamp"; right.compared = true;
         CHECK(cols.set(C302N, "2.5", right) && cols.model(C302N)->property("2.5")->lock == Setting::Free && cols.model(C302N)->property("2.5")->standing == Setting::Compared && cols.model(C302N)->property("2.7")->name == "low_light_colour");
     }
+
+    fresh();
+    Library library; Connector connector(&library, qApp);
+    FakeCell a("81", "Ahir", 2); a.cam.model = C302N;
+    FakeCell b("82", "Balkon", 2); b.cam.model = C201;
+    const QMap<QString, QJsonValue> base = c302nStart();
+    for (auto it = base.constBegin(); it != base.constEnd(); ++it) { put((QString("81/") + it.key()).toUtf8(), it.value()); put((QString("82/") + it.key()).toUtf8(), it.value()); }
+    CameraSettings s(models, nullptr, untested);
+    connector.step(now);
+    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 10000)); };
+    auto step = [&](int sec = 0) { now = now.addSecs(sec); s.step(); settle(); };
+    auto rest = [&] { step(); step(11); step(); };              /* longer than the camera is watched after a comparison */
+    auto value = [](const char *id) { QMutexLocker l(&cloud.lock); return cloud.values.value(id); };
+    auto button = [](QDialog *d, const char *name) { return d->findChild<QPushButton *>(name); };
+    auto asked = [&](QDialog *d) { return wait([&] { return button(d, "done")->isVisible() && button(d, "done")->isEnabled(); }); };
+    s.read("81"); settle(); s.read("82"); settle();
+
+    /* The user has done the step in the Mi Home app and closes the window without telling it: the old value stays within reach. */
+    {
+        QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); CHECK(asked(d));
+        put("81/2.3", 1); delete d; settle(); rest();
+        CHECK(s.trial("81", "night_vision").state == CameraSettings::Trial::Unfinished && s.trial("81", "night_vision").before == QJsonValue(0));
+        settings().sync(); CHECK(!onDisk().contains("\\before\\2.5=") && onDisk().contains("\n81\\before\\2.3=held 0 0\n"));
+        CHECK(s.goBack("81", "night_vision")); settle(); step(2); CHECK(!s.tried("81") && value("81/2.3") == QJsonValue(0));
+    }
+    /* the same if the value arrives some seconds later, but not for ever */
+    {
+        QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); CHECK(asked(d)); delete d; settle(); step(3); CHECK(!s.tried("81"));
+        put("81/2.3", 2); rest(); CHECK(s.trial("81", "night_vision").state == CameraSettings::Trial::Unfinished);
+        /* the user sets it back with the Mi Home app */
+        put("81/2.3", 0); s.read("81"); settle(); settings().sync(); CHECK(!s.tried("81") && !onDisk().contains("\\before\\"));
+        d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); CHECK(asked(d)); delete d; settle(); rest(); settings().sync(); CHECK(!onDisk().contains("\\before\\"));
+        put("81/2.3", 1); s.read("81"); settle(); CHECK(!s.tried("81")); put("81/2.3", 0); s.read("81"); settle();
+    }
+
+    /* Every step of night_vision as the camera really has it. Then the old value is written. */
+    auto steps = [&](QDialog *d) {
+        const QMap<QString, int> real = { { setting_value_text("night_vision", "off"), 0 }, { setting_value_text("night_vision", "on"), 2 }, { setting_value_text("night_vision", "auto"), 1 } };
+        for (int i = 0; i < 9 && asked(d); i++) {
+            put("81/2.3", real[d->findChild<QLabel *>("target")->text()]); button(d, "done")->click();
+            CHECK(wait([&] { return !button(d, "done")->isVisible() || button(d, "done")->isEnabled(); }));
+            if (!button(d, "done")->isVisible()) break;
+        }
+        CHECK(wait([&] { return s.restoreState("81").state == CameraSettings::Restore::Running; })); settle();
+    };
+
+    /* The window is closed while the old values are written: they arrive, and nothing is said to be left behind. */
+    for (const bool works : { true, false }) {
+        { QMutexLocker l(&cloud.lock); cloud.keeps = !works; }
+        QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); steps(d); CHECK(value("81/2.3") != QJsonValue(0) || works);
+        if (works) put("81/2.3", 1);                            /* it takes the camera some time */
+        delete d; settle(); step(2); CHECK(!s.tried("81"));
+        if (works) put("81/2.3", 0);
+        step(3); step(5); rest();
+        CHECK(s.restoreState("81").state == (works ? CameraSettings::Restore::Done : CameraSettings::Restore::Failed));
+        CHECK(s.trial("81", "night_vision").state == (works ? CameraSettings::Trial::None : CameraSettings::Trial::Unfinished));
+        { QMutexLocker l(&cloud.lock); cloud.keeps = false; }
+        if (!works) { CHECK(s.goBack("81", "night_vision")); settle(); step(2); }
+        settings().sync(); CHECK(!s.tried("81") && !onDisk().contains("\\before\\"));
+    }
+
+    /* The old value was not taken: what was found can be saved, but does not count as compared, and the way back stays. */
+    {
+        { QMutexLocker l(&cloud.lock); cloud.keeps = true; }
+        QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); steps(d); step(2); step(3); step(5);
+        CHECK(wait([&] { return button(d, "save")->isVisible(); }) && !d->findChild<QWidget *>("verify_box")->isVisible());
+        CHECK(d->findChild<QLabel *>("bad")->text().contains(U("(0)")));
+        button(d, "save")->click(); CHECK(d->result() == QDialog::Accepted); delete d;
+        { QMutexLocker l(&cloud.lock); cloud.keeps = false; }
+        settle(); rest();
+        const Setting *n = s.model("81")->property("2.3");
+        CHECK(n->corrected && n->toCamera("auto") == QJsonValue(1) && n->standing == Setting::Untested && s.trial("81", "night_vision").state == CameraSettings::Trial::Unfinished);
+        CHECK(s.goBack("81", "night_vision")); settle(); step(2); CHECK(!s.tried("81") && value("81/2.3") == QJsonValue(0));
+        CHECK(s.uncorrect(C302N)); settle();
+    }
+
+    /* A change that waits is sent after the comparison only, and no trial is taken back in the middle of it. */
+    {
+        a.con.state = 2; CHECK(s.want("81", "low_light_colour", true) == false && CameraSettings::understood(C302N) == false); s.understand(C302N);
+        CHECK(s.want("81", "low_light_colour", true)); settle(); step(2); step(3); step(5);
+        CHECK(s.beginCompare("81", "2.3") && s.beginCompare("82", "2.3")); { QMutexLocker l(&cloud.lock); cloud.sent.clear(); }
+        CHECK(!s.goBack("81", "low_light_colour") && s.want("82", "status_light", false)); settle(); step(5); CHECK(setCount() == 0);
+        s.endCompare("81"); s.endCompare("82"); settle(); CHECK(setLines() == QStringList("82 4.1=false")); step(2);
+        CHECK(s.goBack("81", "low_light_colour")); settle(); step(2); CHECK(!s.tried("81"));
+    }
+
+    /* A reading that lacks a setting, or has a value without a meaning: what was known before is not taken for the start value. */
+    {
+        CHECK(s.known("82", "tracking").value == false);
+        put("82/2.9", true); put("82/2.3", 9); { QMutexLocker l(&cloud.lock); cloud.codes["82/2.9"] = -704053100; }
+        s.read("82"); settle(); const QMap<QString, QJsonValue> now = s.snapshot("82");
+        CHECK(!now.contains("2.9") && now.value("2.3") == QJsonValue(9) && now.value("2.5") == QJsonValue(true));
+        CHECK(!s.beginCompare("82", "2.9") && !s.beginCompare("82", "2.3") && s.beginCompare("82", "2.5"));
+        settings().sync(); CHECK(!onDisk().contains("\n82\\before\\2.9=") && !onDisk().contains("\n82\\before\\2.3=") && onDisk().contains("\n82\\before\\2.5=held true true\n"));
+        { QMutexLocker l(&cloud.lock); cloud.codes.clear(); } s.read("82"); settle(); s.endCompare("82"); s.read("82"); settle(); CHECK(!s.tried("82"));
+        put("82/2.3", 0); s.read("82"); settle();
+    }
+
+    /* When the old values cannot be stored, nothing of them is written later either. */
+    {
+        settings().sync(); const std::wstring fn = settings().fileName().toStdWString();
+        CHECK(SetFileAttributesW(fn.c_str(), FILE_ATTRIBUTE_READONLY)); CHECK(!s.beginCompare("81", "2.3"));
+        SetFileAttributesW(fn.c_str(), FILE_ATTRIBUTE_NORMAL); settings().setValue("other", 1); settings().sync();
+        CHECK(onDisk().contains("other=1") && !onDisk().contains("\\before\\"));
+    }
+
+    /* Cancel in the middle: the window says what to set back and closes with the next click. */
+    {
+        QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); CHECK(asked(d)); button(d, "cancel")->click();
+        CHECK(d->isVisible() && !button(d, "done")->isVisible() && !button(d, "missing")->isVisible() && d->findChild<QLabel *>("prompt")->text() == U("Mi Home\x27" "da ayar\xC4\xB1 eski h\xC3\xA2line getirin. Ba\xC5\x9Ftaki de\xC4\x9F" "er: Kapal\xC4\xB1 (0)."));
+        CHECK(!s.trying("81")); button(d, "cancel")->click(); CHECK(!d->isVisible()); delete d; settle(); rest();
+        /* on the way to the other page, too */
+        d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); CHECK(asked(d)); button(d, "manual_btn")->click();
+        const QLabel *n = d->findChild<QLabel *>("manual_back_note"); CHECK(n && n->isVisible() && n->text().endsWith(U("Kapal\xC4\xB1 (0).")));
+        button(d, "manual_cancel")->click(); CHECK(!d->isVisible()); delete d; settle(); rest();
+        for (const char *lang : { "tr", "en", "zh" }) {
+            text_set_turkish(*lang == 't'); texts.chinese = *lang == 'z'; QCoreApplication::installTranslator(&texts); QCoreApplication::processEvents();
+            d = compare_window(&library, &s, "81", "2.11", nullptr); d->show(); button(d, "start")->click(); CHECK(asked(d));
+            button(d, "cancel")->click(); fitsDialog(d, (QString(lang) + "-stopped").toUtf8());
+            button(d, "manual_btn")->click(); fitsDialog(d, (QString(lang) + "-stopped-manual").toUtf8()); delete d; settle(); rest();
+        }
+        text_set_turkish(true); texts.chinese = false; QCoreApplication::installTranslator(&texts); QCoreApplication::processEvents();
+    }
+
+    /* Offline at first: after "Read again" it still warns before a comparison that stops the recording. */
+    {
+        a.con.state = 11; QDialog *d = compare_window(&library, &s, "81", "2.11", nullptr);
+        d->show(); CHECK(!button(d, "start")->isVisible() && button(d, "read_again")->isVisible());
+        a.con.state = 2; button(d, "read_again")->click(); CHECK(button(d, "start")->isVisible() && !s.trying("81"));
+        delete d; settle();
+    }
+
+    /* The camera was away for a moment while the reading waited for its turn: the window does not wait for ever. */
+    {
+        QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
+        d->show(); CHECK(asked(d));
+        { QMutexLocker l(&cloud.lock); cloud.delay = 100; } s.read("82"); button(d, "done")->click(); a.con.state = 11;
+        for (int i = 0; i < 1000 && s.reading("81"); i++) { QCoreApplication::sendPostedEvents(); Sleep(5); }
+        { QMutexLocker l(&cloud.lock); cloud.delay = 0; } a.con.state = 2;
+        CHECK(!s.reading("81") && asked(d) && !d->findChild<QLabel *>("status")->text().isEmpty());
+        delete d; settle(); rest();
+    }
+    s.stop();
 }
 
 /* ---- 5. Report logic, privacy, preview dialog and clipboard copy ---- */
@@ -762,7 +912,7 @@ int main(int argc, char **argv)
     compareLogic(all);
     cameraCompareCore(models, untested);
     compareWindowUi(models, untested, texts);
-    compareEnds(models, untested);
+    compareEnds(models, untested, texts);
     reportTests(models, untested, texts);
 
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);

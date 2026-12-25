@@ -28,7 +28,7 @@ static const char COMPARE_STYLE[] =
     "QLabel#target{font-weight:bold;font-size:15px;padding:6px 10px;background:#f2f2f2;border:1px solid #cccccc;border-radius:4px}"
     "QLabel#group{color:#008770;font-weight:bold;border:0;border-bottom:1px solid #cccccc;padding:6px 0 3px 0}"
     "QLabel#good{color:#008770}"
-    "QLabel#bad{color:#c62828}"
+    "QLabel#bad,QLabel#manual_error{color:#c62828}"
     "QScrollArea,QWidget#manual_page{background:#ffffff;border:0}";
 
 #ifndef LOOK_MS
@@ -103,10 +103,17 @@ public:
 
     ~CompareWindow() override
     {
-        if (m_started && m_settings) {
-            m_settings->endCompare(m_did);
-            m_started = false;
-        }
+        leave();
+    }
+
+    /* In the middle of a comparison the user is told first what to set back. */
+    void reject() override
+    {
+        if (!underWay()) { QDialog::reject(); return; }
+        halt();
+        leave();
+        m_statusNote.clear();
+        setPhase(Stopped);
     }
 
 protected:
@@ -130,9 +137,28 @@ private:
         Restoring,                                              /* writing old values back */
         AskVerify,                                              /* "What does the Mi Home app show now?" */
         ShowResult,                                             /* final outcome + confirmation */
+        Stopped,                                                /* the user gave up in the middle */
         Error                                                   /* cannot start (offline, unknown value, disk error) */
     };
     enum ReadKind { ReadNone, ReadInit, ReadStep1, ReadStep2, ReadUselessCheck };
+
+    /* The user may have changed something with the Mi Home app, and nothing sets it back. */
+    bool underWay() const { return m_started && (m_phase == AskStep || m_phase == ReadingStep || m_phase == AskNoChange); }
+
+    void halt()
+    {
+        m_poll->stop();
+        m_stableTimer->stop();
+        m_readKind = ReadNone;
+    }
+
+    void leave()
+    {
+        if (m_started && m_settings) m_settings->endCompare(m_did, m_restored);
+        m_started = false;
+    }
+
+    QString backText() const { return T("Set it back in the Mi Home app. It was: %1.").arg(initialDisplay()); }
 
     static QLabel *label(const char *name)
     {
@@ -214,6 +240,7 @@ private:
     {
         m_errorText.clear();
         m_statusNote.clear();
+        m_restored = false;
         m_restoreFailed = false;
         m_restoreProblem = CS::NoProblem;
         m_restoreCode = 0;
@@ -269,6 +296,7 @@ private:
             if (st.state == CS::Restore::Running) return;
             m_poll->stop();
             if (st.state == CS::Restore::Done) {
+                m_restored = true;
                 const Compare::Result r = m_compare.result();
                 if (r.outcome == Compare::Right || r.outcome == Compare::Different || r.outcome == Compare::Swap) {
                     setPhase(AskVerify);
@@ -286,8 +314,8 @@ private:
 
         if (m_readKind == ReadNone) { m_poll->stop(); return; }
         if (m_settings->reading(m_did)) return;
-        if (m_settings->readCount(m_did) == m_waitReadCount) {
-            if (CS::reach(m_did) != CS::Online) onReadFailed();
+        if (m_settings->readCount(m_did) == m_waitReadCount) {   /* it was given up, for example because the camera was away for a moment */
+            onReadFailed();
             return;
         }
 
@@ -389,7 +417,7 @@ private:
     {
         m_statusNote.clear();
         if (m_phase == Error) {
-            startInitialRead();
+            beginFlow();
         } else if (m_phase == AskNoChange) {
             setPhase(ReadingStep);
             startRead(ReadStep1);
@@ -451,22 +479,14 @@ private:
             refreshCompareUi();
             return;
         }
-        if (m_started) {
-            m_settings->endCompare(m_did);
-            m_started = false;
-        }
+        leave();
         accept();
     }
 
     void restartCompare()
     {
-        m_poll->stop();
-        m_stableTimer->stop();
-        m_readKind = ReadNone;
-        if (m_started && m_settings) {
-            m_settings->endCompare(m_did);
-            m_started = false;
-        }
+        halt();
+        leave();
         beginFlow();
     }
 
@@ -539,7 +559,7 @@ private:
         m_status->setText(m_statusNote);
         m_status->setVisible(!m_statusNote.isEmpty());
         m_footerNote->setVisible(m_phase == AskStep || m_phase == ReadingStep || m_phase == AskNoChange);
-        m_cancelBtn->setText(m_phase == ShowResult || m_phase == Error ? T("Close") : T("Cancel"));
+        m_cancelBtn->setText(m_phase == ShowResult || m_phase == Error || m_phase == Stopped ? T("Close") : T("Cancel"));
 
         const QString soFar = m_started ? formatSoFar() : QString();
         m_soFarTitle->setVisible(!soFar.isEmpty() && m_phase != WarnStart && m_phase != Error);
@@ -621,6 +641,10 @@ private:
             refreshResultUi();
             break;
 
+        case Stopped:
+            m_prompt->setText(backText());
+            break;
+
         case Error:
             m_prompt->setText(m_errorText);
             m_readAgainBtn->setText(T("Read again"));
@@ -637,7 +661,7 @@ private:
         QStringList notes;
         if (m_restoreFailed) {
             notes << T("The old value was not set again: %1.").arg(setting_problem_text(m_restoreProblem, m_restoreCode))
-                  << T("Set it back in the Mi Home app. It was: %1.").arg(initialDisplay());
+                  << backText();
         }
         if (!r.alsoChanged.isEmpty()) {
             QStringList names;
@@ -682,7 +706,7 @@ private:
             m_saveBtn->show();
         } else if (r.outcome == Compare::Useless) {
             m_prompt->setText(T("No setting changed. It may do nothing on this camera."));
-            notes << T("Set it back in the Mi Home app. It was: %1.").arg(initialDisplay());
+            notes << backText();
             m_readAgainBtn->setText(T("Read again"));
             m_readAgainBtn->show();
             m_saveBtn->setText(T("It does nothing"));
@@ -712,6 +736,8 @@ private:
         v->setContentsMargins(0, 4, 0, 0);
         v->setSpacing(8);
 
+        v->addWidget(m_manualBackNote = label("manual_back_note"));
+        m_manualBackNote->hide();
         v->addWidget(m_manualIntro = label("hint"));
 
         QScrollArea *scroll = new QScrollArea;
@@ -791,13 +817,11 @@ private:
 
     void openManualPage()
     {
-        m_poll->stop();
-        m_stableTimer->stop();
-        m_readKind = ReadNone;
-        if (m_started && m_settings) {
-            m_settings->endCompare(m_did);
-            m_started = false;
-        }
+        m_backNote = underWay() || m_phase == Stopped;
+        halt();
+        leave();
+        updateTexts();
+        m_manualBackNote->setVisible(m_backNote);
         populateManualPage();
         m_stack->setCurrentIndex(1);
     }
@@ -1022,6 +1046,7 @@ private:
         const Setting *orig = m_original.property(m_property);
         const QString origName = orig ? setting_name(orig->origin) : sName;
         m_manualIntro->setText(T("Changes made by hand do not unlock settings that have to be compared with the Mi Home app first."));
+        if (m_backNote) m_manualBackNote->setText(backText());
         m_manualSame->setText(origName);
         m_manualOther->setText(T("It is another setting"));
         m_manualSwap->setText(T("Exchange the two"));
@@ -1051,7 +1076,7 @@ private:
     QGridLayout *m_verifyLayout = nullptr;
 
     /* Page 1 */
-    QLabel *m_manualIntro = nullptr, *m_manualError = nullptr;
+    QLabel *m_manualBackNote = nullptr, *m_manualIntro = nullptr, *m_manualError = nullptr;
     QButtonGroup *m_manualGroup = nullptr;
     QRadioButton *m_manualSame = nullptr, *m_manualOther = nullptr, *m_manualUseless = nullptr, *m_manualUnlisted = nullptr;
     QComboBox *m_manualName = nullptr;
@@ -1067,6 +1092,8 @@ private:
     int m_waitReadCount = 0;
     int m_settleCount = 0;
     bool m_started = false;
+    bool m_restored = false;                                    /* everything that has changed was set back, and read again */
+    bool m_backNote = false;                                    /* on the page to correct by hand */
     bool m_restoreFailed = false;
     CS::Problem m_restoreProblem = CS::NoProblem;
     int m_restoreCode = 0;

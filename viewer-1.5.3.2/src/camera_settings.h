@@ -68,7 +68,7 @@ public:
     bool reading(const QByteArray &did) const { return m_reads.contains(did) || (m_sent == All && m_did == did); }
     int readCount(const QByteArray &did) const { return m_items.value(did).readCount; }
     bool readSucceeded(const QByteArray &did) const { return m_items.value(did).readOk; }
-    QMap<QString, QJsonValue> snapshot(const QByteArray &did);  /* raw values by property id, without those that failed to read */
+    QMap<QString, QJsonValue> snapshot(const QByteArray &did);  /* raw values by property id, of the last reading only; without those that it did not give */
     Known known(const QByteArray &did, const QString &name);
     Change change(const QByteArray &did, const QString &name);
 
@@ -86,7 +86,7 @@ public:
     bool risky(const QByteArray &did, const QString &name);     /* the user is to be asked first: the camera may stop filming or recording */
     QVector<QByteArray> takeUnfinished();                       /* cameras with a trial that has no end; since the last call */
     bool beginCompare(const QByteArray &did, const QString &property);  /* stores the starting snapshot in before (keeping existing ones) and stops auto-undo */
-    void endCompare(const QByteArray &did);                     /* removes untouched before lines and exposes any remaining changed ones */
+    void endCompare(const QByteArray &did, bool settled = true);        /* removes untouched before lines and exposes any remaining changed ones; settled: nothing can have changed since the last reading */
     bool restore(const QByteArray &did, const QMap<QString, QJsonValue> &values);  /* writes old raw values of all changed properties and reads them back */
     Restore restoreState(const QByteArray &did);
     void noteUnlisted(const QByteArray &did, const QString &property, const QJsonValue &value);  /* for the report: value seen during comparison that is not in the definition */
@@ -170,12 +170,14 @@ private:
         int readCount = 0;
         bool readOk = false;
         QMap<QString, Known> known;
+        QMap<QString, QJsonValue> last;                         /* what the last reading gave, by the property. known can be older */
         QMap<QString, Wish> wishes;
         QMap<QString, QDateTime> checks;                        /* settings to be read again, and when */
         QMap<QString, Attempt> attempts;                        /* by the property */
         Run run;
         bool comparing = false;
         QSet<QString> compareAdded;                             /* before lines added by beginCompare(), to clean up if unchanged */
+        QDateTime late;                                         /* after a comparison: until then a change can still arrive; invalid: no */
         RestoreRun restore;
         QMap<QString, QJsonValue> unlisted;                     /* by property id, only in memory for the report */
         bool split = false;                                     /* the camera refuses a request for all settings, but not one for each service */

@@ -11,6 +11,7 @@ static const int OFFLINE_SECONDS = 5 * 60;                      /* the cloud say
 static const int LOOKS = int(sizeof CHECK_SECONDS / sizeof *CHECK_SECONDS);
 static const int RETRIES = int(sizeof RETRY_SECONDS / sizeof *RETRY_SECONDS);
 static const int CODE_OFFLINE = -704042011;                     /* of the cloud */
+static const int LATE_SECONDS = 10;                             /* a change made with the Mi Home app can still arrive after a comparison was broken off */
 static const int UNDO_SECONDS = 60;                             /* for the user to say that the camera is still as it should be */
 
 QDateTime (*CameraSettings::clock)() = [] { return QDateTime::currentDateTime(); };
@@ -158,15 +159,8 @@ CameraSettings::Known CameraSettings::known(const QByteArray &did, const QString
 
 QMap<QString, QJsonValue> CameraSettings::snapshot(const QByteArray &did)
 {
-    QMap<QString, QJsonValue> out;
     const Item *i = item(did);
-    const Model *m = i ? m_models.model(i->model) : nullptr;
-    if (!m) return out;
-    for (const Setting &s : m->settings) {
-        const Known k = i->known.value(s.name);
-        if (!k.code && !k.raw.isUndefined()) out.insert(s.id(), k.raw);
-    }
-    return out;
+    return i ? i->last : QMap<QString, QJsonValue>();
 }
 
 CameraSettings::Change CameraSettings::change(const QByteArray &did, const QString &name)
@@ -307,12 +301,15 @@ void CameraSettings::redefine(const QString &model, const Model &before)
 
 /* ---- the requests ---- */
 
+static bool over(const QDateTime &t) { return !t.isValid() || t <= CameraSettings::clock(); }
+
 void CameraSettings::step()
 {
     for (const QByteArray &did : m_items.keys()) {
         Item *i = item(did);
         if (!i) continue;
         if (i->run.number || i->restore.number || !i->attempts.isEmpty()) watch(did, *i, reach(did));
+        if (i->late.isValid() && over(i->late) && !i->comparing && !i->run.number && !i->restore.number && reach(did) == Online) { i->late = QDateTime(); read(did); }
         if (i->wishes.isEmpty() && i->checks.isEmpty()) continue;
         const Reach r = reach(did);
         if (r == Offline) i->offline = true;
@@ -327,8 +324,6 @@ void CameraSettings::step()
 
 /* A number that is not one is no success. */
 static int codeOf(const QJsonObject &o) { return o.contains("code") ? o.value("code").toInt(-1) : 0; }
-
-static bool over(const QDateTime &t) { return !t.isValid() || t <= CameraSettings::clock(); }
 
 /* One request at a time: what the user has changed, then what became of it, then the rest. */
 void CameraSettings::next()
@@ -498,10 +493,12 @@ void CameraSettings::answered(const Cloud::Answer &a)
         }
         /* For a camera that is offline the cloud sends some of the last values that it knows, as if they were new. */
         const bool offline = reach(m_did) != Online;
+        if (kind == All) i.last.clear();
         if (!offline) for (QMap<QString, Result>::const_iterator r = results.constBegin(); r != results.constEnd(); ++r) {
             const Setting &s = *m->find(r.key());
             if (r->code && !s.plain()) i.known[s.name].code = r->code;
             if (r->code) continue;
+            i.last.insert(s.id(), r->value);
             Known k;
             k.raw = r->value;
             k.value = s.fromCamera(r->value);
@@ -516,9 +513,10 @@ void CameraSettings::answered(const Cloud::Answer &a)
                 if (!i.comparing) for (const QString &id : i.attempts.keys()) {
                     Attempt &x = i.attempts[id];
                     const Result r = results.value(m->property(id)->name);
-                    if (!x.unsure || !r.there || r.code) continue;
-                    x.unsure = false;                               /* the app ended before anything was sent */
-                    if (r.value == x.before) drop(m_did, i, id);
+                    if (x.sent || x.before.isUndefined() || i.run.property == id || !r.there || r.code || (i.restore.number && i.restore.values.contains(id))) continue;
+                    /* The app has sent nothing: it ended before that, or a comparison was broken off. */
+                    if (r.value != x.before) x.unsure = false;
+                    else if (!i.late.isValid()) drop(m_did, i, id);         /* also if the user has set it back with the Mi Home app */
                 }
                 if (ours) looked(m_did, i, results, problem, code);
                 if (restoring) restoredLook(m_did, i, results, problem, code);
@@ -717,9 +715,9 @@ bool CameraSettings::beginCompare(const QByteArray &did, const QString &property
         a.sent = false;
         a.unsure = true;
         a.state = Trial::Unfinished;
+        added << id;
         if (!note(did, id, a)) { ok = false; break; }
         i->attempts.insert(id, a);
-        added << id;
     }
     if (!ok) {
         for (const QString &id : added) drop(did, *i, id);
@@ -734,7 +732,9 @@ bool CameraSettings::beginCompare(const QByteArray &did, const QString &property
     return true;
 }
 
-void CameraSettings::endCompare(const QByteArray &did)
+/* Unless everything was set back, the user can have changed something that was not read yet. Then the old values stay on the disk
+ * until the camera was asked again, at once and once more a little later. */
+void CameraSettings::endCompare(const QByteArray &did, bool settled)
 {
     Item *i = item(did);
     if (!i || !i->comparing) return;
@@ -743,15 +743,14 @@ void CameraSettings::endCompare(const QByteArray &did)
     for (const QString &id : i->compareAdded) {
         if (!i->attempts.contains(id)) continue;
         Attempt &a = i->attempts[id];
-        if (!a.unsure) continue;
-        if (snap.contains(id)) {
-            if (snap[id] == a.before) drop(did, *i, id);
-            else { a.unsure = false; a.state = Trial::Unfinished; }
-        }
+        if (!a.unsure || !snap.contains(id) || (i->restore.number && i->restore.values.contains(id))) continue;
+        if (snap[id] != a.before) a.unsure = false;
+        else if (settled) drop(did, *i, id);
     }
     i->compareAdded.clear();
     settings().sync();
     m_version++;
+    if (!settled) { i->late = clock().addSecs(LATE_SECONDS); read(did); }
     next();
 }
 
@@ -830,7 +829,7 @@ void CameraSettings::restoredLook(const QByteArray &did, Item &i, const QMap<QSt
     }
     if (allBack) {
         for (const QString &id : i.restore.values.keys()) {
-            if (i.compareAdded.contains(id) && i.attempts.contains(id) && i.attempts[id].before == i.restore.values[id]) {
+            if (i.attempts.contains(id) && i.attempts[id].unsure && i.attempts[id].before == i.restore.values[id]) {      /* also if the comparison is over by now */
                 drop(did, i, id);
                 i.compareAdded.remove(id);
             }
