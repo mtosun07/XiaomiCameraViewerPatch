@@ -52,6 +52,13 @@ public:
         int seconds = -1;                                       /* until the old value is written again without being asked for; -1: never */
     };
 
+    struct Restore {
+        enum State { None, Running, Done, Failed };
+        State state = None;
+        Problem problem = NoProblem;
+        int code = 0;
+    };
+
     CameraSettings(const QJsonObject &models, QObject *parent, const QJsonObject &untested = QJsonObject());
     bool available() const { return !m_off && Cloud::there(); } /* false: not the version of the app that this was made for */
     const Model *model(const QByteArray &did) const;            /* nullptr: there are no settings for this model, or no such camera */
@@ -59,6 +66,9 @@ public:
 
     bool read(const QByteArray &did);                           /* asks the camera for all of its settings; false: that is not possible now */
     bool reading(const QByteArray &did) const { return m_reads.contains(did) || (m_sent == All && m_did == did); }
+    int readCount(const QByteArray &did) const { return m_items.value(did).readCount; }
+    bool readSucceeded(const QByteArray &did) const { return m_items.value(did).readOk; }
+    QMap<QString, QJsonValue> snapshot(const QByteArray &did);  /* raw values by property id, without those that failed to read */
     Known known(const QByteArray &did, const QString &name);
     Change change(const QByteArray &did, const QString &name);
 
@@ -75,6 +85,10 @@ public:
     bool keep(const QByteArray &did, const QString &name);      /* the user wants the new value: the old one is forgotten */
     bool risky(const QByteArray &did, const QString &name);     /* the user is to be asked first: the camera may stop filming or recording */
     QVector<QByteArray> takeUnfinished();                       /* cameras with a trial that has no end; since the last call */
+    bool beginCompare(const QByteArray &did, const QString &property);  /* stores the starting snapshot in before (keeping existing ones) and stops auto-undo */
+    void endCompare(const QByteArray &did);                     /* removes untouched before lines and exposes any remaining changed ones */
+    bool restore(const QByteArray &did, const QMap<QString, QJsonValue> &values);  /* writes old raw values of all changed properties and reads them back */
+    Restore restoreState(const QByteArray &did);
     static bool understood(const QString &model);               /* the user knows that nobody has compared these settings */
     void understand(const QString &model);
     QVector<Applied> takeApplied();                             /* since the last call */
@@ -96,7 +110,7 @@ public:
     static QDateTime (*clock)();
 
 private:
-    enum Kind { Nothing, All, Some, Write, Try };               /* All and Some are read; Try writes a value as the camera calls it */
+    enum Kind { Nothing, All, Some, Write, Try, RestoreWrite }; /* All and Some are read; Try and RestoreWrite write raw values */
     struct Wish {
         QVariant value;
         bool accepted = false;                                  /* by the cloud: the camera is to be asked again */
@@ -136,22 +150,38 @@ private:
         int code = 0;
         QDateTime due;
     };
+    struct RestoreRun {
+        enum Step { Send, Look };
+        int number = 0;                                         /* 0: none */
+        QMap<QString, QJsonValue> values;
+        Step step = Send;
+        int looks = 0;
+        Restore::State state = Restore::None;
+        Problem problem = NoProblem;
+        int code = 0;
+        QDateTime due;
+    };
     struct Item {
         bool loaded = false;
         QString model;
         bool offline = false;                                   /* at the last look */
+        int readCount = 0;
+        bool readOk = false;
         QMap<QString, Known> known;
         QMap<QString, Wish> wishes;
         QMap<QString, QDateTime> checks;                        /* settings to be read again, and when */
         QMap<QString, Attempt> attempts;                        /* by the property */
         Run run;
+        bool comparing = false;
+        QSet<QString> compareAdded;                             /* before lines added by beginCompare(), to clean up if unchanged */
+        RestoreRun restore;
         bool split = false;                                     /* the camera refuses a request for all settings, but not one for each service */
     };
     struct Result { bool there = false; int code = 0; QJsonValue value; };
     Item *item(const QByteArray &did);                          /* read from settings.ini once the model is known; nullptr before that */
     void next();
     void send(const QByteArray &did, const QJsonArray &params, Kind kind);
-    void readAll(const QByteArray &did, int run);
+    void readAll(const QByteArray &did, int run, int restore = 0);
     void readPart(const QByteArray &did);
     bool sendWrite(const QByteArray &did, const Item &i);
     bool sendCheck(const QByteArray &did, const Item &i);
@@ -167,7 +197,9 @@ private:
     bool tryOut(const QByteArray &did, Item &i, const Setting &s, const QVariant &value);
     void begin(Item &i, const QString &property, const QJsonValue &value, bool back);
     bool sendTry(const QByteArray &did, Item &i);
+    bool sendRestore(const QByteArray &did, Item &i);
     void looked(const QByteArray &did, Item &i, const QMap<QString, Result> &results, Problem problem, int code);
+    void restoredLook(const QByteArray &did, Item &i, const QMap<QString, Result> &results, Problem problem, int code);
     void end(const QByteArray &did, Item &i, Trial::State state, Problem problem, int code);
     void watch(const QByteArray &did, Item &i, Reach r);
     bool note(const QByteArray &did, const QString &property, const Attempt &a);
@@ -192,6 +224,7 @@ private:
     Model m_model;                                              /* as it was when the request was made: the answer is about this one */
     int m_revision = 0;
     int m_run = 0;                                              /* the trial that it is for; 0: none */
+    int m_restore = 0;                                          /* the restore that it is for; 0: none */
     int m_service = 0;                                          /* All: it asked only for this one; 0: for everything */
     QList<int> m_services;                                      /* All: those that are still to be asked for */
     bool m_some = false;                                        /* All: at least one service has answered */

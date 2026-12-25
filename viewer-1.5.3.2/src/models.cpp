@@ -129,6 +129,18 @@ bool setting_can_be(const QString &name, Setting::Type type)
     return false;
 }
 
+QStringList setting_names(Setting::Type type)
+{
+    QStringList out;
+    for (const Kind &k : KINDS) {
+        if (k.type != type) continue;
+        const QString name = QLatin1String(k.name);
+        if (name.startsWith("card_") && name != "card_recording") continue;
+        if (!out.contains(name)) out << name;
+    }
+    return out;
+}
+
 QStringList setting_words(const QString &name)
 {
     for (const Kind &k : KINDS) if (name == QLatin1String(k.name) && k.type == Setting::Choice) return QString(k.words).split(' ');

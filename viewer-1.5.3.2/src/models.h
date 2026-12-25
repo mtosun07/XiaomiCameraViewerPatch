@@ -75,5 +75,6 @@ QHash<QString, Model> models_read(const QJsonObject &file, const QJsonObject &un
 
 /* What a setting can be. Nothing else is taken from the second file. */
 bool setting_can_be(const QString &name, Setting::Type type);
+QStringList setting_names(Setting::Type type);                  /* correctable names of this type */
 QStringList setting_words(const QString &name);                 /* of a choice */
 #endif

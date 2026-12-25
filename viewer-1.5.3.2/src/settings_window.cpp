@@ -1,4 +1,5 @@
 #include "settings_window.h"
+#include "compare_window.h"
 #include "connect.h"
 #include "owned.h"
 #include "style.h"
@@ -132,6 +133,13 @@ static QString problemText(CS::Problem p, int code)
     }
     return T("the camera did not accept it (%1)").arg(code);
 }
+
+QString setting_name(const QString &setting) { return nameOf(setting); }
+QString setting_name(const Setting &s) { return nameOf(s); }
+QString setting_word(const QString &w) { return word(w); }
+QString setting_value_text(const QString &setting, const QVariant &v) { return valueText(setting, v); }
+QString setting_raw_text(const Setting &s, const QJsonValue &raw) { return rawText(s, raw); }
+QString setting_problem_text(CS::Problem p, int code) { return problemText(p, code); }
 
 static QString minute(const QDateTime &t) { return t.toString("yyyy-MM-dd HH:mm"); }
 
@@ -315,6 +323,7 @@ private:
         QLabel *name = nullptr, *fixed = nullptr, *note = nullptr;
         QWidget *control = nullptr;
         QPushButton *again = nullptr, *cancel = nullptr;
+        QPushButton *compare = nullptr;
         QLabel *trial = nullptr;
         QPushButton *back = nullptr, *keep = nullptr;           /* of a trial */
         QPushButton *original = nullptr, *mine = nullptr;       /* of a correction that cannot be used as it is */
@@ -481,11 +490,13 @@ private:
         r.name->setWordWrap(false);
         r.name->setText(text);
         const QString name = s.name;
+        const bool comparable = !s.readOnly && (!s.origin.startsWith("card_") || s.origin == "card_recording");
         if (!s.writable()) {
             g->addWidget(r.fixed = label("fixed"), 0, 1);
             r.fixed->setWordWrap(false);
             r.fixed->setMinimumWidth(CONTROL_WIDTH);
-            g->addWidget(r.note = label("note"), 0, 2);
+            if (comparable) g->addWidget(r.note = label("note"), 1, 1, 1, 4);
+            else g->addWidget(r.note = label("note"), 0, 2);
         } else {
             r.control = control(s);
             r.control->setObjectName("control");
@@ -495,6 +506,16 @@ private:
             r.control->setContextMenuPolicy(Qt::NoContextMenu);  /* that of the row comes up instead */
             for (QLineEdit *e : r.control->findChildren<QLineEdit *>()) e->setContextMenuPolicy(Qt::NoContextMenu);
             g->addWidget(r.control, 0, 1);
+        }
+        if (comparable) {
+            const bool locked = s.lock != Setting::Free && s.lock != Setting::Doubtful;
+            r.compare = new QPushButton(locked ? T("Compare again") : T("Compare..."));
+            r.compare->setObjectName("compare");
+            r.compare->setAutoDefault(false);
+            r.compare->hide();
+            g->addWidget(r.compare, 0, 2, Qt::AlignLeft);
+            const QString id = s.id();
+            connect(r.compare, &QPushButton::clicked, this, [this, id] { openCompare(id); });
         }
         if (r.control || s.recorded()) {
             r.line->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -730,7 +751,9 @@ private:
             break;
         case CS::Trial::Unfinished:
             bad = true;
-            l << T("%1: a trial was not finished. The old value was not set again.").arg(nameOf(s)) << T("Tried: %1.").arg(rawText(s, t.tried)) << before;
+            l << T("%1: a trial was not finished. The old value was not set again.").arg(nameOf(s));
+            if (t.tried != t.before) l << T("Tried: %1.").arg(rawText(s, t.tried));
+            l << before;
             break;
         }
         if (t.off) l << T("The camera has stopped filming.");
@@ -746,6 +769,11 @@ private:
         r.back->setEnabled(m_settings->available() && reach == CS::Online && !m_running);
         r.original->setVisible(s.lock == Setting::Invalid || s.lock == Setting::Clash || s.lock == Setting::Outdated || s.lock == Setting::Useless || s.lock == Setting::Unlisted);
         r.mine->setVisible(s.lock == Setting::Outdated);
+        if (r.compare) {
+            const bool showBtn = (s.untested && s.standing == Setting::Untested) || s.lock != Setting::Free;
+            r.compare->setVisible(showBtn);
+            r.compare->setEnabled(m_settings->available() && !m_running);
+        }
     }
 
     void show(Row &r, const QString &usual, CS::Reach reach)
@@ -869,6 +897,15 @@ private:
 
     /* ---- all cameras ---- */
 
+    void openCompare(const QString &property)
+    {
+        if (m_did.isEmpty() || !m_settings->available() || m_running) return;
+        commit();
+        const Owned<QDialog> dlg(compare_window(m_library, m_settings, m_did, property, this));
+        dlg->exec();
+        if (dlg) refresh();
+    }
+
     void menu(const QString &name, const QPoint &where)
     {
         Row *r = row(name);
@@ -878,14 +915,18 @@ private:
         if (!here || !(r = row(name))) return;
         const QVariant value = r->shown;
         const QString id = r->setting.id(), model = modelName();
+        const bool comparable = !r->setting.readOnly && (!r->setting.origin.startsWith("card_") || r->setting.origin == "card_recording");
         const Owned<QMenu> m(new QMenu(this));
         m->setObjectName("setting_menu");
         QAction *all = r->control ? m->addAction(T("Apply to all cameras")) : nullptr;
         if (all) all->setEnabled(value.isValid() && m_settings->available() && r->setting.standing != Setting::Untested);
+        QAction *compare = comparable ? m->addAction(T("Compare with the Mi Home app...")) : nullptr;
+        if (compare) compare->setEnabled(m_settings->available() && !m_running);
         const QAction *original = r->setting.recorded() ? m->addAction(T("Back to the original definition")) : nullptr;
         const QAction *chosen = m->exec(where);
         if (!m || !chosen) return;
         if (chosen == all) applyToAll(name, value);
+        else if (chosen == compare) openCompare(id);
         else if (chosen == original) { m_settings->uncorrect(model, id); refresh(); }
     }
 

@@ -17,7 +17,7 @@ $root = Split-Path $PSScriptRoot
 $QtDir = (Resolve-Path $QtDir).Path
 if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
 $WorkDir = (New-Item -ItemType Directory $WorkDir).FullName
-foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'video', 'renew') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
+foreach ($d in 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew') { New-Item -ItemType Directory "$WorkDir\$d", "$WorkDir\$d-files" | Out-Null }
 
 & "$PSScriptRoot\check-texts.ps1"
 & "$PSScriptRoot\check-source.ps1"
@@ -44,10 +44,12 @@ Set-Content "$WorkDir\view\a.rsp" "$qt `"$root\src\layout.cpp`" `"$root\src\layo
 & $cmd 'view' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\settings\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\corrections.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\tests\settings_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'settings' "copy /y `"$root\src\settings\*.json`" . >nul || exit /b 1`r`ncopy /y `"$root\scripts\camera-profiles.json`" . >nul || exit /b 1`r`ncl @a.rsp || exit /b 1"
-Set-Content "$WorkDir\panel\a.rsp" "$qt /DLOOK_MS=100 `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\corrections.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\src\text.cpp`" `"$root\src\settings_window.cpp`" `"$root\tests\settings_window_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
+Set-Content "$WorkDir\panel\a.rsp" "$qt /DLOOK_MS=100 `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\corrections.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\src\text.cpp`" `"$root\src\compare.cpp`" `"$root\src\compare_window.cpp`" `"$root\src\settings_window.cpp`" `"$root\tests\settings_window_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'panel' "copy /y `"$root\src\settings\*.json`" . >nul || exit /b 1`r`nrc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @a.rsp || exit /b 1"
-Set-Content "$WorkDir\untested\a.rsp" "$qt /DLOOK_MS=100 /DUNTESTED `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\corrections.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\src\text.cpp`" `"$root\src\settings_window.cpp`" `"$root\tests\settings_window_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
+Set-Content "$WorkDir\untested\a.rsp" "$qt /DLOOK_MS=100 /DUNTESTED `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\corrections.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\src\text.cpp`" `"$root\src\compare.cpp`" `"$root\src\compare_window.cpp`" `"$root\src\settings_window.cpp`" `"$root\tests\settings_window_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'untested' "copy /y `"$root\src\settings\*.json`" . >nul || exit /b 1`r`nrc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @a.rsp || exit /b 1"
+Set-Content "$WorkDir\compare\a.rsp" "$qt /DLOOK_MS=100 /DSTABLE_MS=40 `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\models.cpp`" `"$root\src\corrections.cpp`" `"$root\src\cloud.cpp`" `"$root\src\camera_settings.cpp`" `"$root\src\text.cpp`" `"$root\src\compare.cpp`" `"$root\src\compare_window.cpp`" `"$root\src\settings_window.cpp`" `"$root\tests\compare_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
+& $cmd 'compare' "copy /y `"$root\src\settings\*.json`" . >nul || exit /b 1`r`nrc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @a.rsp || exit /b 1"
 # One stand-in under the five names of the FFmpeg libraries.
 Set-Content "$WorkDir\video\f.rsp" "/nologo /W3 /O2 /MD /LD `"$root\tests\fake_ffmpeg.c`" /Fe:avformat-58.dll"
 Set-Content "$WorkDir\video\a.rsp" "$qt `"$root\src\video.cpp`" `"$root\src\preview.cpp`" `"$root\tests\video_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
@@ -78,7 +80,7 @@ $run = {
     if (-not $p.WaitForExit(240000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
     [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
 }
-$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'video', 'renew'
+$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew'
 $results = @($groups | Where-Object { $_ -ne 'core' } | ForEach-Object -Parallel $run)
 $results += @($groups | Where-Object { $_ -eq 'core' } | ForEach-Object -Parallel $run)      # alone: its times are very short
 $results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }
