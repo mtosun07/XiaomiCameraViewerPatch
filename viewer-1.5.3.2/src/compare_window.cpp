@@ -37,6 +37,9 @@ static const char COMPARE_STYLE[] =
 #ifndef STABLE_MS
 #define STABLE_MS 3000                                          /* two readings at least 3 s apart must agree */
 #endif
+#ifndef LATE_MS
+#define LATE_MS 10000                                           /* a first step without a change is looked at once more after this time */
+#endif
 static const int MAX_SETTLE_READS = 5;
 
 static QString camName(Library *library, const QByteArray &did)
@@ -365,6 +368,13 @@ private:
                 setPhase(AskStep);
                 return;
             }
+            if (!m_lookedAgain && m_compare.firstUnchanged(snap)) {
+                m_lookedAgain = true;
+                m_firstSnap = snap;
+                m_settleCount = 1;
+                m_stableTimer->start(LATE_MS);
+                return;
+            }
             m_lastReadSnap = snap;
             handleStepState(m_compare.record(snap));
             return;
@@ -402,6 +412,7 @@ private:
 
     void onDoneClicked()
     {
+        m_lookedAgain = false;
         m_statusNote.clear();
         setPhase(ReadingStep);
         startRead(ReadStep1);
@@ -1091,6 +1102,7 @@ private:
     ReadKind m_readKind = ReadNone;
     int m_waitReadCount = 0;
     int m_settleCount = 0;
+    bool m_lookedAgain = false;
     bool m_started = false;
     bool m_restored = false;                                    /* everything that has changed was set back, and read again */
     bool m_backNote = false;                                    /* on the page to correct by hand */

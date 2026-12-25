@@ -41,7 +41,7 @@ public:
         QString property;                                       /* the property that was asked about */
         QString other;                                          /* Swap: the other property that changed instead */
         Correction correction;                                  /* without the final verification yet; see finalCorrection() */
-        bool complete = false;                                  /* every choice saw a change, and none was missing */
+        bool complete = false;                                  /* every choice saw a change, none was missing, and no two had to be repeated */
         QStringList alsoChanged;                                /* other writable properties that changed along with this one */
         QJsonValue unlisted = QJsonValue::Undefined;            /* UnlistedValue: the value that the camera gave */
         QString unlistedProperty;
@@ -74,6 +74,8 @@ public:
      * If a change was expected and nothing changed, returns NoChange without advancing; call record() again after re-reading
      * or acceptNoChange() to move on. */
     StepState record(const QMap<QString, QJsonValue> &snapshot);
+    /* The first step of a bool or a choice may be one without a change. It looks the same as a change that is still on its way. */
+    bool firstUnchanged(const QMap<QString, QJsonValue> &snapshot) const;
     StepState acceptNoChange(const QMap<QString, QJsonValue> &snapshot);
     StepState markMissing();
 

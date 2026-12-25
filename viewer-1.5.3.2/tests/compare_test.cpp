@@ -248,7 +248,7 @@ static void compareLogic(const QHash<QString, Model> &all)
         /* never and always are asked once more */
         s["2.11"] = 2; c.record(s);                                     /* never -> 2 */
         s["2.11"] = 0; CHECK(c.record(s) == Compare::Done);
-        CHECK(c.result().outcome == Compare::Different && c.result().complete);
+        CHECK(c.result().outcome == Compare::Different && !c.result().complete && !c.finalCorrection(true).compared);
     }
     {
         auto s = start; Compare c(c302n, c302n, "2.11", s);
@@ -595,6 +595,18 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
         CHECK(c.result().outcome == Compare::Unclear && !c.finalCorrection(true).compared && c.result().toRestore.value("2.11") == QJsonValue(2));
     }
 
+    /* Two options are repeated: the one that turns the setting off comes first. The result does not count as compared. */
+    {
+        const Model m = all.value(C302N); auto s = c302nStart(); s["2.3"] = 1;
+        Compare c(m, m, "2.3", s);
+        CHECK(c.current() == QVariant("on") && c.firstUnchanged(s) && c.record(s) == Compare::Next && !c.firstUnchanged(s));
+        while (c.stepNumber() < 4) { s["2.3"] = c.current() == QVariant("off") ? 0 : 2; CHECK(c.record(s) == Compare::Next); }
+        CHECK(c.current() == QVariant("on")); s["2.3"] = 0; CHECK(c.record(s) == Compare::RepeatPair && c.current() == QVariant("off"));
+        s["2.3"] = 1; CHECK(c.record(s) == Compare::Next && c.current() == QVariant("on"));
+        s["2.3"] = 0; CHECK(c.record(s) == Compare::Done);
+        CHECK(c.result().outcome == Compare::Different && !c.finalCorrection(true).compared);
+    }
+
     /* After a swap the other half can be compared, too, and the first one keeps its mark. By hand takes only its own mark away. */
     {
         Corrections cols(all);
@@ -666,6 +678,18 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
         }
         CHECK(wait([&] { return s.restoreState("81").state == CameraSettings::Restore::Running; })); settle();
     };
+
+    /* No change at the first step: the camera is asked once more after a while, and a value that comes until then counts. */
+    for (const bool comes : { false, true }) {
+        QDialog *d = compare_window(&library, &s, "81", "2.11", nullptr);
+        d->show(); button(d, "start")->click(); CHECK(asked(d));
+        const int before = s.readCount("81"); button(d, "done")->click();
+        CHECK(wait([&] { return s.readCount("81") == before + 2; }));
+        if (comes) put("81/2.11", 0);
+        CHECK(asked(d) && s.readCount("81") == before + (comes ? 4 : 3));
+        CHECK(d->findChild<QLabel *>("so_far")->text().contains(U("hen\xC3\xBCz de\xC4\x9Fi\xC5\x9Fmedi")) == !comes);
+        delete d; put("81/2.11", 2); settle(); rest(); CHECK(!s.tried("81"));
+    }
 
     /* The window is closed while the old values are written: they arrive, and nothing is said to be left behind. */
     for (const bool works : { true, false }) {

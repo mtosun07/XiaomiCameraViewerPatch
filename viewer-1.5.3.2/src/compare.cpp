@@ -166,6 +166,11 @@ Compare::StepState Compare::record(const QMap<QString, QJsonValue> &snapshot)
     return advance(e);
 }
 
+bool Compare::firstUnchanged(const QMap<QString, QJsonValue> &snapshot) const
+{
+    return m_valid && m_done.isEmpty() && (m_type == Setting::Bool || m_type == Setting::Choice) && changedProperties(m_original, m_last, snapshot).isEmpty();
+}
+
 Compare::StepState Compare::acceptNoChange(const QMap<QString, QJsonValue> &snapshot)
 {
     if (!m_valid || finished()) return Done;
@@ -314,7 +319,8 @@ Compare::StepState Compare::finish()
                 /* Two different choices gave the same number: repeat those two steps once. */
                 if (!m_repeatedPair) {
                     m_repeatedPair = true;
-                    m_queue << seen[rk] << e.asked;
+                    if (isClosing(m_type, e.asked)) m_queue << e.asked << seen[rk];     /* a closing option is never the last one */
+                    else m_queue << seen[rk] << e.asked;
                     return RepeatPair;
                 }
                 r.outcome = Unclear;
@@ -339,6 +345,9 @@ Compare::StepState Compare::finish()
         m_result = r;
         return Done;
     }
+
+    /* Two options with the same value are a sign that values come late, and then the last question can miss that two of them
+     * were mixed up. After a repetition the result can be used, but it does not count as compared. */
 
     /* Build the found mapping and check Number/Time match. */
     bool inverted = false;
@@ -387,13 +396,13 @@ Compare::StepState Compare::finish()
         r.other = candidate;
         r.correction.kind = Correction::Swap;
         r.correction.with = candidate;
-        r.complete = !anyMissing && allSawChange;
+        r.complete = !anyMissing && allSawChange && !m_repeatedPair;
     } else {
         r.correction.kind = Correction::Meaning;
         r.correction.name = m_targetName;
         r.correction.choices = foundChoices;
         r.correction.inverted = inverted;
-        r.complete = !anyMissing && allSawChange && (m_type != Setting::Choice || foundChoices.size() == origTarget->choices.size());
+        r.complete = !anyMissing && allSawChange && !m_repeatedPair && (m_type != Setting::Choice || foundChoices.size() == origTarget->choices.size());
         const bool sameAsOriginal = m_targetName == origTarget->name && inverted == origTarget->inverted && (m_type != Setting::Choice || sameChoices(foundChoices, origTarget->choices));
         r.outcome = sameAsOriginal ? Right : Different;
     }
