@@ -6,8 +6,9 @@ https://github.com/mtosun07/XiaomiCameraViewerPatch
 
 You need Xiaomi Camera Viewer 1.5.3.2, installed, signed in and started at
 least once. If you have it already, do not install it again. If not, get it from
-Xiaomi's official website, https://www.mi.com. The address above tells how to
-check that file.
+Xiaomi's official website. In December 2026 only the site for India had it
+(https://www.mi.com/in/product/xiaomi-camera-viewer-app). The page may move. The
+address above tells how to check that file.
 
 The scripts stop if it is another version. An earlier version of the patch does
 not have to be uninstalled first.
