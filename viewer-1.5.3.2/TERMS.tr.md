@@ -35,7 +35,7 @@ XiaomiCameraViewerPatch - Sürüm 1.0 - 2026-12-25
 9. Güncellemeler: Yama, değiştirilmedikçe Viewer'ın her açılışında yeni bir sürüm olup olmadığını denetler. Yeni sürümü yalnızca Kullanıcı isterse indirir. Dosyanın denetlenmesi, onun hatasız veya güvenli olduğu anlamına gelmez. Hiçbir sürüm kendiliğinden kurulmaz; kurma kararı ve sonuçları Kullanıcıya aittir. Yeni bir sürümün çıkacağı, denetimin her zaman çalışacağı veya her sürümün bildirileceği garanti edilmez.
 
 10. Gizlilik: Yama Geliştiriciye hiçbir bilgi göndermez; Geliştirici Yama için bir sunucu işletmez, reklam ve kullanım ölçümü bulunmaz.
-   - Güncelleme denetimi açıksa Yama GitHub'a bağlanır. GitHub; IP adresini, zamanı, Yamanın adını ve istenen dosyayı görür. Kamera, hesap ve kayıt bilgisi gönderilmez. Denetim, Yamanın güncelleme penceresinden kapatılabilir.
+   - Güncelleme denetimi açıksa Yama GitHub'a bağlanır. GitHub; IP adresi, zaman, Yamanın adı ve istenen dosya gibi, bu bağlantıya ilişkin verileri kendi gizlilik koşullarına göre toplayabilir. Kamera, hesap ve kayıt bilgisi gönderilmez. Denetim, Yamanın güncelleme penceresinden kapatılabilir.
    - Kamera ayarlarındaki değişiklikler, Viewer'ın kendi işleviyle Xiaomi'nin bulutuna gönderilir. Viewer'ın kendi bağlantıları Xiaomi'nin koşullarına bağlıdır.
    - Yamanın kendi ayarları ve indirdiği kayıtlar Kullanıcının bilgisayarında ve seçtiği klasörde durur. Kayıt adlarında kameranın kimliği bulunur.
 

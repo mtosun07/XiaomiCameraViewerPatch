@@ -10,6 +10,7 @@
 #include "updates.h"
 #include "update_window.h"
 #include "view.h"
+#include <QAbstractButton>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -230,13 +231,23 @@ private:
         m_about->setWordWrap(true);
         m_about->setStyleSheet("font-size:13px;color:rgb(50,50,50);");
         m_about->setOpenExternalLinks(false);
-        /* The settings are a modal window, and no other one can be used before they are closed. */
+        /* The settings are a modal window, and no other one can be used before they are closed. The app waits for them in
+         * a loop that only their own button ends (IMIChildWindow2::showDialog). With close() it would go on waiting until
+         * the app ends, and then crash (0x464C14). */
         connect(m_about.data(), &QLabel::linkActivated, this, [this] {
-            if (m_about) m_about->window()->close();
-            QTimer::singleShot(0, this, [this] { openUpdates(false); });
+            const QPointer<QWidget> settings = m_about ? m_about->window() : nullptr;
+            QAbstractButton *x = settings ? settings->findChild<QAbstractButton *>("QPushButtonClose") : nullptr;
+            if (!x) return;
+            x->click();
+            openAfter(settings, 20);
         });
         aboutText();
         rows->addWidget(m_about, 9, 0, 1, 12);
+    }
+    void openAfter(const QPointer<QWidget> &settings, int tries)
+    {
+        if (!settings || !settings->isVisible()) openUpdates(false);
+        else if (tries) QTimer::singleShot(50, this, [this, settings, tries] { openAfter(settings, tries - 1); });
     }
     void aboutText()
     {

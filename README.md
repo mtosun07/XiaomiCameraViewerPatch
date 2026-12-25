@@ -231,7 +231,7 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
 Skip this if Xiaomi Camera Viewer 1.5.3.2 is installed already. You do not need to install it again, only the patch.
 
-1. Look for **Xiaomi Camera Viewer** on Xiaomi's official website and download version 1.5.3.2 there. In December 2026 only the site for India had it ([this page](https://www.mi.com/in/product/xiaomi-camera-viewer-app)). The page may move. The patch does not fit another version.
+1. Look for **Xiaomi Camera Viewer** on Xiaomi's official website and download version 1.5.3.2 there. In December 2026 only the site for India had it ([this page](https://www.mi.com/in/product/xiaomi-camera-viewer-app)). The page may move. Another version does not work: the patch changes certain bytes of exactly this one, so the scripts stop with any other.
 2. If it is a ZIP, extract it. Open PowerShell in the folder with the installer and check it:
 
    ```powershell
@@ -326,7 +326,7 @@ Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5
 - Get the original app only from Xiaomi's official source.
 - Read the scripts before you run them. `-ExecutionPolicy Bypass` applies only to that one command and does not change your system settings.
 - The scripts make no network connections. The add-on makes connections of its own only for updates: it reads a small file of this repository from GitHub, at every start of the app unless you change that, and downloads a new version when you press **Download and install**, **Only download** or **Download the update**. If the User Agreement of that version is another one, it reads that, too, while the window for updates is open. It connects to `raw.githubusercontent.com` and `github.com`, and to the servers under `githubusercontent.com` that GitHub sends downloads from. Windows may contact others to check their certificates.
-- GitHub sees your IP address, the time, the name of the add-on and which file is requested. Nothing about your account or your cameras is sent. The first request is made only after the app has told you about it, and you can turn the check off.
+- GitHub can collect data about these requests, such as your IP address, the time, the name of the add-on and which file is requested, under its own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The developer of this patch receives nothing, and nothing about your account or your cameras is sent. The first request is made only after the app has told you about it, and you can turn the check off.
 - The information about new versions is signed, and the add-on only saves a file that matches it. The key is not kept on GitHub. This does not protect your first download from this page.
 - For camera settings the add-on hands requests to the app's own function, which sends them to the Xiaomi cloud like the app's other requests.
 - The scripts and the add-on do not read or change your Xiaomi account, password or tokens. Only the account name in the title bar is read, to shorten it in a narrow window. It is neither stored nor sent. The app itself still connects to Xiaomi and to your cameras as usual.

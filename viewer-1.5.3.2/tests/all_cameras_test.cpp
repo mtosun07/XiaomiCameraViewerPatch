@@ -1,6 +1,7 @@
 /* The button for all cameras in the title bar, with the module as it is installed and a main window like the
  * app's. Usage: all_cameras_test <empty folder> */
 #include <QDialog>
+#include <QEventLoop>
 #include <QGridLayout>
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -188,6 +189,9 @@ int main(int argc, char **argv)
     /* the page "About" of the app, with its rows as in the EXE: it tells about the patch, and leads to its window */
     {
         struct Settings : QDialog {
+            /* As IMIChildWindow2::showDialog: the app goes on after it, and only its close button ends the loop. */
+            QEventLoop loop; QPushButton *x = new QPushButton("x", this); bool stuck = false;
+            void showDialog() { x->setObjectName("QPushButtonClose"); connect(x, &QPushButton::clicked, this, [this] { loop.exit(0); }); setModal(true); show(); QTimer::singleShot(3000, this, [this] { if (loop.isRunning()) { stuck = true; loop.exit(0); } }); loop.exec(); close(); }
             QStackedWidget *pages = new QStackedWidget; QWidget *first = new QWidget, *page = new QWidget; QGridLayout *rows = new QGridLayout(page); QLabel *version = new QLabel("1.5.3");
             explicit Settings(int links = 3)
             {
@@ -201,7 +205,8 @@ int main(int argc, char **argv)
         Settings a; a.setModal(true); a.show(); QCoreApplication::processEvents(); CHECK(told(&a).isEmpty()); a.pages->setCurrentIndex(1); a.pages->setCurrentIndex(0); a.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&a).size() == 1); if (told(&a).isEmpty()) return 1;
         QLabel *l = told(&a)[0]; CHECK(l->isVisible()); CHECK(l->text().startsWith(QString::fromUtf8("Bu uygulama yamal\xC4\xB1" "d\xC4\xB1r (yama " PATCH_VERSION "). <a")) && l->y() > a.version->y() && l->height() >= l->heightForWidth(l->width())); a.grab().save(dir + "/about.png");
         { const auto at = [&](int row) { return a.rows->itemAtPosition(row, 0)->widget(); }; CHECK(at(6)->layout()->spacing() == 36 && at(5)->styleSheet().contains(":hover") && at(5)->styleSheet().contains("font-size:13px") && at(7)->styleSheet().contains("font-size:13px") && a.version->text() == "1.5.3" && at(6)->findChildren<QLabel *>()[0]->text() == "<a href='x'>link</a>"); }
-        const auto window_of = [] { return top("update_window"); }; CHECK(!window_of() || !window_of()->isVisible()); emit l->linkActivated("patch"); QCoreApplication::processEvents(); CHECK(!a.isVisible() && window_of() && window_of()->isVisible() && !QApplication::activeModalWidget()); if (window_of()) window_of()->close();
+        const auto window_of = [] { return top("update_window"); }; CHECK(!window_of() || !window_of()->isVisible()); a.hide(); QTimer::singleShot(100, [&] { emit l->linkActivated("patch"); }); a.showDialog(); CHECK(!a.stuck && !a.isVisible()); CHECK(wait([&] { return window_of() && window_of()->isVisible(); }, 2000) && !QApplication::activeModalWidget() && window_of()->isEnabled()); if (window_of()) window_of()->close();
+        { Settings e; delete e.x; e.x = nullptr; e.show(); e.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&e).size() == 1); emit told(&e)[0]->linkActivated("patch"); wait([] { return false; }, 600); CHECK(e.isVisible()); e.close(); if (window_of()) window_of()->close(); }        /* without that button the window is left alone */
         /* another page, or this one in another version of the app: nothing is added */
         Settings b(2); b.show(); b.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&b).isEmpty() && b.rows->itemAtPosition(6, 0)->widget()->layout()->spacing() == 160 && !b.rows->itemAtPosition(7, 0)->widget()->styleSheet().contains("font-size")); Settings c1; c1.version->setText("Files"); c1.show(); c1.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&c1).isEmpty()); Settings d; d.rows->addWidget(new QLabel("more"), 9, 0); d.show(); d.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&d).isEmpty());
     }

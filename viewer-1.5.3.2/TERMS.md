@@ -35,7 +35,7 @@ IMPORTANT: The Patch should not be used where a person's safety or health, the p
 9. Updates: Unless this is changed, the Patch looks for a new version at every start of the Viewer. It downloads a new version only if the user wants that. That a file was checked does not mean that it is free of errors or secure. No version is installed by itself; the decision to install one, and its consequences, are the user's. There is no promise that new versions will be published, that the check always works or that every version is announced.
 
 10. Privacy: The Patch sends no information to the developer. The developer runs no server for it, and there is no advertising or usage tracking.
-   - If the check for updates is on, the Patch connects to GitHub. GitHub sees the IP address, the time, the name of the Patch and the requested file. No camera, account or recording data is sent. The check can be turned off in the update window of the Patch.
+   - If the check for updates is on, the Patch connects to GitHub. GitHub can collect data about this connection, such as the IP address, the time, the name of the Patch and the requested file, under its own privacy terms. No camera, account or recording data is sent. The check can be turned off in the update window of the Patch.
    - Changes of camera settings are sent to the Xiaomi cloud by the Viewer's own function. The Viewer's own connections are subject to Xiaomi's terms.
    - The Patch's own settings and the recordings it downloads stay on the user's computer and in the folder the user chose. The names of recordings contain the ID of the camera.
 
