@@ -310,7 +310,8 @@ static void put(const QString &path, int clip, int height = 1080) { QDir().mkpat
 static void arrive(int height = 1080) { for (dl_job &j : queue) if (j.state == DL_QUEUED) { put(paths[int(j.id) - 1], int(j.clip.start / 60 % 100), height); j.state = DL_DONE; } }
 static bool step(Library &l, const QDateTime &t)                 /* until nothing is written any more */
 {
-    for (int i = 0, quiet = 0; i < 500 && quiet < 3; i++) { l.joinStep(t); if (l.joinState().percent < 0) quiet++; else { quiet = 0; QThread::msleep(5); } }
+    QElapsedTimer passed; passed.start();                       /* a video is written through to the disk, which can take long on a busy computer */
+    for (int quiet = 0; quiet < 3 && passed.elapsed() < 30000; ) { l.joinStep(t); if (l.joinState().percent < 0) quiet++; else { quiet = 0; QThread::msleep(5); } }
     return l.joinState().percent < 0;
 }
 static QStringList videos(const QString &dir)                   /* below the camera's folder */
