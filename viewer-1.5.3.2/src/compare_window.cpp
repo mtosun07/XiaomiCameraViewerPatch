@@ -284,7 +284,7 @@ private:
     /* A change of a moment ago, which the camera does not show yet, would count as one of the comparison and be taken back at its end. */
     void waitInitial()
     {
-        if (!m_settings->settling(m_did) || CS::reach(m_did) != CS::Online) { startRead(ReadInit); return; }
+        if (!m_settings || !m_settings->settling(m_did) || CS::reach(m_did) != CS::Online) { startRead(ReadInit); return; }
         if (m_since.elapsed() < SETTLE_MS) { m_readKind = WaitInit; if (!m_poll->isActive()) m_poll->start(); return; }
         halt();
         m_errorText = T("The camera is still changing. Try again.");

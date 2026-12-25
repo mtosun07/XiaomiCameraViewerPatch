@@ -99,7 +99,7 @@ try {
     # Without -File and -Keys: updates.txt in the main folder, and the keys of every Viewer version.
     $repo = "$dir\repo"; $null = New-Item -ItemType Directory "$repo\tools", "$repo\viewer-1.0.0.0\src\settings", "$repo\viewer-2.0.0.0\src\settings"
     Copy-Item $tool "$repo\tools"; [IO.File]::WriteAllBytes("$repo\updates.txt", $good)
-    $default = { param([hashtable]$with) try { & "$repo\tools\Write-UpdateInfo.ps1" @with 6>$null | Out-Null } catch { return $_.Exception.Message } }
+    $default = { param([hashtable]$with) try { & "$repo\tools\Write-UpdateInfo.ps1" @with 3>$null 6>$null | Out-Null } catch { return $_.Exception.Message } }
     Assert-That ((& $default @{ Check = $true }) -like '*no file with public keys*') 'no keys anywhere'
     Copy-Item $keys "$repo\viewer-1.0.0.0\src\settings"
     Assert-That (-not (& $default @{ Check = $true })) 'the keys are found'
@@ -125,7 +125,7 @@ try {
     $zip = [IO.Compression.ZipFile]::Open("$dir\release.zip", 'Create'); $in = [ordered]@{ 'dist/libmiss.rec' = 'module'; 'TERMS.md' = 'en'; 'TERMS.tr.md' = 'tr'; 'TERMS.zh.md' = 'zh' }
     foreach ($n in $in.Keys) { $s = $zip.CreateEntry($n).Open(); $s.Write($utf8.GetBytes($in[$n])); $s.Dispose() }; $zip.Dispose()
     $new = [string][char]0x65B0
-    [IO.File]::WriteAllText("$dir\notes.json", ('{ "en": "New", "tr": "Yeni\n\u001b[2K\u202e.", "zh": "' + $new + '" }'), $utf8)
+    [IO.File]::WriteAllText("$dir\notes.json", ('{ "en": "New", "tr": "Yeni\n\u001b[2K\u202e.  x\u2028.", "zh": "' + $new + '" }'), $utf8)
     Assert-That (-not (Invoke-Tool @{ Viewer = '1.10.0.0'; Patch = '1.0.0'; Package = "$dir\release.zip"; Notes = "$dir\notes.json" })) 'a second entry'
     Assert-Refused 'changed after signing' 'is not signed'
     $all = ([IO.File]::ReadAllText($file).TrimStart() | ConvertFrom-Json).viewers; $hash = { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($args[0]))) }
@@ -134,7 +134,7 @@ try {
     # Before it is signed, all of it is shown, also what the window of the app would say.
     Set-Item function:Read-Host { 'n' }
     $shown = & { try { & $tool -File $file -Keys $keys -Sign "$dir\2.pem" -Password $password } catch { $null = $_ } } 6>&1 | Out-String
-    Assert-That ($shown.Contains('Yeni\u000A\u001B[2K\u202E.') -and $shown -notmatch "[`e\u202E]") 'text that could hide other text on the console'
+    Assert-That ($shown.Contains('Yeni\u000A\u001B[2K\u202E. \u0020x\u2028.') -and $shown -notmatch "[`e\u202E]") 'text that could hide other text on the console'
     foreach ($x in 'New', 'Yeni', $new, (& $hash 'en'), (& $hash 'tr'), (& $hash 'zh')) { Assert-That ($shown.Contains($x)) "'$x' is not shown before signing" }
     Assert-That (-not (Invoke-Tool @{ Sign = "$dir\2.pem"; Password = $password })) 'signed with the second key'; Assert-Good 'two entries'
     # Somebody without a key has changed the other entry. It is not taken over to be signed with the new one.

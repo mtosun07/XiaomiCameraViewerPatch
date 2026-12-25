@@ -123,8 +123,8 @@ function Get-FieldText([Text.Json.JsonElement]$e, [string]$where, [string]$patte
     $e.GetString()
 }
 
-# Text for the console. What could hide or move other text there is shown as its number.
-function Get-Plain([string]$s) { [regex]::Replace($s, '\p{C}', { '\u{0:X4}' -f [int][char]$args[0].Value }) }
+# Text for the console. What could hide or move other text there is shown as its number, and so are several spaces.
+function Get-Plain([string]$s) { [regex]::Replace($s, '[\p{C}\p{Z}-[ ]]|(?<= ) ', { '\u{0:X4}' -f [int][char]$args[0].Value }) }
 
 # Every field. Returns what the file says.
 function Test-Text([byte[]]$text) {

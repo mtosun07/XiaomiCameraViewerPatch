@@ -420,7 +420,7 @@ The button is there if the entry is for this version of the app, the running pat
 3. `libmiss.rec.old` of an earlier update is deleted. If that is not possible, the app still runs with it, and has to be started again first.
 4. `libmiss.rec.new` is written, and read again to compare it.
 5. `ReplaceFileW` gives the running module the name `libmiss.rec.old` and the new one its place. It is tried five times in a second if another program has one of the files open. If it stops half way, the old module gets its name back.
-6. The new file is read once more, also up to five times. If it has another content, it is deleted and the old one gets its name back. If it can neither be opened nor deleted, it counts as installed, because it was compared under its other name just before.
+6. The new file is read once more, also up to five times. If it has another content, it is deleted and the old one gets its name back. If it can neither be opened nor deleted, it counts as installed, because it was compared under its other name just before, and it is compared as soon as it can be opened.
 
 A mutex allows one installation at a time. Until the app ends, the module looks every two seconds whether its file is still there, and puts the old one back if a virus scanner has taken the new one away. It does the same for a file with another content that could not be deleted at once. The app does not start without a `libmiss.rec`, so this and a new version that does not run cannot be repaired from inside. For that, the window tells what to do with `libmiss.rec.old` before the app is closed, and this file stays until the next update. `installed` in `settings.ini` is only for the message at the next start.
 
@@ -433,7 +433,7 @@ A mutex allows one installation at a time. Until the app ends, the module looks 
 3. The release is published.
 4. `updates.txt` is written from the same package, signed and pushed. Earlier it would offer a file that is not there yet. With `-From` and `-Module` it gets `direct`: the script compares the EXE, the camera list and the files that are installed in the tags of all releases since that patch, and the published `libmiss.rec` with the one in the package.
 
-The entries for other versions of the app stay in the file and are signed again. The script takes them only from a file whose signature is right, and names them if the file was not signed. Before it signs, it shows every field.
+The entries for other versions of the app stay in the file and are signed again. If the file has a signature, it has to be right. If it has none, the script takes them too and names them in a warning: they have to be compared by hand then. Before it signs, it shows every field.
 
 A version is withdrawn with a new `updates.txt` that names the one before it.
 
@@ -450,7 +450,7 @@ A version is withdrawn with a new `updates.txt` that names the one before it.
 | `*.part`, `*.import`, `joining-*.part` and `*.copy` in a camera's folder | Files that are not complete yet |
 | `DevicesSort.txt` in the app's folder | The app's own file with the order of the cameras, written when a camera is moved. It is written under another name first and then replaced, so it is never incomplete |
 
-Nothing is read from `C:\ProgramData`, where Qt also looks for settings by default and every account of Windows can write.
+No setting is taken from `C:\ProgramData`, where Qt also looks for them by default and every account of Windows can write.
 
 Groups of `settings.ini` for the camera settings and the updates:
 

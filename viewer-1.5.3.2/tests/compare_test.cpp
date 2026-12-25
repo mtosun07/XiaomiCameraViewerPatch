@@ -755,8 +755,16 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
         /* nor if the camera never takes the change */
         CHECK(s.want("82", "status_light", false)); settle();
         d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); CHECK(wait([&] { return button(d, "read_again")->isVisible(); }, 20000) && !s.trying("82"));
-        { QMutexLocker l(&cloud.lock); cloud.keeps = false; } s.cancel("82"); step(2); button(d, "read_again")->click(); CHECK(asked(d)); delete d; settle(); rest(); CHECK(!s.tried("82"));
-        put("82/4.1", false); s.read("82"); settle();
+        { QMutexLocker l(&cloud.lock); cloud.keeps = false; }         /* it was cancelled on its way, or had no answer: it can arrive for some seconds all the same */
+        s.cancel("82"); step(2); CHECK(!s.beginCompare("82", "2.3")); step(3); CHECK(!s.beginCompare("82", "2.3")); step(6); button(d, "read_again")->click(); CHECK(asked(d)); delete d; settle(); rest(); CHECK(!s.tried("82"));
+        { QMutexLocker l(&cloud.lock); cloud.deaf = true; } CHECK(s.want("82", "status_light", false)); settle(); s.read("82"); settle(); CHECK(!s.beginCompare("82", "2.3")); s.cancel("82"); step(11); CHECK(s.beginCompare("82", "2.3")); s.endCompare("82"); settle(); rest();
+        { QMutexLocker l(&cloud.lock); cloud.deaf = false; } put("82/4.1", true); s.read("82"); settle(); CHECK(!s.tried("82"));
+        /* cancelled before the answer is there; and one that is refused does not arrive */
+        { QMutexLocker l(&cloud.lock); cloud.keeps = true; cloud.delay = 50; } CHECK(s.want("82", "status_light", false)); s.cancel("82"); settle(); { QMutexLocker l(&cloud.lock); cloud.delay = 0; } s.read("82"); settle(); CHECK(!s.beginCompare("82", "2.3")); step(11);
+        { QMutexLocker l(&cloud.lock); cloud.keeps = false; cloud.refuses = -704030023; } CHECK(s.want("82", "status_light", false)); settle(); s.read("82"); settle(); CHECK(s.beginCompare("82", "2.3")); s.endCompare("82"); s.cancel("82"); settle(); rest(); { QMutexLocker l(&cloud.lock); cloud.refuses = 0; } CHECK(!s.tried("82"));
+        /* for a moment the cloud says that the camera is offline, but the app does not: that does not keep it from a comparison for minutes */
+        CHECK(s.want("82", "status_light", false)); settle(); { QMutexLocker l(&cloud.lock); cloud.codes["82/4.1"] = -704042011; } step(2); { QMutexLocker l(&cloud.lock); cloud.codes.clear(); } step(9);
+        d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); CHECK(asked(d)); delete d; settle(); rest(); s.cancel("82"); step(300); CHECK(!s.tried("82") && value("82/4.1") == QJsonValue(false)); s.read("82"); settle();
     }
 
     /* A reading that lacks a setting, or has a value without a meaning: what was known before is not taken for the start value. */

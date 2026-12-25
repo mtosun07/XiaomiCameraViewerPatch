@@ -254,7 +254,7 @@ bool Updates::begin(const UpdateEntry &entry, const QString &folder)
 bool Updates::canInstall(const UpdateEntry &entry) const
 {
     const UpdateEntry::Direct &d = entry.direct;
-    if (!m_source.valid || !m_installed.isEmpty() || d.from.isEmpty() || entry.viewer != m_viewer || compare_versions(m_patch, d.from) < 0 || compare_versions(entry.patch, m_patch) <= 0 || !install_place_good(m_place)) return false;
+    if (!m_source.valid || !m_installed.isEmpty() || m_broken || d.from.isEmpty() || entry.viewer != m_viewer || compare_versions(m_patch, d.from) < 0 || compare_versions(entry.patch, m_patch) <= 0 || !install_place_good(m_place)) return false;
     if (m_exe.isEmpty()) m_exe = update_sha256_file(m_place.exe);
     return m_exe == d.exe;
 }
@@ -289,22 +289,31 @@ void Updates::put(const QByteArray &data)
     catch (const std::bad_alloc &) {}
     m_damaged = r == InstallDamaged;
     m_broken = r == InstallBroken || m_damaged;
-    if (r == InstallDone) {
+    const bool done = r == InstallDone || r == InstallUnseen;
+    m_unseen = r == InstallUnseen ? m_download.entry.module : QByteArray();
+    if (done) {
         m_installed = m_download.entry.patch;
         setValue("installed", m_installed);
     }
-    end(r == InstallDone ? Installed : r == InstallWaits ? InstallAfterStart : r == InstallNoSpace ? SaveNoSpace : NotInstalled);
+    end(done ? Installed : r == InstallWaits ? InstallAfterStart : r == InstallNoSpace ? SaveNoSpace : NotInstalled);
 }
 
 /* Until the app ends. */
 void Updates::keep()
 {
     if (m_installed.isEmpty() && !m_broken) return;
+    if (!m_unseen.isEmpty()) {
+        const QByteArray now = update_sha256_file(m_place.module);
+        m_damaged = !now.isEmpty() && now != m_unseen;
+        if (!now.isEmpty()) m_unseen.clear();
+    }
     const InstallResult r = install_keep(m_place, m_damaged);
     if (r == InstallDone && !m_broken) return;
+    const bool before = m_broken;
     m_damaged = r == InstallDamaged;
-    if ((r == InstallBroken || m_damaged) && m_broken) return;
-    m_broken = r == InstallBroken;
+    m_broken = r == InstallBroken || m_damaged;
+    if (m_broken && before) return;
+    m_unseen.clear();
     m_installed.clear();
     setValue("installed", QString());
     m_download.state = NotInstalled;

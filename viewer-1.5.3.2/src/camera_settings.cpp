@@ -6,6 +6,7 @@
 #include <algorithm>
 
 static const int CHECK_SECONDS[] = { 2, 3, 5 };                 /* after a change was accepted, until the camera is asked for it; the next ones if it still has another value */
+static const int ARRIVE_SECONDS = 2 + 3 + 5;                    /* so long after a request the camera may still take the value */
 static const int RETRY_SECONDS[] = { 30, 5 * 60, 30 * 60 };     /* after each failed try; then the change has failed */
 static const int OFFLINE_SECONDS = 5 * 60;                      /* the cloud says so, but the app does not: until the next request */
 static const int LOOKS = int(sizeof CHECK_SECONDS / sizeof *CHECK_SECONDS);
@@ -543,6 +544,7 @@ void CameraSettings::written(Item &i, const QMap<QString, Result> &results, Prob
         const Problem p = problem ? problem : !r.there ? NoAnswer : r.code ? Refused : NoProblem;
         const int c = problem ? code : r.code;
         const bool ours = i.wishes.contains(name) && i.wishes[name].value == m_values.value(name);     /* it was neither cancelled nor changed meanwhile */
+        if (p != Refused) i.arriving[name] = clock().addSecs(ARRIVE_SECONDS);
         if (!p || !ours) i.checks[name] = clock().addSecs(CHECK_SECONDS[0]);       /* the camera may have the value now */
         if (!ours) continue;
         Wish &w = i.wishes[name];
@@ -565,6 +567,7 @@ void CameraSettings::readAgain(const Model &m, Item &i, const QMap<QString, Resu
         if (!p && m.find(name)->fromCamera(r.value) == w.value) {
             m_applied << Applied{ m_did, name, w.value };
             i.wishes.remove(name);
+            i.arriving.remove(name);
             forget(m_did, name);
         } else if (!p && ++w.looks < LOOKS) i.checks[name] = clock().addSecs(CHECK_SECONDS[w.looks]);
         else {
@@ -694,8 +697,10 @@ QVector<QByteArray> CameraSettings::takeUnfinished()
 
 bool CameraSettings::settling(const QByteArray &did) const
 {
+    if (m_sent == Write && m_did == did) return true;
     const auto i = m_items.constFind(did);
-    return (m_sent == Write && m_did == did) || (i != m_items.constEnd() && !i->checks.isEmpty());
+    if (i != m_items.constEnd()) for (const QDateTime &t : i->arriving) if (t > clock()) return true;
+    return false;
 }
 
 bool CameraSettings::beginCompare(const QByteArray &did, const QString &property)

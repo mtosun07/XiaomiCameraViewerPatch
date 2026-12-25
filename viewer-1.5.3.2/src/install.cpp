@@ -108,10 +108,13 @@ InstallResult install_module(const InstallPlace &place, const QByteArray &data)
     for (int i = 1; i < TRIES && c == Unreadable && there(module) && there(old); i++) { Sleep(INSTALL_WAIT_MS); c = compare(module, data); }
     if (c == Same) return InstallDone;
     /* It was replaced, but not with what was written, or it cannot be opened now. If it cannot be deleted either, it is what it
-     * was a moment ago under its other name, unless it has another content. */
-    if (there(module) && there(old) && !removed(module)) return c == Other ? InstallDamaged : InstallDone;
+     * was a moment ago under its other name, unless somebody has changed it since then. */
+    if (there(module) && there(old) && !removed(module)) return c == Other ? InstallDamaged : InstallUnseen;
     /* Windows can fail after it has renamed the old one. */
-    if (!there(module) && !MoveFileExW(wide(old), wide(module), 0) && same_file(part, data) && MoveFileExW(wide(part), wide(module), 0)) return compare(module, data) == Other ? InstallDamaged : InstallDone;
+    if (!there(module) && !MoveFileExW(wide(old), wide(module), 0) && same_file(part, data) && MoveFileExW(wide(part), wide(module), 0)) {
+        c = compare(module, data);
+        return c == Same ? InstallDone : c == Other ? InstallDamaged : InstallUnseen;
+    }
     removed(part);
     return there(module) ? InstallFailed : InstallBroken;
 }

@@ -14,6 +14,7 @@ bool install_place_good(const InstallPlace &place);
 
 enum InstallResult {
     InstallDone,
+    InstallUnseen,                                              /* the new one is in place, but it cannot be opened now, so nobody knows whether it was changed since then */
     InstallWaits,                                               /* the one that was replaced before is still in use, here or in another window of the app */
     InstallNoSpace,
     InstallFailed,                                              /* the old one is still there */

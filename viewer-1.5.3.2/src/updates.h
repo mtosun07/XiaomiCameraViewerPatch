@@ -117,6 +117,7 @@ private:
     InstallPlace m_place;
     mutable QByteArray m_exe;                                   /* SHA-256 of the EXE, once it is needed */
     bool m_confirmed = false, m_broken = false, m_damaged = false;
+    QByteArray m_unseen;                                        /* what the SHA-256 of the new module should be, as long as it could not be opened */
     QDateTime m_asked;                                          /* when the user wanted the download */
     QMap<QByteArray, QString> m_termsCache;                     /* by SHA-256 */
     QSet<QByteArray> m_termsFailed;
