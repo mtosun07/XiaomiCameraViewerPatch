@@ -234,7 +234,7 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Patch.ps1
    ```
 
-3. Close Xiaomi Camera Viewer completely, including its system tray icon.
+3. Close Xiaomi Camera Viewer.
 4. Open PowerShell **as administrator** in the same folder and install:
 
    ```powershell

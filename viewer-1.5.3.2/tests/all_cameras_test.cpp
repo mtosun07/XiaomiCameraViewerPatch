@@ -75,7 +75,7 @@ static void frame(QSettings &set)
         /* the place is kept, and the one from before while it is maximized */
         f.window.setGeometry(150, 200, 500, 400); settle(); CHECK(place() == QRect(150, 200, 500, 400) && !maximized());
         f.layout(); f.max->click(); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized()); { QMouseEvent e(QEvent::MouseButtonPress, QPoint(200, 2), f.window.mapToGlobal(QPoint(200, 2)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier), n(QEvent::MouseMove, QPoint(200, 60), f.window.mapToGlobal(QPoint(200, 60)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(f.corner, &e); QCoreApplication::sendEvent(f.corner, &n); CHECK(f.window.geometry() == QRect(0, 0, 800, 800)); }
-        /* full screen, or closed to the tray: nothing new */
+        /* full screen, or hidden: nothing new */
         f.bar->hide(); f.window.setGeometry(0, -1, 800, 801); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized()); f.bar->show(); f.window.hide(); f.window.setGeometry(1, 1, 300, 300); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized());
     }
     { Frame f; f.open(); CHECK(f.restore->isVisible() && f.normal == QRect(150, 200, 500, 400)); f.restore->click(); settle(); CHECK(!maximized()); }
