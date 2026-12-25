@@ -15,7 +15,9 @@ QDateTime (*CameraSettings::clock)() = [] { return QDateTime::currentDateTime();
 /* ---- settings.ini ---- */
 
 /* camera/<ID>/known/<name>: the value; read/<name>: when it was read; wanted/<name>: a change that waits; tries/<name>:
- * "<tries> <problem> <code>" if it did not work. All of it is checked against the definition of the model. */
+ * "<tries> <problem> <code>" if it did not work. All of it is checked against the definition of the model.
+ * known/<property> and read/<property>: the same for a setting that is not simply one of models.json. It is what the camera has
+ * sent, so that no correction can make it wrong. A change of such a setting is never stored. */
 static QString key(const QByteArray &did, const char *what, const QString &name = QString())
 {
     const QString group = QString("camera/%1/%2").arg(QString::fromLatin1(did), QLatin1String(what));
@@ -30,7 +32,7 @@ static bool plain(const QByteArray &did)
     return true;
 }
 
-CameraSettings::CameraSettings(const QJsonObject &models, QObject *parent) : QObject(parent), m_models(models_read(models)), m_cloud(nullptr)
+CameraSettings::CameraSettings(const QJsonObject &models, QObject *parent, const QJsonObject &untested) : QObject(parent), m_models(models_read(models, untested)), m_cloud(nullptr)
 {
     QSettings &s = settings();
     s.beginGroup("camera");
@@ -51,11 +53,22 @@ CameraSettings::Item *CameraSettings::item(const QByteArray &did)
     if (!m) return nullptr;
     Item &i = m_items[did];
     i.loaded = true;
+    i.model = cell_model(cell_find(did));
     for (const Setting &s : m->settings) {
         Known k;
+        if (!s.plain()) {
+            k.raw = s.fromRawText(settings().value(key(did, "known", s.id())).toString());
+            k.value = s.fromCamera(k.raw);
+            const qint64 read = settings().value(key(did, "read", s.id())).toLongLong();
+            k.read = QDateTime::fromSecsSinceEpoch(read);
+            if (!k.raw.isUndefined() && read > 0) i.known.insert(s.name, k);
+            for (const QString &name : { s.name, s.origin }) if (settings().contains(key(did, "wanted", name))) forget(did, name);
+            continue;
+        }
         k.value = s.fromText(settings().value(key(did, "known", s.name)).toString());
         const qint64 read = settings().value(key(did, "read", s.name)).toLongLong();
         k.read = QDateTime::fromSecsSinceEpoch(read);
+        k.raw = s.toCamera(k.value);
         if (k.value.isValid() && read > 0) i.known.insert(s.name, k);
         Wish w;
         w.value = s.readOnly ? QVariant() : s.fromText(settings().value(key(did, "wanted", s.name)).toString());
@@ -74,6 +87,9 @@ CameraSettings::Item *CameraSettings::item(const QByteArray &did)
 
 void CameraSettings::store(const QByteArray &did, const QString &name, const Wish &w)
 {
+    const Model *m = model(did);
+    const Setting *s = m ? m->find(name) : nullptr;
+    if (s && !s->plain()) return;
     settings().setValue(key(did, "wanted", name), Setting::toText(w.value));
     if (w.tries) settings().setValue(key(did, "tries", name), QString("%1 %2 %3").arg(w.tries).arg(int(w.problem)).arg(w.code));
     else settings().remove(key(did, "tries", name));
@@ -85,13 +101,21 @@ void CameraSettings::forget(const QByteArray &did, const QString &name)
     settings().remove(key(did, "tries", name));
 }
 
+void CameraSettings::know(const QByteArray &did, Item &i, const Setting &s, const Known &k)
+{
+    const QString name = s.plain() ? s.name : s.id();
+    i.known.insert(s.name, k);
+    if (!s.lists(k.raw)) { settings().remove(key(did, "known", name)); settings().remove(key(did, "read", name)); return; }
+    settings().setValue(key(did, "known", name), s.plain() ? Setting::toText(k.value) : Setting::rawText(k.raw));
+    settings().setValue(key(did, "read", name), k.read.toSecsSinceEpoch());
+}
+
 /* ---- for the window ---- */
 
 const Model *CameraSettings::model(const QByteArray &did) const
 {
     const QWidget *cell = plain(did) ? cell_find(did) : nullptr;
-    const QHash<QString, Model>::const_iterator m = cell ? m_models.constFind(cell_model(cell)) : m_models.constEnd();
-    return m == m_models.constEnd() ? nullptr : &*m;
+    return cell ? m_models.model(cell_model(cell)) : nullptr;
 }
 
 /* A camera that is asleep, or whose video has failed, still takes settings. */
@@ -141,7 +165,7 @@ bool CameraSettings::want(const QByteArray &did, const QString &name, const QVar
     if (!i || !m) return false;                                 /* a camera that is gone is still known here */
     const Setting *s = m->find(name);
     Wish w;
-    w.value = s && !s->readOnly ? s->checked(value) : QVariant();
+    w.value = s && s->writable() && s->standing != Setting::Untested ? s->checked(value) : QVariant();
     if (!w.value.isValid()) return false;
     i->wishes.insert(name, w);
     store(did, name, w);
@@ -171,6 +195,73 @@ QVector<CameraSettings::Applied> CameraSettings::takeApplied()
     const QVector<Applied> v = m_applied;
     m_applied.clear();
     return v;
+}
+
+QVector<CameraSettings::Dropped> CameraSettings::takeDropped()
+{
+    const QVector<Dropped> v = m_dropped;
+    m_dropped.clear();
+    return v;
+}
+
+/* ---- corrections ---- */
+
+bool CameraSettings::correct(const QString &model, const QString &property, const Correction &c)
+{
+    const Model *m = m_models.model(model);
+    if (!m) return false;
+    const Model before = *m;
+    if (!m_models.set(model, property, c)) return false;
+    redefine(model, before);
+    return true;
+}
+
+bool CameraSettings::keepCorrection(const QString &model, const QString &property)
+{
+    const Model *m = m_models.model(model);
+    if (!m) return false;
+    const Model before = *m;
+    if (!m_models.keep(model, property)) return false;
+    redefine(model, before);
+    return true;
+}
+
+bool CameraSettings::uncorrect(const QString &model, const QString &property)
+{
+    const Model *m = m_models.model(model);
+    if (!m) return false;
+    const Model before = *m;
+    if (!(property.isEmpty() ? m_models.remove(model) : m_models.remove(model, property))) return false;
+    redefine(model, before);
+    return true;
+}
+
+static bool alike(const Setting &x, const Setting &y)
+{
+    return x.name == y.name && x.choices == y.choices && x.inverted == y.inverted && x.standing == y.standing && x.lock == y.lock;
+}
+
+void CameraSettings::redefine(const QString &model, const Model &before)
+{
+    m_revisions[model]++;
+    m_version++;
+    const Model &now = *m_models.model(model);
+    QStringList names;                                          /* before and now: a name can go to another property */
+    for (const Setting &s : now.settings) { const Setting &was = *before.property(s.id()); if (!alike(s, was)) names << s.name << was.name << s.id(); }
+    for (const QByteArray &did : m_items.keys()) {
+        Item &i = m_items[did];
+        if (!i.loaded || i.model != model) continue;            /* the others are checked against the new definition when they are read */
+        for (const QString &name : names) {
+            if (i.wishes.remove(name)) m_dropped << Dropped{ did, name };
+            forget(did, name);
+            i.known.remove(name);
+            i.checks.remove(name);
+            settings().remove(key(did, "known", name));
+            settings().remove(key(did, "read", name));
+        }
+        if (reach(did) == Online && !m_reads.contains(did)) m_reads << did;
+    }
+    next();
 }
 
 /* ---- the requests ---- */
@@ -255,6 +346,9 @@ void CameraSettings::request(Kind kind, const QByteArray &did, const QMap<QStrin
     }
     m_sent = kind;
     m_did = did;
+    m_model = *model(did);
+    m_name = cell_model(cell_find(did));
+    m_revision = m_revisions.value(m_name);
     m_values = values;
     m_version++;
     m_cloud.send(kind == Write ? Cloud::Set : Cloud::Get, QJsonObject{ { "params", params } }, [this](const Cloud::Answer &a) { answered(a); });
@@ -266,8 +360,13 @@ void CameraSettings::answered(const Cloud::Answer &a)
     m_sent = Nothing;
     m_version++;
     if (!a.sent) { m_off = true; return; }
-    const Model *m = model(m_did);
-    if (!m || !m_items.contains(m_did)) { next(); return; }     /* the user has logged out, for example; a change is sent again later */
+    if (!model(m_did) || !m_items.contains(m_did)) { next(); return; }      /* the user has logged out, for example; a change is sent again later */
+    if (m_revision != m_revisions.value(m_name) || m_name != cell_model(cell_find(m_did))) {
+        /* The meaning of a setting was changed meanwhile, and redefine() has the camera read again. */
+        next();
+        return;
+    }
+    const Model *m = &m_model;
     Item &i = m_items[m_did];
 
     Problem problem = NoProblem;
@@ -294,13 +393,14 @@ void CameraSettings::answered(const Cloud::Answer &a)
         /* For a camera that is offline the cloud sends some of the last values that it knows, as if they were new. */
         const bool offline = reach(m_did) != Online;
         if (!offline) for (QMap<QString, Result>::const_iterator r = results.constBegin(); r != results.constEnd(); ++r) {
+            const Setting &s = *m->find(r.key());
+            if (r->code && !s.plain()) i.known[s.name].code = r->code;
+            if (r->code) continue;
             Known k;
-            k.value = r->code ? QVariant() : m->find(r.key())->fromCamera(r->value);
+            k.raw = r->value;
+            k.value = s.fromCamera(r->value);
             k.read = clock();
-            if (!k.value.isValid()) continue;
-            i.known.insert(r.key(), k);
-            settings().setValue(key(m_did, "known", r.key()), Setting::toText(k.value));
-            settings().setValue(key(m_did, "read", r.key()), k.read.toSecsSinceEpoch());
+            if (k.value.isValid() || !s.plain()) know(m_did, i, s, k);
         }
         if (kind == Some && !offline) readAgain(*m, i, results, problem, code);     /* else the checks stay */
     }

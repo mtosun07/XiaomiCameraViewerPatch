@@ -1,4 +1,4 @@
-/* Checks src/models.cpp, src/cloud.cpp and src/camera_settings.cpp with cells like the app's and a cloud of its own.
+/* Checks src/models.cpp, src/corrections.cpp, src/cloud.cpp and src/camera_settings.cpp with cells like the app's and a cloud of its own.
  * Usage: settings_test <empty folder>, with models.json, untested.json and camera-profiles.json in the current one */
 #include "../src/camera_settings.h"
 #include "../src/connect.h"
@@ -27,7 +27,7 @@ static BYTE *base() { return reinterpret_cast<BYTE *>(GetModuleHandleW(nullptr))
 /* Known to settle() until it is stopped. */
 struct S : CameraSettings {
     static QVector<S *> all;
-    S(const QJsonObject &m, QObject *parent) : CameraSettings(m, parent) { all << this; }
+    S(const QJsonObject &m, QObject *parent, const QJsonObject &u = QJsonObject()) : CameraSettings(m, parent, u) { all << this; }
     ~S() override { all.removeAll(this); }
     void stop() { all.removeAll(this); CameraSettings::stop(); }
 };
@@ -175,6 +175,165 @@ static void reading()
     cloud.foreign = true; s.read("11"); settle(); CHECK(s.known("11", "power").value == QVariant(true)); cloud.foreign = false; cloud.values["11/2.1"] = false; cloud.odd = true; s.read("11"); settle(); CHECK(s.known("11", "power").value == QVariant(true)); cloud.odd = false; cloud.sent.resize(5);
     /* one whose state is not known yet is read as soon as it is; the next one does not wait for it, and one that turns out to be offline is not read */
     a.con.state = 1; CHECK(s.read("11") && s.read("14")); late.con.state = 11; settle(); CHECK(count() == 5 && s.reading("11")); step(s); CHECK(count() == 5 && !s.reading("14") && s.reading("11")); a.con.state = 3; step(s); CHECK(count() == 6 && !s.reading("11"));
+}
+
+/* ---- corrections ---- */
+
+static const char C302N[] = "xiaomi.camera.c302n", C201[] = "xiaomi.camera.c201";
+static QString corrected(const char *model, const char *id) { return settings().value(QString("correction/%1/%2").arg(model, id)).toString(); }
+static void write(const char *model, const char *id, const QString &line) { settings().setValue(QString("correction/%1/%2").arg(model, id), line); }
+static QVector<QPair<QString, qint64>> words(const char *text) { QVector<QPair<QString, qint64>> v; for (const QString &w : QString(text).split(' ')) v << qMakePair(w.section('=', 0, 0), w.section('=', 1).toLongLong()); return v; }
+static Correction named(const char *name, const char *values = nullptr, bool compared = false, bool inverted = false) { Correction c; c.name = name; if (values) c.choices = words(values); c.compared = compared; c.inverted = inverted; return c; }
+static Correction swapped(const char *with, bool compared = false, bool withCompared = false) { Correction c; c.kind = Correction::Swap; c.with = with; c.compared = compared; c.withCompared = withCompared; return c; }
+static Correction plainly(Correction::Kind k) { Correction c; c.kind = k; return c; }
+/* What a property is now: "name words standing lock". */
+static QString now_(const Model *m, const char *id)
+{
+    const Setting *s = m ? m->property(id) : nullptr; if (!s) return "none";
+    QString t = s->name; for (const auto &c : s->choices) t += QString(" %1=%2").arg(c.second).arg(c.first); for (qint64 n : s->other) t += QString(" %1=?").arg(n); if (s->inverted) t += " inverted";
+    static const char *const standings[] = { "tested", "compared", "untested" }, *const locks[] = { "", " doubtful", " useless", " unlisted", " invalid", " clash", " outdated" };
+    return t + ' ' + standings[s->standing] + locks[s->lock] + (s->corrected ? " corrected" : "");
+}
+
+static void correcting()
+{
+    const QHash<QString, Model> m = models_read(models(), untested());
+    /* the lines of the file, and what they do */
+    settings().clear();
+    {
+        Corrections c(m); CHECK(c.model(C302N) && !c.model("some.model") && c.count(C302N) == 0 && now_(c.model(C302N), "2.11") == "card_recording 0=always 1=motion 2=never untested doubtful" && now_(c.model(C302N), "2.3") == "night_vision 0=off 1=on 2=auto untested");
+        CHECK(now_(c.model("isa.camera.cw701"), "2.7") == "none" && now_(c.model("xiaomi.camera.cw701"), "2.7") == "card_recording 0=never 1=motion 2=always untested doubtful" && !c.model("xiaomi.camera.cw701")->property("2.7")->doubt);     /* recording to the card always has to be compared first */
+        CHECK(c.set(C302N, "2.11", named("card_recording", "never=0 motion=1 always=2", true)) && c.set(C302N, "2.7", plainly(Correction::Useless)) && c.set(C302N, "5.1", swapped("2.5", false, true)) && c.count(C302N) == 3);
+        CHECK(corrected(C302N, "2.11") == "card_recording never=0 motion=1 always=2 / untested card_recording always=0 motion=1 never=2 doubt / compared" && corrected(C302N, "2.7") == "none / untested low_light_colour / by_hand");
+        CHECK(corrected(C302N, "2.5") == "swap 5.1 / untested time_stamp motion_detection / compared by_hand" && corrected(C302N, "5.1").isEmpty());      /* one line for both, at the lower number */
+        CHECK(c.takeNews().isEmpty() && now_(c.original(C302N), "2.5") == "time_stamp untested");
+    }
+    for (int i = 0; i < 2; i++) {                               /* after each start */
+        Corrections c(m); const Model *n = c.model(C302N);
+        CHECK(now_(n, "2.11") == "card_recording 0=never 1=motion 2=always compared corrected" && now_(n, "2.7") == "2.7 untested useless corrected" && now_(n, "2.5") == "motion_detection compared corrected" && now_(n, "5.1") == "time_stamp untested corrected");
+        CHECK(n->property("2.7")->origin == "low_light_colour" && !n->property("2.7")->writable() && n->property("2.11")->toCamera("always") == QJsonValue(2) && n->settings.size() == c.original(C302N)->settings.size() && c.count(C302N) == 3 && c.takeNews().isEmpty());
+    }
+    {
+        Corrections c(m); CHECK(c.remove(C302N, "5.1") && corrected(C302N, "2.5").isEmpty() && now_(c.model(C302N), "2.5") == "time_stamp untested" && now_(c.model(C302N), "5.1") == "motion_detection untested" && !c.remove(C302N, "5.1"));     /* the swap goes as a whole, from either side */
+        CHECK(c.remove(C302N) && !c.remove(C302N) && settings().allKeys().isEmpty() && now_(c.model(C302N), "2.11") == "card_recording 0=always 1=motion 2=never untested doubtful" && !c.remove("some.model") && !c.remove("some.model", "2.1"));
+        /* on and off exchanged; the camera gets the other value */
+        CHECK(c.set(C302N, "2.5", named("time_stamp", nullptr, false, true)) && corrected(C302N, "2.5") == "time_stamp inverted / untested time_stamp / by_hand"); const Setting *s = c.model(C302N)->property("2.5");
+        CHECK(s->toCamera(true) == QJsonValue(false) && s->toCamera(false) == QJsonValue(true) && s->fromCamera(true) == QVariant(false) && s->fromCamera(false) == QVariant(true) && !s->fromCamera(1).isValid() && s->lists(true) && !s->lists(1));
+        /* another name that no property has; what is said last counts */
+        CHECK(c.set(C302N, "2.5", named("wdr")) && now_(c.model(C302N), "2.5") == "wdr untested corrected" && c.set(C302N, "2.5", plainly(Correction::Unlisted)) && corrected(C302N, "2.5").startsWith("other / ") && now_(c.model(C302N), "2.5") == "2.5 untested unlisted corrected" && c.count(C302N) == 1);
+        /* a name is free once its property is none of the known settings */
+        CHECK(!c.set(C302N, "2.9", named("motion_detection")) && c.set(C302N, "5.1", plainly(Correction::Unlisted)) && c.set(C302N, "2.9", named("motion_detection")) && now_(c.model(C302N), "2.9") == "motion_detection untested corrected"); c.remove(C302N);
+        /* a word that the app of the camera does not have: its number is no choice any more */
+        CHECK(c.set(C302N, "2.3", named("night_vision", "off=1 on=0", true)) && now_(c.model(C302N), "2.3") == "night_vision 0=on 1=off 2=? compared corrected" && c.model(C302N)->property("2.3")->lists(2) && !c.model(C302N)->property("2.3")->lists(3)); c.remove(C302N);
+        /* two lists of choices with the same numbers */
+        CHECK(c.set(C302N, "2.3", swapped("5.3", true, true)) && now_(c.model(C302N), "2.3") == "motion_sensitivity 0=low 1=medium 2=high compared corrected" && now_(c.model(C302N), "5.3") == "night_vision 0=off 1=on 2=auto compared corrected"); c.remove(C302N);
+    }
+    /* by hand nothing is unlocked: neither what the catalogue is not sure of, nor recording under another name or place */
+    {
+        Corrections c(m);
+        CHECK(c.set(C302N, "2.11", named("card_recording", "never=0 motion=1 always=2")) && now_(c.model(C302N), "2.11") == "card_recording 0=never 1=motion 2=always untested doubtful corrected");
+        CHECK(c.set(C302N, "2.11", named("card_recording", "always=0 motion=1 never=2")) && now_(c.model(C302N), "2.11") == "card_recording 0=always 1=motion 2=never untested doubtful" && c.count(C302N) == 0);
+        CHECK(c.set(C302N, "2.11", swapped("2.3")) && now_(c.model(C302N), "2.11") == "night_vision 0=off 1=on 2=auto untested doubtful corrected" && now_(c.model(C302N), "2.3") == "card_recording 0=always 1=motion 2=never untested doubtful corrected");
+        CHECK(c.set(C302N, "2.11", named("card_recording", "always=0 motion=1 never=2", true)) && now_(c.model(C302N), "2.11") == "card_recording 0=always 1=motion 2=never compared" && c.count(C302N) == 0 && now_(c.model(C302N), "2.3") == "night_vision 0=off 1=on 2=auto untested");     /* it is right: no correction, but a note */
+        /* a tested setting: right changes nothing, another meaning does */
+        CHECK(c.set(C201, "2.11", named("card_recording", "never=0 motion=1 always=2", true)) && now_(c.model(C201), "2.11") == "card_recording 0=never 1=motion 2=always tested" && c.model(C201)->property("2.11")->plain() && c.count(C201) == 0);
+        CHECK(c.set(C201, "2.11", named("card_recording", "never=2 motion=1 always=0")) && now_(c.model(C201), "2.11") == "card_recording 0=always 1=motion 2=never untested doubtful corrected" && c.set(C201, "2.5", named("hdr")) && now_(c.model(C201), "2.5") == "hdr untested corrected" && c.set(C201, "2.5", named("hdr", nullptr, true)) && now_(c.model(C201), "2.5") == "hdr compared corrected");
+    }
+    /* what cannot be is refused, and nothing changes; from the file it locks the setting, the others stay */
+    settings().clear();
+    {
+        Corrections c(m); const QString was = described(*c.model(C302N)); Correction nothing = named("night_vision");
+        CHECK(!c.set("some.model", "2.1", named("hdr")) && !c.set(C302N, "9.9", named("hdr")) && !c.set(C302N, "2.5", swapped("9.9")) && !c.set(C302N, "2.5", swapped("2.5")) && !c.set(C302N, "2.5", swapped("2.3")) && !c.set(C302N, "2.3", swapped("2.4")) && !c.set(C302N, "2.3", nothing));
+        CHECK(!c.set(C302N, "2.5", named("tracking")) && !c.set(C302N, "2.5", named("night_vision", "off=0")) && !c.set(C302N, "2.5", named("reboot")) && !c.set(C302N, "2.3", named("night_vision", "off=0 on=1 auto=1")) && !c.set(C302N, "2.3", named("night_vision", "off=0 off=1")) && !c.set(C302N, "2.3", named("night_vision", "off=0 on=1 auto=3")) && !c.set(C302N, "2.3", named("night_vision", "off=0 low=1")) && !c.set(C302N, "2.3", named("night_vision", "off=0 on=1", false, true)));
+        CHECK(!c.set(C302N, "3.1", plainly(Correction::Useless)) && !c.set(C302N, "3.5", named("wdr")) && !c.set(C302N, "2.5", swapped("3.5")) && !c.set(C302N, "2.5", named("card_ejected_notice")) && !c.set("xiaomi.camera.096ac1", "2.11", named("card_recording", "always=3 motion=1", true)));      /* the state of the card; a number without a meaning */
+        CHECK(described(*c.model(C302N)) == was && settings().allKeys().isEmpty() && !c.keep(C302N, "2.5"));
+    }
+    const QString old = " / untested night_vision off=0 on=1 auto=2 / by_hand";
+    for (const QString &line : QStringList{ QString(), "x", "night_vision off=1 on=0 auto=2", "night_vision off=1 on=0 auto=2 / by_hand", "night_vision off=1 on=0 auto=2" + old + " / by_hand", "night_vision off=1 on=1 auto=2" + old, "night_vision off=1 on=x" + old, "night_vision off=1 on=7" + old, "night_vision off=1 on" + old, "night_vision off=1 =0" + old,
+                                 "night_vision off=1 sometimes=0" + old, "night_vision" + old, "reboot off=1" + old, "hdr" + old, "night_vision off=1 on=0 inverted" + old, " " + old, "none more" + old, "swap 2.5" + old, "swap" + old, QString(old).replace("by_hand", "perhaps").prepend("none"), QString(old).replace("by_hand", "compared compared").prepend("none"), QString("none / night_vision off=0 on=1 auto=2 / by_hand"), QString("none / untested / by_hand"), QString("none / untested off=0 / by_hand") }) {
+        settings().clear(); write(C302N, "2.3", line); Corrections c(m); const Model *n = c.model(C302N);
+        CHECK(now_(n, "2.3") == "night_vision 0=off 1=on 2=auto untested invalid" && !n->property("2.3")->writable() && n->property("2.3")->obscure() && now_(n, "2.9") == "tracking untested" && corrected(C302N, "2.3") == line && c.count(C302N) == 1);
+        CHECK(c.remove(C302N, "2.3") && now_(c.model(C302N), "2.3") == "night_vision 0=off 1=on 2=auto untested" && settings().allKeys().isEmpty());
+    }
+    settings().clear(); write(C302N, "2.5", "swap 9.9 / untested time_stamp hdr / by_hand by_hand"); write(C302N, "2.7", "low_light_colour"); write(C302N, "9.8", "none"); write("some.model", "2.1", "none"); write(C302N, "5.1", "swap 2.9 / untested motion_detection tracking / by_hand by_hand");
+    { Corrections c(m); const Model *n = c.model(C302N); CHECK(now_(n, "2.5").endsWith("outdated") && now_(n, "2.7").endsWith("invalid") && now_(n, "5.1").endsWith("invalid") && now_(n, "2.9") == "tracking untested invalid" && !n->property("9.8") && !corrected(C302N, "9.8").isEmpty()); }      /* half of a swap is gone; the wrong order of a swap locks both; what there is no property for is left alone */
+    settings().clear(); write(C302N, "2.5", "swap 5.1 / untested time_stamp motion_detection / by_hand by_hand"); write(C302N, "5.1", "motion_detection inverted / untested motion_detection / by_hand");
+    { Corrections c(m); CHECK(now_(c.model(C302N), "2.5") == "time_stamp untested invalid" && now_(c.model(C302N), "5.1") == "motion_detection untested invalid"); }       /* one property in two lines */
+
+    /* one name twice would write two properties with one click */
+    const auto clash = [&](std::initializer_list<const char *> locked, const char *free) { Corrections c(m); QSet<QString> names; for (const Setting &s : c.model(C302N)->settings) names << s.name; CHECK(names.size() == c.model(C302N)->settings.size()); for (const char *id : locked) CHECK(now_(c.model(C302N), id) == now_(c.original(C302N), id) + " clash"); CHECK(!now_(c.model(C302N), free).endsWith("clash")); };
+    settings().clear(); write(C302N, "2.5", "tracking / untested time_stamp / by_hand"); clash({ "2.5", "2.9" }, "2.7");                                                /* a line and the definition */
+    { Corrections c(m); CHECK(c.remove(C302N, "2.9") && now_(c.model(C302N), "2.9") == "tracking untested" && now_(c.model(C302N), "2.5") == "time_stamp untested"); }       /* the one without a line can be put right, too */
+    settings().clear(); write(C302N, "2.5", "wdr / untested time_stamp / by_hand"); write(C302N, "2.7", "wdr / untested low_light_colour / compared"); clash({ "2.5", "2.7" }, "2.9");       /* two lines */
+    write(C302N, "2.9", "time_stamp / untested tracking / by_hand"); clash({ "2.5", "2.7", "2.9" }, "5.1");                                                                 /* a third one, only after the first two have their names back */
+    settings().clear(); write(C302N, "2.5", "swap 5.1 / untested time_stamp motion_detection / compared compared"); write(C302N, "2.9", "time_stamp / untested tracking / by_hand"); clash({ "2.5", "5.1", "2.9" }, "2.7");      /* a swap goes as a whole */
+
+    /* a new version of the module has another definition */
+    const auto next = [&](const char *id, const QString &line, const char *definition, bool tested) {
+        settings().clear(); write("x", id, line); const QJsonObject o = json(QByteArray(R"({"x":{"power":{"id":"2.1","type":"bool"},)") + definition + "}}"); return Corrections(tested ? models_read(o) : models_read(QJsonObject(), o)); };
+    const char *const night = R"("night_vision":{"id":"2.3","type":"choice","values":{"off":0,"on":1,"auto":2}})", *const other = R"("night_vision":{"id":"2.3","type":"choice","values":{"off":1,"on":0,"auto":2}})", *const third = R"("night_vision":{"id":"2.3","type":"choice","values":{"off":2,"on":0,"auto":1}})";
+    const QString mine = "night_vision on=0 off=1 auto=2 / untested night_vision off=0 on=1 auto=2 / ", right = "night_vision off=0 on=1 auto=2 / untested night_vision off=0 on=1 auto=2 / ";
+    { auto c = next("2.3", mine + "compared", R"("night_vision":{"id":"2.3","type":"choice","values":{"off":0,"on":1,"auto":2},"doubt":true})", false); CHECK(now_(c.model("x"), "2.3") == "night_vision 0=on 1=off 2=auto compared corrected" && c.takeNews().isEmpty()); }        /* the same meaning */
+    for (const char *how : { "compared", "by_hand" }) {
+        const bool compared = *how == 'c';
+        { auto c = next("2.3", mine + how, other, false); const auto n = c.takeNews(); CHECK(n.size() == 1 && n[0].model == "x" && n[0].name == "night_vision" && c.takeNews().isEmpty() && c.count("x") == 0 && now_(c.model("x"), "2.3") == QString("night_vision 0=on 1=off 2=auto ") + (compared ? "compared" : "untested"));    /* what the user has said */
+          CHECK(corrected("x", "2.3") == (compared ? "night_vision on=0 off=1 auto=2 / untested night_vision on=0 off=1 auto=2 / compared" : "")); Corrections again(models_read(QJsonObject(), json(QByteArray(R"({"x":{"power":{"id":"2.1","type":"bool"},)") + other + "}}"))); CHECK(again.takeNews().isEmpty() && now_(again.model("x"), "2.3") == now_(c.model("x"), "2.3")); }
+        { auto c = next("2.3", mine + how, other, true); CHECK(c.takeNews().size() == 1 && now_(c.model("x"), "2.3") == "night_vision 0=on 1=off 2=auto tested"); }
+        { auto c = next("2.3", right + how, night, true); CHECK(c.takeNews().isEmpty() && corrected("x", "2.3").isEmpty() && now_(c.model("x"), "2.3") == "night_vision 0=off 1=on 2=auto tested"); }        /* it was compared for everybody now */
+        /* it is tested now and still says the opposite, or it says something else: neither of them is taken without asking */
+        for (int i = 0; i < 3; i++) {
+            auto c = next("2.3", (i == 2 ? right : mine) + how, i ? third : night, !i); const QString line = corrected("x", "2.3");
+            CHECK(now_(c.model("x"), "2.3") == now_(c.original("x"), "2.3") + " outdated" && c.takeNews().isEmpty() && c.count("x") == 1 && line == (i == 2 ? right : mine) + how);
+            CHECK(c.keep("x", "2.3") && now_(c.model("x"), "2.3") == QString(i == 2 ? "night_vision 0=off 1=on 2=auto " : "night_vision 0=on 1=off 2=auto ") + (compared ? "compared" : "untested") + " corrected" && !c.keep("x", "2.3") && corrected("x", "2.3").contains(i ? "untested night_vision on=0 auto=1 off=2" : " tested night_vision off=0 on=1 auto=2"));
+            write("x", "2.3", line); auto d = next("2.3", line, i ? third : night, !i); CHECK(d.remove("x", "2.3") && now_(d.model("x"), "2.3") == now_(d.original("x"), "2.3"));
+        }
+    }
+    { auto c = next("2.3", mine + "compared", R"("night_vision":{"id":"2.3","type":"choice","values":{"off":4,"on":5}})", false); CHECK(now_(c.model("x"), "2.3").endsWith("outdated") && !c.keep("x", "2.3") && now_(c.model("x"), "2.3").endsWith("outdated")); }        /* it cannot be kept: there are no such numbers */
+    { auto c = next("2.5", "swap 2.9 / untested time_stamp hdr / compared by_hand", R"("hdr":{"id":"2.5","type":"bool"},"time_stamp":{"id":"2.9","type":"bool"})", false); CHECK(c.takeNews().size() == 2 && now_(c.model("x"), "2.5") == "hdr compared" && now_(c.model("x"), "2.9") == "time_stamp untested" && corrected("x", "2.5") == "hdr / untested hdr / compared" && corrected("x", "2.9").isEmpty()); }
+    { auto c = next("2.5", "swap 2.9 / untested time_stamp hdr / compared by_hand", R"("time_stamp":{"id":"2.5","type":"bool"})", false); CHECK(now_(c.model("x"), "2.5") == "time_stamp untested outdated"); }
+    { auto c = next("2.5", "none / untested time_stamp / by_hand", R"("time_stamp":{"id":"2.5","type":"bool"})", true); CHECK(now_(c.model("x"), "2.5") == "time_stamp tested outdated" && c.keep("x", "2.5") && now_(c.model("x"), "2.5") == "2.5 tested useless corrected"); }
+    /* half of the swap was compared for everybody */
+    { settings().clear(); const auto y = models_read(json(R"({"x":{"time_stamp":{"id":"2.5","type":"bool"}}})"), json(R"({"x":{"hdr":{"id":"2.9","type":"bool"}}})")); { Corrections c(y); CHECK(c.set("x", "2.9", swapped("2.5")) && corrected("x", "2.5") == "swap 2.9 / tested time_stamp untested hdr / by_hand by_hand"); } Corrections c(y); CHECK(now_(c.model("x"), "2.5") == "hdr untested corrected" && now_(c.model("x"), "2.9") == "time_stamp untested corrected"); }
+    settings().clear();
+}
+
+/* The same in use: what is known and what waits belongs to the old meaning. */
+static void corrections()
+{
+    fresh(); const QJsonObject more = untested();
+    Cam a("11", 2, C201), b("12", 11, C201), other("13", 2), u("14", 2, C302N); S s(models(), nullptr, more);
+    cloud.values = { { "11/2.1", true }, { "11/2.5", true }, { "11/2.7", false }, { "11/2.11", 0 }, { "11/2.3", 2 } }; s.read("11"); settle();
+    CHECK(s.known("11", "card_recording").value == QVariant("never") && s.known("11", "card_recording").raw == QJsonValue(0) && s.want("12", "card_recording", "never") && s.want("12", "time_stamp", false) && s.want("13", "hdr", true)); settle(); const int n = count(); const int v = s.version();
+    settings().setValue("camera/88/known/card_recording", "never"); settings().setValue("camera/88/read/card_recording", 5); settings().setValue("camera/88/wanted/card_recording", "never");      /* of a camera that is not there now */
+    CHECK(!s.correct(C201, "2.11", named("card_recording", "never=2 motion=1 always=7")) && !s.correct("some.model", "2.1", named("hdr")) && s.version() == v && count() == n);
+    CHECK(s.correct(C201, "2.11", named("card_recording", "never=2 motion=1 always=0", true)) && s.version() != v && !s.known("11", "card_recording").value.isValid() && s.known("11", "time_stamp").value == QVariant(true) && s.reading("11") && !s.reading("12")); settle();
+    CHECK(count() == n + 1 && line(last()).startsWith("get 2.1 2.11 ") && s.known("11", "card_recording").value == QVariant("always") && stored("known/card_recording").isEmpty() && stored("known/2.11") == "0" && stored("known/time_stamp") == "true");
+    { const auto d = s.takeDropped(); CHECK(d.size() == 1 && d[0].did == "12" && d[0].name == "card_recording" && s.takeDropped().isEmpty() && s.change("12", "card_recording").state == S::Settled && s.change("12", "time_stamp").value == QVariant(false) && !settings().contains("camera/12/wanted/card_recording") && settings().contains("camera/12/wanted/time_stamp")); }
+    { Cam late("88", 11, C201); CHECK(!s.known("88", "card_recording").value.isValid() && s.change("88", "card_recording").state == S::Settled && !settings().contains("camera/88/wanted/card_recording")); }
+    /* the camera gets the number of the new meaning. Such a change waits for the camera, but not over a restart */
+    step(s, 5); s.takeApplied(); CHECK(s.want("11", "card_recording", "never") && !settings().contains("camera/11/wanted/card_recording")); settle(); CHECK(line(last()) == "set 2.11=2"); step(s, 5); CHECK(s.known("11", "card_recording").value == QVariant("never") && s.takeApplied().size() == 1);
+    CHECK(s.want("12", "card_recording", "always") && s.change("12", "card_recording").state == S::Waiting && !settings().contains("camera/12/wanted/card_recording"));
+    settings().setValue("camera/12/wanted/card_recording", "never"); { S t(models(), nullptr, more); CHECK(t.change("12", "card_recording").state == S::Settled && t.change("12", "time_stamp").state == S::Waiting && !settings().contains("camera/12/wanted/card_recording") && t.known("11", "card_recording").value == QVariant("never")); }
+    b.con.state = 2; step(s); { bool sent = false; for (const Sent &r : cloud.sent) sent = sent || line(r).contains("2.11=0"); CHECK(sent); } step(s, 5); s.takeApplied();
+    /* names that go to another property */
+    CHECK(s.correct(C201, "2.5", swapped("2.7"))); settle(); CHECK(s.known("11", "time_stamp").value == QVariant(false) && s.known("11", "low_light_colour").value == QVariant(true) && s.known("11", "time_stamp").raw == QJsonValue(false));
+    CHECK(s.uncorrect(C201, "2.7")); settle(); CHECK(s.known("11", "time_stamp").value == QVariant(true) && stored("known/time_stamp") == "true" && !s.uncorrect(C201, "2.7") && s.uncorrect(C201) && !s.uncorrect(C201) && !s.uncorrect("some.model")); settle(); CHECK(s.known("11", "card_recording").value == QVariant("always") && s.corrections().count(C201) == 0);
+    /* one that is locked is read, and is never written */
+    CHECK(s.correct(C201, "2.5", plainly(Correction::Useless))); settle(); CHECK(s.known("11", "2.5").value == QVariant(true) && !s.want("11", "2.5", false) && !s.want("11", "time_stamp", false)); s.uncorrect(C201); settle();
+    /* nor one that nobody has compared, so far */
+    s.read("14"); settle(); CHECK(!s.want("14", "power", true) && !s.want("14", "card_recording", "never"));
+    /* values without a meaning, unexpected ones, and those that the camera does not give */
+    { QMutexLocker l(&cloud.lock); cloud.values["14/2.11"] = 3; cloud.values["14/2.3"] = 9; cloud.values["14/5.4"] = "8:00"; cloud.values["14/2.5"] = true; cloud.codes["14/2.9"] = -704040003; } s.read("14"); settle();
+    CHECK(!s.known("14", "card_recording").value.isValid() && s.known("14", "card_recording").raw == QJsonValue(3) && s.known("14", "night_vision").raw == QJsonValue(9) && !s.known("14", "night_vision").value.isValid() && s.known("14", "motion_from").raw == QJsonValue("8:00") && s.known("14", "tracking").code == -704040003 && s.known("14", "time_stamp").value == QVariant(true));
+    CHECK(settings().value("camera/14/known/2.5").toString() == "true" && !settings().contains("camera/14/known/2.3") && !settings().contains("camera/14/known/5.4") && !settings().contains("camera/14/known/2.11") && !settings().contains("camera/14/known/time_stamp"));       /* 3 is not listed for this model */
+    CHECK(s.known("11", "power").code == 0);
+
+    b.con.state = 11;
+    /* an answer that was asked for with the old meaning, and the camera is asked again */
+    const auto late = [&](const char *did, std::function<void()> begin, std::function<void()> change) { { QMutexLocker l(&cloud.lock); cloud.sent.clear(); cloud.done = 0; cloud.delay = 80; } begin(); CHECK(wait([] { return count() == 1; })); change(); wait([] { return cloud.done >= 1; }); { QMutexLocker l(&cloud.lock); cloud.delay = 0; } settle(); CHECK(last().path.endsWith("get") && last().params[0].toObject().value("did") == QJsonValue("11") && cloud.sent[0].params[0].toObject().value("did") == QJsonValue(did)); };
+    late("11", [&] { s.read("11"); }, [&] { CHECK(s.correct(C201, "2.5", named("time_stamp", nullptr, true, true))); }); CHECK(count() == 2 && s.known("11", "time_stamp").value == QVariant(false));
+    s.takeApplied(); late("11", [&] { s.want("11", "time_stamp", true); }, [&] { CHECK(s.uncorrect(C201)); }); step(s, 5); step(s, 50); CHECK(count() == 2 && s.takeApplied().isEmpty() && s.change("11", "time_stamp").state == S::Settled && s.takeDropped().size() == 1 && s.known("11", "time_stamp").value == QVariant(false));
+    late("13", [&] { s.read("13"); }, [&] { CHECK(s.correct(C201, "2.5", named("time_stamp", nullptr, true, true))); }); CHECK(count() == 2);        /* another model */
 }
 
 /* Requests do not begin inside one another, although the app waits in an event loop. */
@@ -336,7 +495,7 @@ int main(int argc, char **argv)
     CHECK(put_cloud(base(), cover, cover + sizeof cover)); if (fails) return 1;
     QApplication app(argc, argv);
     S::clock = [] { return now; };
-    definitions(); catalogue(); reading(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
+    definitions(); catalogue(); correcting(); reading(); corrections(); oneByOne(); writing(); slow(); offline(); retries(); otherVersion(); gone(); ending();
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

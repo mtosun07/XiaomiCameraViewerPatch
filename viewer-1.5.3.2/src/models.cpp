@@ -62,6 +62,32 @@ QVariant Setting::fromText(const QString &text) const
     return ok ? checked(n) : QVariant();
 }
 
+bool Setting::lists(const QJsonValue &raw) const
+{
+    if (fromCamera(raw).isValid()) return true;
+    return type == Choice && whole(raw) && other.contains(qint64(raw.toDouble()));
+}
+
+QString Setting::rawText(const QJsonValue &raw)
+{
+    return raw.isBool() ? raw.toBool() ? "true" : "false" : whole(raw) ? QString::number(qint64(raw.toDouble())) : raw.toString();
+}
+
+QJsonValue Setting::fromRawText(const QString &text) const
+{
+    QJsonValue v = text;
+    bool ok = true;
+    if (type == Bool) { ok = text == "true" || text == "false"; v = text == "true"; }
+    else if (type != Time) v = double(text.toLongLong(&ok));
+    return ok && lists(v) ? v : QJsonValue(QJsonValue::Undefined);
+}
+
+const Setting *Model::property(const QString &id) const
+{
+    for (const Setting &s : settings) if (s.id() == id) return &s;
+    return nullptr;
+}
+
 const Setting *Model::find(const QString &name) const
 {
     for (const Setting &s : settings) if (s.name == name) return &s;
@@ -165,6 +191,8 @@ static bool readUntested(Setting *s, const QJsonObject &o)
     }
     s->doubt = o.value("doubt").toBool();
     s->untested = true;
+    s->standing = Setting::Untested;
+    if (s->compareFirst()) s->lock = Setting::Doubtful;
     return true;
 }
 
@@ -178,7 +206,7 @@ static QHash<QString, Model> readFile(const QJsonObject &file, bool untested)
         bool good = !settings.isEmpty();
         for (QJsonObject::const_iterator i = settings.begin(); i != settings.end(); ++i) {
             Setting s;
-            s.name = i.key();
+            s.name = s.origin = i.key();
             good = good && read(&s, i.value().toObject()) && !ids.contains(qMakePair(s.siid, s.piid)) && (!untested || readUntested(&s, i.value().toObject()));
             ids << qMakePair(s.siid, s.piid);
             model.settings << s;
