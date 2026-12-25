@@ -387,7 +387,13 @@
     "Changes made by hand do not unlock settings that have to be compared with the Mi Home app first.": "Elle yapılan düzeltmeler, önce Mi Home ile karşılaştırılması gereken ayarların kilidini açmaz.",
     "It is another setting": "Başka bir ayar",
     "On and off are exchanged": "Açık ve kapalı ters",
-    "It is another setting, which is not listed here": "Burada bulunmayan başka bir ayar"
+    "It is another setting, which is not listed here": "Burada bulunmayan başka bir ayar",
+    "Report...": "Rapor...",
+    "Settings report": "Ayar raporu",
+    "This is all that is copied. It holds no names, IDs or times, and nothing is sent.": "Kopyalanan yalnızca budur. Ad, kimlik veya saat içermez; hiçbir şey gönderilmez.",
+    "Form: %1": "Form: %1",
+    "Copy": "Kopyala",
+    "Copied to the clipboard.": "Panoya kopyalandı."
   },
   "app": {
     "*": {

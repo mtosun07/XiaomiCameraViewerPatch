@@ -2,11 +2,14 @@
  * Usage: compare_test <empty folder>, with models.json and untested.json in the current one */
 #include "../src/compare.h"
 #include "../src/compare_window.h"
+#include "../src/report.h"
 #include "../src/settings_window.h"
+#include "../src/version.h"
 #include "../src/connect.h"
 #include "../src/text.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
@@ -14,6 +17,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -566,6 +570,129 @@ static void compareWindowUi(const QJsonObject &models, const QJsonObject &untest
     s.stop();
 }
 
+/* ---- 4. Report logic, privacy, preview dialog and clipboard copy ---- */
+
+static void reportTests(const QJsonObject &models, const QJsonObject &untested, AppTexts &texts)
+{
+    const QHash<QString, Model> all = models_read(models, untested);
+    const Model orig = all.value(C302N);
+
+    /* Nothing checked -> empty report */
+    {
+        ReportInput empty; empty.model = C302N; empty.original = orig; empty.current = orig;
+        CHECK(!report_has_content(empty) && report_settings(empty).isEmpty());
+        /* A value that the definition has is not reported, even if it is given as an unexpected one. */
+        empty.observations["2.1"].unexpected = false;
+        empty.observations["2.3"].unexpected = 0;
+        empty.observations["5.2"].unexpected = 17;
+        empty.observations["5.4"].unexpected = "07:41:23";
+        CHECK(!report_has_content(empty) && report_settings(empty).isEmpty());
+    }
+
+    /* All result kinds, privacy masking, and English output */
+    {
+        Corrections cols(all);
+        Correction right; right.kind = Correction::Meaning; right.name = "night_vision"; right.choices = { { "off", 0 }, { "on", 1 }, { "auto", 2 } }; right.compared = true;
+        Correction diff; diff.kind = Correction::Meaning; diff.name = "card_recording"; diff.choices = { { "never", 0 }, { "motion", 1 }, { "always", 2 } }; diff.compared = true;
+        Correction other; other.kind = Correction::Meaning; other.name = "hdr"; other.compared = false;
+        Correction useless; useless.kind = Correction::Useless;
+        Correction inv; inv.kind = Correction::Meaning; inv.name = "status_light"; inv.inverted = true; inv.compared = false;
+        CHECK(cols.set(C302N, "2.3", right) && cols.set(C302N, "2.11", diff) && cols.set(C302N, "2.5", other) && cols.set(C302N, "2.9", useless) && cols.set(C302N, "4.1", inv));
+
+        ReportInput in;
+        in.model = C302N;
+        in.original = orig;
+        in.current = *cols.model(C302N);
+        in.observations["5.4"].unexpected = "07:41";
+        in.observations["5.5"].unexpected = "2026-12-25 SecretHome 19:22:11 extra_long_string_here";
+        in.observations["5.2"].unexpected = 99999;
+        in.observations["2.7"].writeCode = -704030023;
+        in.observations["2.7"].unexpected = "secret_wifi_pass";
+        in.observations["2.4"].unexpected = 7;
+        in.observations["5.1"].readCode = -704040003;
+
+        CHECK(report_has_content(in));
+        const QString text = report_settings(in);
+        CHECK(text.startsWith(QString("Settings report, XiaomiCameraViewerPatch %1\nModel: xiaomi.camera.c302n\nFirmware:").arg(QLatin1String(PATCH_VERSION))));
+        CHECK(text.contains("| 2.3 | night_vision | right, compared with Mi Home | off=0 on=1 auto=2 |"));
+        CHECK(text.contains("| 2.11 | card_recording, doubtful | values are different, compared with Mi Home | never=0 motion=1 always=2 (listed: always=0 motion=1 never=2) |"));
+        CHECK(text.contains("| 2.5 | time_stamp | is another setting: hdr, set by hand |  |"));
+        CHECK(text.contains("| 2.9 | tracking | does nothing, set by hand |  |"));
+        CHECK(text.contains("| 4.1 | status_light | values are different, set by hand | inverted (listed: normal) |"));
+        CHECK(text.contains("| 5.4 | motion_from | unexpected value | form 99:99 |"));
+        CHECK(text.contains("| 5.5 | motion_to | unexpected value | form 9999-99-99 aaaaaaaaaa 99:99:99 a |"));
+        CHECK(text.contains("| 5.2 | motion_interval | unexpected value | out of range |"));
+        CHECK(text.contains("| 2.7 | low_light_colour | unexpected value | another type: text |"));
+        CHECK(text.contains("| 2.7 | low_light_colour | not accepted when written | code -704030023 |"));
+        CHECK(text.contains("| 2.4 | flip | unexpected value | value 7 |"));
+        CHECK(text.contains("| 5.1 | motion_detection | not given when read | code -704040003 |"));
+        CHECK(text.contains("Not checked: power, motion_sensitivity"));
+        /* None of the values themselves is in it. */
+        for (const char *secret : { "07:41", "19:22", "2026", "SecretHome", "extra_long", "99999", "secret_wifi_pass", "card_status", "card_total" }) {
+            CHECK(!text.contains(secret));
+        }
+    }
+
+    /* End-to-end in SettingsWindow: button disabled before any check, enabled after, preview & clipboard copy & zero PII */
+    fresh();
+    Library library; Connector connector(&library, qApp);
+    FakeCell a("987654321", "SecretSalonCamera", 2); a.cam.model = C302N;
+    const QMap<QString, QJsonValue> base = c302nStart();
+    for (auto it = base.constBegin(); it != base.constEnd(); ++it) put((QString("987654321/") + it.key()).toUtf8(), it.value());
+    put("987654321/2.1", false); put("987654321/5.2", 17); put("987654321/5.4", "07:41:23"); put("987654321/5.5", "19:22:11");
+    CameraSettings s(models, nullptr, untested);
+    connector.step(now);
+    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 10000)); };
+    QWidget *sw = settings_window(&library, &s);
+    sw->show(); QApplication::setActiveWindow(sw); pause(250); settle(); pause(250);
+
+    QPushButton *repBtn = sw->findChild<QPushButton *>("report");
+    CHECK(repBtn && repBtn->isVisible() && !repBtn->isEnabled());
+
+    /* Add a compared correction, an unexpected read value, a read error, and a comparison unlisted value */
+    Correction diff; diff.kind = Correction::Meaning; diff.name = "card_recording"; diff.choices = { { "never", 0 }, { "motion", 1 }, { "always", 2 } }; diff.compared = true;
+    CHECK(s.correct(C302N, "2.11", diff));
+    put("987654321/5.4", "07:41");                                      /* unexpected time format */
+    { QMutexLocker l(&cloud.lock); cloud.codes["987654321/2.9"] = -704040003; }
+    s.noteUnlisted("987654321", "2.3", 7);
+    s.read("987654321"); settle(); pause(250);
+    CHECK(repBtn->isEnabled());
+
+    /* Open preview dialog in all 3 languages, verify clipboard copy, plain-text URL, fit, and zero personal data */
+    for (const char *lang : { "tr", "en", "zh" }) {
+        text_set_turkish(*lang == 't'); texts.chinese = *lang == 'z'; QCoreApplication::installTranslator(&texts); QCoreApplication::processEvents(); pause(150);
+        QString copied;
+        QTimer::singleShot(50, [&] {
+            for (QWidget *x : QApplication::topLevelWidgets()) if (x->objectName() == "report_window") {
+                QDialog *dlg = static_cast<QDialog *>(x);
+                fitsDialog(dlg, (QString(lang) + "-report").toUtf8());
+                QPlainTextEdit *ed = dlg->findChild<QPlainTextEdit *>("report_text");
+                QLabel *url = dlg->findChild<QLabel *>("report_url");
+                QPushButton *copy = dlg->findChild<QPushButton *>("report_copy");
+                QLabel *done = dlg->findChild<QLabel *>("copied");
+                CHECK(ed && ed->isReadOnly() && url && url->textFormat() == Qt::PlainText && !url->openExternalLinks() && url->text().contains(report_form_url()));
+                CHECK(copy && done && !done->isVisible());
+                copy->click(); QCoreApplication::processEvents();
+                CHECK(done->isVisible());
+                copied = QApplication::clipboard()->text();
+                CHECK(copied == ed->toPlainText());
+                dlg->findChild<QPushButton *>("report_close")->click();
+            }
+        });
+        repBtn->click();
+        CHECK(copied.startsWith(QString("Settings report, XiaomiCameraViewerPatch %1\nModel: xiaomi.camera.c302n\n").arg(QLatin1String(PATCH_VERSION))));
+        CHECK(copied.contains("| 2.11 | card_recording, doubtful | values are different, compared with Mi Home |"));
+        CHECK(copied.contains("| 2.3 | night_vision | unexpected value | value 7 |"));
+        CHECK(copied.contains("| 5.4 | motion_from | unexpected value | form 99:99 |"));
+        CHECK(copied.contains("| 2.9 | tracking | not given when read | code -704040003 |"));
+        for (const char *secret : { "SecretSalonCamera", "987654321", "07:41", "19:22", "12:00", "2026", "17", "false" }) {
+            CHECK(!copied.contains(secret));
+        }
+    }
+    text_set_turkish(true); texts.chinese = false; QCoreApplication::installTranslator(&texts); QCoreApplication::processEvents();
+    s.stop(); delete sw;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -585,6 +712,7 @@ int main(int argc, char **argv)
     compareLogic(all);
     cameraCompareCore(models, untested);
     compareWindowUi(models, untested, texts);
+    reportTests(models, untested, texts);
 
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);
     printf("%d checks, %d failed\n", checks, fails); fflush(stdout);

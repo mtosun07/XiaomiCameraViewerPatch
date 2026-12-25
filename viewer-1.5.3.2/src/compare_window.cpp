@@ -416,6 +416,9 @@ private:
             setPhase(AskStep);
         } else {
             const Compare::Result r = m_compare.result();
+            if (r.outcome == Compare::UnlistedValue && m_settings && !r.unlistedProperty.isEmpty()) {
+                m_settings->noteUnlisted(m_did, r.unlistedProperty, r.unlisted);
+            }
             if (r.toRestore.isEmpty()) {
                 setPhase(ShowResult);
             } else {

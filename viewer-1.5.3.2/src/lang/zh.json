@@ -387,6 +387,12 @@
     "Changes made by hand do not unlock settings that have to be compared with the Mi Home app first.": "手动更正不会解锁必须先与米家应用核对的设置。",
     "It is another setting": "是另一项设置",
     "On and off are exchanged": "开和关相反",
-    "It is another setting, which is not listed here": "此处未列出的其他设置"
+    "It is another setting, which is not listed here": "此处未列出的其他设置",
+    "Report...": "报告...",
+    "Settings report": "设置报告",
+    "This is all that is copied. It holds no names, IDs or times, and nothing is sent.": "仅复制以下内容。其中不含名称、ID 或时间，也不会发送任何内容。",
+    "Form: %1": "表单：%1",
+    "Copy": "复制",
+    "Copied to the clipboard.": "已复制到剪贴板。"
   }
 }

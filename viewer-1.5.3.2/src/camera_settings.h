@@ -89,6 +89,8 @@ public:
     void endCompare(const QByteArray &did);                     /* removes untouched before lines and exposes any remaining changed ones */
     bool restore(const QByteArray &did, const QMap<QString, QJsonValue> &values);  /* writes old raw values of all changed properties and reads them back */
     Restore restoreState(const QByteArray &did);
+    void noteUnlisted(const QByteArray &did, const QString &property, const QJsonValue &value);  /* for the report: value seen during comparison that is not in the definition */
+    QJsonValue unlisted(const QByteArray &did, const QString &property) const;
     static bool understood(const QString &model);               /* the user knows that nobody has compared these settings */
     void understand(const QString &model);
     QVector<Applied> takeApplied();                             /* since the last call */
@@ -175,6 +177,7 @@ private:
         bool comparing = false;
         QSet<QString> compareAdded;                             /* before lines added by beginCompare(), to clean up if unchanged */
         RestoreRun restore;
+        QMap<QString, QJsonValue> unlisted;                     /* by property id, only in memory for the report */
         bool split = false;                                     /* the camera refuses a request for all settings, but not one for each service */
     };
     struct Result { bool there = false; int code = 0; QJsonValue value; };

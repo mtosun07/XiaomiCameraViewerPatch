@@ -785,6 +785,19 @@ CameraSettings::Restore CameraSettings::restoreState(const QByteArray &did)
     return r;
 }
 
+void CameraSettings::noteUnlisted(const QByteArray &did, const QString &property, const QJsonValue &value)
+{
+    Item *i = item(did);
+    if (!i || value.isUndefined()) return;
+    i->unlisted.insert(property, value);
+    m_version++;
+}
+
+QJsonValue CameraSettings::unlisted(const QByteArray &did, const QString &property) const
+{
+    return m_items.value(did).unlisted.value(property, QJsonValue::Undefined);
+}
+
 bool CameraSettings::sendRestore(const QByteArray &did, Item &i)
 {
     if (!over(i.restore.due)) return false;

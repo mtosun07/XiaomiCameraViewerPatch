@@ -2,9 +2,12 @@
 #include "compare_window.h"
 #include "connect.h"
 #include "owned.h"
+#include "report.h"
 #include "style.h"
 #include "text.h"
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
@@ -18,6 +21,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShowEvent>
@@ -38,7 +42,8 @@ static const char STYLE[] =
     "QLabel#group{color:#008770;font-weight:bold;border:0;border-bottom:1px solid #cccccc;padding:10px 0 4px 0}"
     "QLabel#fixed,QLabel#note[kind=\"quiet\"]{color:#7f7f7f}"
     "QLabel#note[kind=\"bad\"],QLabel#trial[kind=\"bad\"]{color:#c62828}"
-    "QLabel#applied{color:#008770}";
+    "QLabel#applied,QLabel#copied{color:#008770}"
+    "QPlainTextEdit{background:#ffffff;border:1px solid #cccccc;border-radius:4px}";
 static const int CARD_WIDTH = 196, CONTROL_WIDTH = 190;
 static const int LOCK_SECONDS = 30;                             /* the longest time that a control is locked for a change on its way */
 static const int COMMIT_MS = 1200;                              /* after a click on an arrow: the next one may follow */
@@ -238,7 +243,11 @@ public:
         m_cameras->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         m_cameras->setTextElideMode(Qt::ElideRight);
         g->addWidget(m_title = label("title"), 0, 1);
-        g->addWidget(m_read = new QPushButton, 0, 2, 2, 1, Qt::AlignTop);
+        QVBoxLayout *topButtons = new QVBoxLayout;
+        topButtons->setSpacing(4);
+        topButtons->addWidget(m_read = new QPushButton);
+        topButtons->addWidget(m_report = new QPushButton);
+        g->addLayout(topButtons, 0, 2, 2, 1, Qt::AlignTop);
         g->addWidget(m_when = label("hint"), 1, 1);
         QVBoxLayout *right = new QVBoxLayout;
         QHBoxLayout *notice = new QHBoxLayout, *own = new QHBoxLayout;
@@ -265,13 +274,15 @@ public:
         g->setColumnStretch(1, 1);
         g->setRowStretch(2, 1);
         m_read->setObjectName("read");
+        m_report->setObjectName("report");
         m_cancel->setObjectName("cancel_waiting");
         m_understand->setObjectName("understand");
         m_undo->setObjectName("undo_all");
-        for (QPushButton *b : { m_read, m_cancel, m_understand, m_undo }) b->setAutoDefault(false);
+        for (QPushButton *b : { m_read, m_report, m_cancel, m_understand, m_undo }) b->setAutoDefault(false);
 
         connect(m_cameras, &QListWidget::currentRowChanged, this, [this](int) { if (!m_building) choose(); });
         connect(m_read, &QPushButton::clicked, this, [this] { ask(); refresh(); });
+        connect(m_report, &QPushButton::clicked, this, [this] { openReport(); });
         connect(m_cancel, &QPushButton::clicked, this, [this] {
             if (const Model *m = m_settings->model(m_did)) for (const Setting &s : m->settings) if (m_settings->change(m_did, s.name).state == CS::Waiting) m_settings->cancel(m_did, s.name);
             refresh();
@@ -345,6 +356,7 @@ private:
     void texts()
     {
         setWindowTitle(T("Camera settings"));
+        m_report->setText(T("Report..."));
         m_cancel->setText(T("Cancel the waiting changes"));
         m_understand->setText(T("I understand"));
         m_undo->setText(T("Undo all"));
@@ -866,6 +878,8 @@ private:
         m_read->setText(reading ? T("Reading...") : T("Read again"));
         m_read->setVisible(m);
         m_read->setEnabled(available && online && !reading);
+        m_report->setVisible(m);
+        m_report->setEnabled(m && report_has_content(reportInput(m_did)));
         const QString model = modelName();
         bool untested = false;
         if (m) for (const Setting &s : m->settings) untested = untested || s.untested;
@@ -896,6 +910,87 @@ private:
     }
 
     /* ---- all cameras ---- */
+
+    ReportInput reportInput(const QByteArray &did) const
+    {
+        ReportInput in;
+        const QWidget *cell = cell_find(did);
+        if (!cell) return in;
+        const QString model = cell_model(cell);
+        const Model *orig = m_settings->corrections().original(model);
+        const Model *cur = m_settings->model(did);
+        if (!orig || !cur) return in;
+        in.model = model;
+        in.original = *orig;
+        in.current = *cur;
+        for (const Setting &s : orig->settings) {
+            const QString id = s.id();
+            const Setting *c = cur->property(id);
+            if (!c) continue;
+            ReportObservation obs;
+            const CS::Known k = m_settings->known(did, c->name);
+            obs.readCode = k.code;
+            const CS::Trial t = m_settings->trial(did, c->name);
+            const CS::Change ch = m_settings->change(did, c->name);
+            if (t.problem == CS::Refused && t.code) obs.writeCode = t.code;
+            else if (ch.problem == CS::Refused && ch.code) obs.writeCode = ch.code;
+            if (!k.code && !k.raw.isUndefined() && !s.lists(k.raw)) obs.unexpected = k.raw;
+            else {
+                const QJsonValue u = m_settings->unlisted(did, id);
+                if (!u.isUndefined()) obs.unexpected = u;
+            }
+            if (obs.readCode || obs.writeCode || !obs.unexpected.isUndefined()) in.observations.insert(id, obs);
+        }
+        return in;
+    }
+
+    void openReport()
+    {
+        const QString text = report_settings(reportInput(m_did));
+        if (text.isEmpty()) return;
+        const Owned<QDialog> dlg(new QDialog(this, Qt::Window | Qt::WindowCloseButtonHint));
+        dlg->setObjectName("report_window");
+        dlg->setWindowTitle(T("Settings report"));
+        dlg->setStyleSheet(QString(WINDOW_STYLE) + STYLE);
+        dlg->setAttribute(Qt::WA_QuitOnClose, false);
+        dlg->setMinimumWidth(620);
+        dlg->resize(680, 440);
+        QVBoxLayout *v = new QVBoxLayout(dlg.get());
+        v->setSpacing(8);
+        QLabel *info = label("report_info");
+        info->setText(T("This is all that is copied. It holds no names, IDs or times, and nothing is sent."));
+        v->addWidget(info);
+        QPlainTextEdit *edit = new QPlainTextEdit;
+        edit->setObjectName("report_text");
+        edit->setReadOnly(true);
+        edit->setPlainText(text);
+        v->addWidget(edit, 1);
+        QLabel *url = label("report_url");
+        url->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        url->setText(T("Form: %1").arg(report_form_url()));
+        v->addWidget(url);
+        QLabel *copied = label("copied");
+        copied->hide();
+        v->addWidget(copied);
+        QHBoxLayout *buttons = new QHBoxLayout;
+        QPushButton *copy = new QPushButton(T("Copy"));
+        QPushButton *close = new QPushButton(T("Close"));
+        copy->setObjectName("report_copy");
+        close->setObjectName("report_close");
+        copy->setAutoDefault(false);
+        close->setAutoDefault(false);
+        buttons->addStretch();
+        buttons->addWidget(copy);
+        buttons->addWidget(close);
+        v->addLayout(buttons);
+        connect(copy, &QPushButton::clicked, dlg.get(), [text, copied] {
+            if (QClipboard *cb = QApplication::clipboard()) cb->setText(text);
+            copied->setText(T("Copied to the clipboard."));
+            copied->show();
+        });
+        connect(close, &QPushButton::clicked, dlg.get(), &QDialog::accept);
+        dlg->exec();
+    }
 
     void openCompare(const QString &property)
     {
@@ -957,7 +1052,7 @@ private:
     CameraSettings *m_settings;
     QListWidget *m_cameras;
     QLabel *m_title, *m_when, *m_notice, *m_corrections, *m_waiting, *m_applied, *m_notes, *m_passed, *m_error, *m_hint;
-    QPushButton *m_read, *m_cancel, *m_understand, *m_undo;
+    QPushButton *m_read, *m_report, *m_cancel, *m_understand, *m_undo;
     QScrollArea *m_area;
     QList<QByteArray> m_ids;
     QByteArray m_did, m_last;                                   /* the camera that is shown; the same after the window was closed */

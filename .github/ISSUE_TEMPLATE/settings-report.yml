@@ -7,7 +7,7 @@ body:
       value: |
         Please do not post account names, device IDs, tokens, IP addresses or camera pictures.
 
-        How to compare: choose a value in the Mi Home app, then press **Read again** in the window **Camera settings** and note what it shows. Do this for every value of a setting with choices, such as night vision or recording to the SD card. Then change it in the window and look at it in the Mi Home app. Set everything back at the end.
+        How to compare: in the window **Camera settings**, press **Compare...** on an untested setting (or right-click any setting and choose **Compare with the Mi Home app...**). At the end, press **Report...** to preview and copy the result, then paste it below. If your model has no settings in the window yet, note what the Mi Home app shows and fill in the table yourself.
   - type: input
     id: model
     attributes:
@@ -42,6 +42,7 @@ body:
     attributes:
       label: Result
       options:
+        - "The report of the window is below"
         - "All values that I compared are the same"
         - "Some values are different"
         - "The window says that there are no settings for this model"
@@ -51,7 +52,7 @@ body:
     id: values
     attributes:
       label: Comparison
-      description: A line for each value. For a model without settings, fill in the first two columns only.
+      description: Paste the report of the window here, or fill in the table (one line for each value; for a model without settings, fill in the first two columns only).
       value: |
         | Setting | Chosen in Mi Home | Shown by the patch |
         |---|---|---|
