@@ -1,7 +1,7 @@
 Kullanıcı Sözleşmesi
 ====================
 
-XiaomiCameraViewerPatch - Sürüm 1.0 - 2026-12-25
+XiaomiCameraViewerPatch - Sürüm 1.0 - 2026-12-26
 
 "Yama"; bu projenin betikleri, sürümlerle dağıtılan ek modülü (libmiss.rec), kamera tanımları ve belgeleridir. "Viewer", Xiaomi Camera Viewer uygulamasıdır. "Geliştirici", LICENSE dosyasında adı geçen telif hakkı sahibidir. "Kullanıcı", Yamayı indiren, kuran veya kullanan kişidir.
 

@@ -1,7 +1,7 @@
 User Agreement
 ==============
 
-XiaomiCameraViewerPatch - Version 1.0 - 2026-12-25
+XiaomiCameraViewerPatch - Version 1.0 - 2026-12-26
 
 "The Patch" means the scripts, the add-on module that comes with the releases (libmiss.rec), the camera profiles and the documents of this project. "The Viewer" is the app Xiaomi Camera Viewer. "The developer" is the copyright holder named in the LICENSE file. "The user" is whoever downloads, installs or uses the Patch.
 

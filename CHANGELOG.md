@@ -2,6 +2,36 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Each version of Xiaomi Camera Viewer has version numbers of its own; those below are for Viewer 1.5.3.2.
 
+## [1.4.0] - 2026-12-26
+
+Only the add-on module is new. The patched EXE is the same as in 1.2.0 and 1.3.0.
+
+### Added
+
+- The add-on tells you when there is a new version of the patch, also one for a newer version of the app. A button **Update** appears in the title bar, and the window **About the patch and updates** is in the menu of your profile picture.
+  - It can download a new version and put it in place, or only download it. Nothing is downloaded or installed without you.
+  - It looks for new versions at every start of the app, once a day, once a week or never, as you choose. Before the first time it tells you.
+  - The information about new versions is signed, and only a file that matches it is saved.
+- Settings for the 36 untested camera models. They come from a public catalogue and can be wrong, so each change is a trial, with a way back to the old value.
+- **Compare...** checks a camera setting step by step against the Mi Home app. If the setting turns out to mean something else, you can correct it, also by hand.
+- **Report...** in the window for the camera settings copies what you have found for the form on GitHub, without names, IDs or times. Nothing is sent.
+- A [User Agreement](viewer-1.5.3.2/TERMS.md) in English, Turkish and Chinese.
+- How to get the app and check its installer, in the [README](README.md#if-you-do-not-have-the-app-yet).
+
+### Fixed
+
+- The windows of the add-on went behind the main window when the pointer passed the profile picture.
+- The add-on also took settings from `C:\ProgramData`, where every Windows account of the computer can write. It only reads those of your own account now.
+
+### Changed
+
+- A release has one ZIP with everything for the installation. The steps are in its file `INSTALL.txt`.
+- The tag of a release names the version of the app, too: `viewer-1.5.3.2-v1.4.0`. The files for Viewer 1.5.3.2 are in a folder of their own.
+- The buttons in the title bar have pictures. In a narrow window only the pictures stay.
+- The setting **Sensitivity** is called **Motion sensitivity** now.
+- The page **About** in the settings of the app says that the app is patched, and names the version of the patch.
+- The About page of the app got a little care, too :)
+
 ## [1.3.0] - 2026-12-24
 
 Only the add-on module is new. The patched EXE is the same as in 1.2.0.
@@ -77,6 +107,7 @@ Only the add-on module is new. The patched EXE is the same as in 1.2.0.
 - Profiles for 36 more camera models, untested.
 - Camera report form for issues.
 
+[1.4.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.3.0...viewer-1.5.3.2-v1.4.0
 [1.3.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.0.0...v1.1.0

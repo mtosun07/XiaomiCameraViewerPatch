@@ -13,7 +13,7 @@ $AppDir = (Resolve-Path -LiteralPath $AppDir).ProviderPath
 
 $exeName  = 'Xiaomi Camera Viewer.exe'
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
-$patched  = '94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7'   # patched 1.5.3.2, patches 1.2.0 and 1.3.0
+$patched  = '94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7'   # patched 1.5.3.2, patches 1.2.0 to 1.4.0
 $dist     = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
 
 # Once the patch is installed, the original EXE is the .orig file.

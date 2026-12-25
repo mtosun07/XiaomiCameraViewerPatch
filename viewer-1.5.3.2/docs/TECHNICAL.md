@@ -595,7 +595,7 @@ The app also compares the MD5 of the files it ships with against a table in the 
 | File | SHA-256 |
 |---|---|
 | Original `Xiaomi Camera Viewer.exe` | `8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442` |
-| Patched `Xiaomi Camera Viewer.exe`, patches 1.2.0 and 1.3.0 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
+| Patched `Xiaomi Camera Viewer.exe`, patches 1.2.0 to 1.4.0 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.1.0 | `8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.0.0 | `04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E` |
 

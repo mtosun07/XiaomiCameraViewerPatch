@@ -1,7 +1,7 @@
 用户协议
 ========
 
-XiaomiCameraViewerPatch - 版本 1.0 - 2026-12-25
+XiaomiCameraViewerPatch - 版本 1.0 - 2026-12-26
 
 “补丁”指本项目的脚本、随发布版本提供的附加模块（libmiss.rec）、摄像机配置和文档。“Viewer”指 Xiaomi Camera Viewer 应用。“开发者”指 LICENSE 文件中列明的著作权人。“用户”指下载、安装或使用补丁的人。
 
