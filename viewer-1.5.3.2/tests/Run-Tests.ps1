@@ -59,7 +59,7 @@ Set-Content "$WorkDir\renew\a.rsp" "$qt download.obj `"$root\src\library.cpp`" `
 & $cmd 'renew' "rc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @c.rsp || exit /b 1`r`ncl @a.rsp || exit /b 1"
 Set-Content "$WorkDir\net\a.rsp" "$qt /DNET_TEST /DNET_STEP_MS=2000 /DNET_DATA_MS=500 `"$root\src\net.cpp`" `"$root\tests\net_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" winhttp.lib ws2_32.lib"
 & $cmd 'net' 'cl @a.rsp || exit /b 1'
-Set-Content "$WorkDir\update\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\text.cpp`" `"$root\src\update_info.cpp`" `"$root\tests\update_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" bcrypt.lib"
+Set-Content "$WorkDir\update\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\text.cpp`" `"$root\src\update_info.cpp`" `"$root\src\updates.cpp`" `"$root\tests\update_test.cpp`" libmiss.res /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" bcrypt.lib user32.lib advapi32.lib"
 & $cmd 'update' "copy /y `"$(Split-Path $root)\updates.txt`" . >nul || exit /b 1`r`nrc /nologo /fo libmiss.res `"$root\src\libmiss.rc`" || exit /b 1`r`ncl @a.rsp || exit /b 1"
 Set-Content "$WorkDir\app\f.rsp" "/nologo /W3 /O2 /MT /LD `"$root\tests\fake_camera.c`" /Fe:libmiss.dll /link /DEF:`"$root\tests\fake_camera.def`" /IMPLIB:fake.lib"
 Set-Content "$WorkDir\app\a.rsp" "$qt `"$root\tests\app_test.cpp`" `"$root\tests\fake_shell.c`" `"$root\src\open_file.cpp`" /Fe:test.exe forward.lib ole32.lib oleaut32.lib user32.lib shell32.lib uuid.lib `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""

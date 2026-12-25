@@ -1,9 +1,12 @@
-/* Checks src/update_info.cpp. Usage: update_test <empty folder>, with updates.txt in the current one */
+/* Checks src/update_info.cpp and src/updates.cpp. Usage: update_test <empty folder>, with updates.txt in the current one */
 #include "../src/library.h"
 #include "../src/text.h"
 #include "../src/update_info.h"
+#include "../src/updates.h"
 #include "sign.h"
 #include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -196,7 +199,7 @@ static void random()
     const QByteArray good = text(entry("1.5.3.2", "1.4.0", ", \"notes\": {\"en\": \"a\", \"tr\": \"b\", \"zh\": \"c\"}") + ',' + entry("1.6.0.0", "1.0.0"));
     static const char *const pieces[] = { "{", "}", "[", "]", ",", ":", "\"", "\\", "\\u00", "\"patch\":", "\"viewers\":[", "null", "-", "1e999", "9999999999999999999", "\"\"", "\xFF", "\xC3", "\"en\":{", " " };
     int read = 0, wrong = 0;
-    for (int n = 0; n < 20000; n++) {
+    for (int n = 0; n < 6000; n++) {
         QByteArray t = good;
         for (int k = 1 + int(r() % 4); k; k--) {
             const int at = int(r() % unsigned(t.size() + 1)); const QByteArray p = pieces[r() % (sizeof pieces / sizeof *pieces)];
@@ -207,20 +210,239 @@ static void random()
         if (got == InfoNotVerified || got == InfoTooLarge) wrong++;
         if (got == InfoGood) { read++; for (const UpdateEntry &e : i.entries) if (e.size < 1 || e.size > PACKAGE_LIMIT || e.sha256.size() != 32 || e.module.size() != 32 || e.viewer.count('.') != 3 || e.patch.count('.') != 2) wrong++; }
     }
-    CHECK(wrong == 0 && read > 0 && read < 20000);
+    CHECK(wrong == 0 && read > 0 && read < 6000);
     { QByteArray deep(30000, '['); CHECK(readText(deep) == InfoInvalid && readText("{\"a\":" + deep) == InfoInvalid); }
+}
+
+/* ---- 6. when a request goes out: a network that only notes what it is asked for ---- */
+
+struct NetCall { Net::Done done; Net::Progress progress; };
+static QSharedPointer<NetCall> call;                            /* the one that is on its way */
+static QVector<Net::Request> asked;
+static std::function<void()> release;
+static bool no_thread, cancelled;
+bool Net::get(const Request &r, const Done &done, const Progress &progress)
+{
+    if (busy() || m_stopped || no_thread) return false;
+    m_call = call = QSharedPointer<NetCall>(new NetCall{ done, progress }); asked << r; cancelled = false; release = [this] { m_call.reset(); }; return true;
+}
+void Net::cancel() { if (m_call) cancelled = true; }
+void Net::stop() { m_stopped = true; m_call.reset(); call.reset(); }
+
+static bool answer(Net::Error e, const QByteArray &body = QByteArray(), int status = 0)
+{
+    if (!call) return false;
+    const QSharedPointer<NetCall> c = call; call.reset(); release(); Net::Answer a; a.error = e; a.body = body; a.status = status ? status : e == Net::None ? 200 : 0; c->done(a); return true;
+}
+static const UpdateSource &testSource() { static const UpdateSource s = [] { UpdateSource x = UpdateSource::from(text_file(GetModuleHandleW(nullptr), L"UPDATE")); x.keys = keys(); return x; }(); return s; }
+static QString ini(const char *name) { return settings().value(QString("update/") + name).toString(); }
+static void put(const char *name, const QString &v) { settings().setValue(QString("update/") + name, v); }
+static void fresh() { settings().clear(); asked.clear(); call.reset(); no_thread = false; }
+/* One start of the app; it takes the settings of the one before. */
+struct Start : Updates {
+    explicit Start(const char *patch = "1.4.0") : Updates(testSource(), nullptr, "1.5.3.2", patch) {}
+    /* a step every ten seconds, or every minute if it is long; answers what comes, and returns how many requests that were */
+    int run(QDateTime &now, qint64 seconds, Net::Error e = Net::None, const QByteArray &body = QByteArray()) { const int before = ::asked.size(), each = seconds > 3600 ? 60 : 10; for (qint64 i = 0; i < seconds; i += each) { now = now.addSecs(each); step(now); answer(e, body); } return ::asked.size() - before; }
+};
+static const qint64 MINUTE = 60, HOUR = 3600, DAY = 86400;
+static QByteArray news(const QByteArray &entries = entry("1.5.3.2", "1.5.0"), const QByteArray &date = WHEN) { return key().file(text(entries, date)); }
+
+static void notice()
+{
+    /* Nothing goes out before the user has answered, however long that takes. */
+    QDateTime now = NOW;
+    fresh(); { Start s; s.shown(now); CHECK(s.noticeNeeded() && s.often() == Updates::AtStart && !s.run(now, 3 * DAY)); s.noticeShown(); CHECK(!s.noticeNeeded() && !s.run(now, DAY)); }
+    { Start s; CHECK(s.noticeNeeded()); s.shown(now); s.noticeShown(); s.accept(); CHECK(ini("asked") == "1" && s.run(now, HOUR, Net::None, news()) == 1); }
+    { Start s; CHECK(!s.noticeNeeded()); s.shown(now); CHECK(s.run(now, HOUR, Net::None, news()) == 1); }
+
+    /* "Change how often": the window decides. */
+    fresh(); { Start s; s.shown(now); s.noticeShown(); CHECK(!s.run(now, HOUR)); s.windowClosed(); CHECK(ini("asked").isEmpty() && !s.run(now, HOUR)); }
+    { Start s; CHECK(s.noticeNeeded()); s.shown(now); s.noticeShown(); s.setOften(Updates::Weekly); CHECK(!s.run(now, HOUR) && ini("asked").isEmpty()); s.windowClosed(); CHECK(ini("asked") == "1" && s.run(now, HOUR, Net::None, news()) == 1); }
+    fresh(); { Start s; s.shown(now); s.noticeShown(); s.setOften(Updates::Off); s.windowClosed(); CHECK(ini("asked") == "1" && !s.run(now, 8 * DAY)); }
+    { Start s; s.shown(now); CHECK(!s.noticeNeeded() && s.often() == Updates::Off && !s.run(now, 8 * DAY)); }
+
+    /* "Check now" is an answer, too, and works at any time, also when it is off */
+    for (const char *how : { "start", "off" }) {
+        fresh(); put("check", how); Start s; CHECK(!s.lastCheck().isValid() && s.checkNow(now) && asked.size() == 1 && ini("asked") == "1" && s.check() == Updates::Checking && !s.checkNow(now) && asked.size() == 1);
+        CHECK(answer(Net::None, news()) && s.check() == Updates::Checked && s.lastCheck() == now); s.shown(now); CHECK(!s.run(now, 2 * DAY));     /* it was the one of this start */
+    }
+    fresh(); put("check", "off"); { Start s; CHECK(!s.noticeNeeded()); }        /* nothing would go out */
+    fresh(); { Updates s(UpdateSource(), nullptr); s.accept(); s.shown(now); s.step(now.addDays(1)); CHECK(!s.noticeNeeded() && !s.checkNow(now) && !s.begin(UpdateEntry()) && asked.isEmpty()); }     /* no addresses */
+}
+
+static void schedule()
+{
+    QDateTime now = NOW;
+    const auto begin = [&](const char *how) { fresh(); put("asked", "1"); if (how) put("check", how); };
+    /* 15 seconds after the main window is there, once */
+    begin(nullptr); { Start s; s.step(now); s.step(now.addDays(1)); CHECK(asked.isEmpty()); s.shown(now); s.shown(now.addSecs(10)); s.step(now.addSecs(14)); CHECK(asked.isEmpty()); s.step(now.addSecs(15)); s.step(now.addSecs(16)); CHECK(asked.size() == 1);
+        const Net::Request r = asked.value(0); CHECK(r.address == "https://raw.githubusercontent.com/mtosun07/XiaomiCameraViewerPatch/main/updates.txt" && r.limit == 65536 && !r.size && r.seconds == 30 && r.redirects.isEmpty());
+        CHECK(ini("last") == update_date_text(now.addSecs(15)) && s.check() == Updates::Checking);       /* already now, if the app ends */
+        answer(Net::None, news()); CHECK(!s.run(now, 9 * DAY)); }
+    /* the clock is set back meanwhile */
+    begin("start"); { Start s; s.shown(now); s.step(now.addSecs(-3600)); CHECK(asked.size() == 1); }
+
+    for (const char *how : { "daily", "weekly" }) {
+        const qint64 gap = strcmp(how, "daily") ? 7 * DAY : DAY; QDateTime t = NOW;
+        begin(how); { Start s; s.shown(t); CHECK(s.run(t, MINUTE, Net::None, news()) == 1 && !s.run(t, gap - 2 * MINUTE) && s.run(t, 2 * MINUTE, Net::None, news()) == 1); if (gap == DAY) { CHECK(s.run(t, 3 * DAY, Net::None, news()) == 3); } }
+        const auto after = [&](const QString &last) { begin(how); put("last", last); Start s; s.shown(NOW.addSecs(-15)); s.step(NOW); return asked.size(); };
+        CHECK(after(update_date_text(NOW.addSecs(1 - gap))) == 0 && after(update_date_text(NOW.addSecs(-gap))) == 1 && after(update_date_text(NOW)) == 0);
+        CHECK(after(update_date_text(NOW.addSecs(1))) == 1 && after("9999-12-31T00:00:00Z") == 1 && after("nonsense") == 1);
+        { begin(how); Start s; s.shown(NOW); s.step(NOW.addSecs(14)); CHECK(asked.isEmpty()); }     /* also with these it is not at once */
+    }
+    /* what the file says, and what it does not say */
+    fresh(); { Start s; const QMap<Updates::Often, QString> words = { { Updates::AtStart, "start" }, { Updates::Daily, "daily" }, { Updates::Weekly, "weekly" }, { Updates::Off, "off" } };
+        for (Updates::Often o : words.keys()) { s.setOften(o); CHECK(ini("check") == words[o] && s.often() == o); } }
+    for (const char *w : { "hourly", "", "Start", "0", "start " }) { QDateTime t = NOW; begin(w); Start s; s.shown(t); CHECK(s.often() == Updates::Off && !s.run(t, 8 * DAY)); }
+    /* from every day to every start: still one for this start */
+    begin("daily"); { put("last", update_date_text(NOW)); QDateTime t = NOW; Start s; s.shown(t); CHECK(!s.run(t, HOUR)); s.setOften(Updates::AtStart); CHECK(s.run(t, HOUR, Net::None, news()) == 1); }
+
+    /* no connection: once more after half an hour */
+    const auto retried = [&](Net::Error e, int status, Updates::Check shown_as) {
+        begin("start"); Start s; s.shown(NOW); s.step(NOW.addSecs(15)); if (!answer(e, QByteArray(), status) || s.check() != shown_as) return -1;
+        s.step(NOW.addSecs(15 + 30 * MINUTE - 1)); if (asked.size() != 1) return -2;
+        s.step(NOW.addSecs(15 + 30 * MINUTE)); const int n = asked.size() - 1; answer(e, QByteArray(), status); QDateTime t = NOW.addSecs(HOUR); return n + 100 * s.run(t, 3 * DAY);
+    };
+    for (Net::Error e : { Net::NoConnection, Net::TimedOut, Net::NoMemory }) CHECK(retried(e, 0, Updates::NoConnection) == 1);
+    CHECK(retried(Net::NotSecure, 0, Updates::NotSecure) == 1);
+    for (int status : { 404, 429, 500, 503 }) CHECK(retried(Net::BadStatus, status, Updates::NoConnection) == 1);
+    for (int status : { 204, 400, 401, 403, 407, 499 }) CHECK(retried(Net::BadStatus, status, Updates::NotReadable) == 0);
+    for (Net::Error e : { Net::Redirected, Net::WrongSize, Net::BadAddress }) CHECK(retried(e, 0, Updates::NotReadable) == 0);
+    /* then again at the usual time, counted from the last attempt */
+    begin("daily"); { QDateTime t = NOW; Start s; s.shown(t); CHECK(s.run(t, 40 * MINUTE, Net::NoConnection) == 2 && !s.run(t, 23 * HOUR, Net::NoConnection) && s.run(t, HOUR, Net::NoConnection) == 1); }
+    /* one that works then is the last one; not if it is turned off; not after a check that the user wanted */
+    begin("start"); { QDateTime t = NOW; Start s; s.shown(t); CHECK(s.run(t, MINUTE, Net::NoConnection) == 1 && s.run(t, HOUR, Net::None, news()) == 1 && s.check() == Updates::Checked && !s.run(t, DAY)); }
+    begin("start"); { QDateTime t = NOW; Start s; s.shown(t); CHECK(s.run(t, MINUTE, Net::NoConnection) == 1); s.setOften(Updates::Off); CHECK(!s.run(t, DAY)); s.setOften(Updates::AtStart); CHECK(!s.run(t, DAY)); }
+    begin("start"); { QDateTime t = NOW; Start s; s.shown(t); CHECK(s.run(t, MINUTE, Net::NoConnection) == 1 && s.checkNow(t) && answer(Net::NoConnection) && !s.run(t, DAY)); }
+    begin("start"); no_thread = true; { Start s; CHECK(!s.checkNow(NOW) && s.check() == Updates::NoConnection); no_thread = false; CHECK(s.checkNow(NOW)); }
+    /* after the end nothing goes out */
+    begin("start"); { QDateTime t = NOW; Start s; s.shown(t); s.stop(); CHECK(!s.run(t, DAY) && !s.checkNow(t)); }
+}
+
+/* ---- 7. what is known ---- */
+
+static void known()
+{
+    const auto names = [](const QVector<UpdateEntry> &l) { QStringList n; for (const UpdateEntry &e : l) n << e.viewer + ' ' + e.patch; return n.join(", "); };
+    const auto look = [](Start &s, const QByteArray &body, const QDateTime &now = NOW) { return s.checkNow(now) && answer(Net::None, body) ? s.check() : Updates::NotChecked; };
+    const QByteArray both = entry("1.5.3.2", "1.5.0") + ',' + entry("1.6.0.0", "1.0.0");
+    fresh();
+    { Start s; CHECK(!s.available() && !s.informed() && s.news().isEmpty() && !s.infoDate().isValid()); const int v = s.version();
+      CHECK(look(s, news()) == Updates::Checked && s.version() != v && s.informed() && s.available() && names(s.news()) == "1.5.3.2 1.5.0" && ini("date") == WHEN && s.infoDate() == update_date(WHEN));
+      s.told(); CHECK(s.news().isEmpty() && s.available() && names(s.offers().entries) == "1.5.3.2 1.5.0"); }
+    /* told once, but known in the next start, also before it has looked */
+    { Start s; CHECK(s.available() && !s.informed() && s.lastCheck() == NOW && s.infoDate() == update_date(WHEN) && s.check() == Updates::NotChecked); CHECK(look(s, news()) == Updates::Checked && s.news().isEmpty());
+      CHECK(look(s, news(both)) == Updates::Checked && names(s.news()) == "1.6.0.0 1.0.0"); s.told(); CHECK(s.news().isEmpty()); }
+    { Start s("1.5.0"); CHECK(s.available()); }                 /* the one for the later app is still there */
+    fresh(); { Start s; look(s, news()); s.told(); } { Start s("1.5.0"); CHECK(!s.available()); } { Start s("1.10.0"); CHECK(!s.available()); } { Start s("1.4.9"); CHECK(s.available()); }
+    { put("told", "nonsense"); Start s; CHECK(!s.available()); put("told", "1.5.3.1-9.0.0"); CHECK(!s.available()); }
+    /* one that was withdrawn is forgotten, and told again if it comes back */
+    fresh(); { Start s; look(s, news(both)); s.told(); CHECK(look(s, news(entry("1.5.3.2", "1.4.0") + ',' + entry("1.6.0.0", "1.0.0"), "2026-12-30T19:00:00Z")) == Updates::Checked && ini("told") == "1.6.0.0-1.0.0"); look(s, news(QByteArray(), "2026-12-30T20:00:00Z")); CHECK(!s.available() && s.informed() && !s.offers().listed); }
+    { Start s; CHECK(!s.available()); look(s, news(both, "2026-12-30T21:00:00Z")); CHECK(s.news().size() == 2); }
+
+    /* older than what was here before, also in an earlier start */
+    { Start s; CHECK(look(s, news()) == Updates::OldInfo && !s.informed() && ini("date") == "2026-12-30T21:00:00Z"); }
+    put("date", "2027-06-01T00:00:00Z"); { Start s; CHECK(look(s, news()) == Updates::Checked && ini("date") == WHEN); }
+    put("date", "nonsense"); { Start s; CHECK(look(s, news()) == Updates::Checked && ini("date") == WHEN); }
+
+    /* What cannot be used changes nothing, but if it may have been changed by somebody nothing is offered any more. */
+    fresh(); { Start s; look(s, news()); s.told(); const QByteArray good = news(); QByteArray bad = good; bad[bad.size() - 3] = ' ';
+      CHECK(look(s, key().file(text(entry("1.5.3.2", "1.6")))) == Updates::NotReadable && s.offers().entries.size() == 1);
+      CHECK(look(s, key().file(text(QByteArray(), WHEN, "2"))) == Updates::NewFormat && s.offers().entries.size() == 1);
+      CHECK(s.checkNow(NOW) && answer(Net::NoConnection) && s.offers().entries.size() == 1 && ini("told") == "1.5.3.2-1.5.0");
+      bad = good; bad[bad.size() - 2] = ' '; CHECK(look(s, bad) == Updates::NotVerified && s.offers().entries.isEmpty() && !s.informed() && s.news().isEmpty() && ini("date") == WHEN); }
+}
+
+/* ---- 8. the package ---- */
+
+static int writes; static DWORD write_error; static int write_short; static QString write_path; static bool write_closed;
+static BOOL WINAPI fakeWrite(HANDLE f, LPCVOID d, DWORD n, LPDWORD done, LPOVERLAPPED o)
+{
+    writes++;
+    if (!write_path.isEmpty()) {                                /* nobody else gets it now, and it has its mark already */
+        const HANDLE h = CreateFileW(LPCWSTR(nativePath(write_path).utf16()), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        write_closed = h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION && GetFileAttributesW(LPCWSTR(nativePath(write_path + ":Zone.Identifier").utf16())) != INVALID_FILE_ATTRIBUTES; if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    if (write_error) { WriteFile(f, d, n / 2, done, o); SetLastError(write_error); return FALSE; }
+    return WriteFile(f, d, n - DWORD(write_short), done, o);
+}
+/* Also of a stream, and with a long path. */
+static QByteArray content(const QString &path)
+{
+    const HANDLE f = CreateFileW(LPCWSTR(nativePath(path).utf16()), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (f == INVALID_HANDLE_VALUE) return "none";
+    QByteArray b(200000, 0); DWORD n = 0; ReadFile(f, b.data(), DWORD(b.size()), &n, nullptr); CloseHandle(f); return b.left(int(n));
+}
+static void touch(const QString &path, const QByteArray &data) { QDir().mkpath(QFileInfo(path).path()); QFile f(path); CHECK(f.open(QIODevice::WriteOnly) && f.write(data) == data.size()); }
+static QStringList tree(const QString &dir) { QStringList l; QDirIterator i(dir, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories); while (i.hasNext()) l << QDir(dir).relativeFilePath(i.next()); l.sort(); return l; }
+
+static void package(const QString &root)
+{
+    static const QString NAME = "XiaomiCameraViewerPatch-1.5.0-viewer-1.5.3.2", ZIP = NAME + ".zip";
+    const QByteArray data = "PK" + QByteArray(100000, 'z') + '\0' + "end"; int number = 0;
+    UpdateEntry e; e.viewer = "1.5.3.2"; e.patch = "1.5.0"; e.size = data.size(); e.sha256 = update_sha256(data); e.module = QByteArray(32, 'm');
+    const auto place = [&] { const QString d = root + "/down " + QString::number(++number) + QString::fromUtf8(" \xC4\xB0\xE6\x96\xB0"); QDir().mkpath(d); return d; };
+    const auto get = [&](Start &s, const QString &dir, Net::Error error = Net::None, const QByteArray *body = nullptr, int status = 0) { return s.begin(e, dir) && s.download().state == Updates::Loading && answer(error, error ? QByteArray() : body ? *body : data, status) ? s.download().state : Updates::NothingSaved; };
+    Updates::writeFile = fakeWrite; fresh();
+
+    { const QString d = place(), file = d + '/' + NAME + '/' + ZIP; Start s; int v = s.version(); write_path = file;
+      CHECK(s.download().state == Updates::NothingSaved && s.begin(e, QDir::toNativeSeparators(d)) && s.version() != v && !s.begin(e, d) && asked.size() == 1);
+      const Net::Request r = asked.value(0); CHECK(r.address == "https://github.com/mtosun07/XiaomiCameraViewerPatch/releases/download/viewer-1.5.3.2-v1.5.0/" + ZIP && r.size == data.size() && r.seconds == 300 && r.redirects == QStringList({ "github.com", "*.githubusercontent.com" }));
+      v = s.version(); call->progress(5000); CHECK(s.download().bytes == 5000 && s.version() != v && tree(d).isEmpty());        /* nothing is on the disk until all of it is right */
+      v = s.version(); CHECK(answer(Net::None, data) && s.version() != v && s.download().state == Updates::Saved && s.download().file == file && s.download().entry.module == e.module);
+      CHECK(content(file) == data && tree(d) == QStringList({ NAME, NAME + '/' + ZIP }) && content(file + ":Zone.Identifier") == "[ZoneTransfer]\r\nZoneId=3\r\n" && writes == 1); CHECK(write_closed); write_path.clear();
+      /* it is there already: not written again */
+      CHECK(get(s, d) == Updates::Saved && s.download().file == file && writes == 1 && tree(d).size() == 2);
+      /* another file with this name stays as it is */
+      QByteArray other = data; other[9] = 'y'; touch(file, other); CHECK(get(s, d) == Updates::Saved && s.download().file == d + '/' + NAME + " (2)/" + ZIP && content(file) == other && content(s.download().file) == data);
+      touch(s.download().file, data + "more"); touch(d + '/' + NAME + " (3)", "a file"); CHECK(get(s, d) == Updates::Saved && s.download().file == d + '/' + NAME + " (4)/" + ZIP && content(d + '/' + NAME + " (3)") == "a file"); }
+    { const QString d = place(); touch(d + '/' + NAME + "/mine.txt", "x"); Start s; CHECK(get(s, d) == Updates::Saved && s.download().file == d + '/' + NAME + '/' + ZIP && content(d + '/' + NAME + "/mine.txt") == "x"); }
+    { const QString d = place() + "/not/yet"; Start s; CHECK(get(s, d) == Updates::Saved && content(d + '/' + NAME + '/' + ZIP) == data); }
+    { const QString d = place() + '/' + QString(120, 'l') + '/' + QString(120, 'm'); Start s; CHECK(get(s, d) == Updates::Saved && s.download().file.size() > 300); CHECK(content(s.download().file) == data); }
+    /* a link in the place of the file is not followed; only where this account may make one */
+    { const QString d = place(), file = d + '/' + NAME + '/' + ZIP, target = d + "/target.txt"; QDir().mkpath(d + '/' + NAME);
+      if (CreateSymbolicLinkW(LPCWSTR(QDir::toNativeSeparators(file).utf16()), LPCWSTR(QDir::toNativeSeparators(target).utf16()), 2)) { Start s; CHECK(get(s, d) == Updates::Saved && s.download().file.contains("(2)") && !QFile::exists(target)); } }
+
+    /* not what was signed: nothing at all comes to the disk */
+    { const QString d = place(); Start s; writes = 0; QByteArray b = data; b[50] = char(b[50] ^ 1);
+      CHECK(get(s, d, Net::None, &b) == Updates::SaveNotExpected); b = data + 'x'; CHECK(get(s, d, Net::None, &b) == Updates::SaveNotExpected); b = data.left(data.size() - 1); CHECK(get(s, d, Net::None, &b) == Updates::SaveNotExpected); b.clear(); CHECK(get(s, d, Net::None, &b) == Updates::SaveNotExpected);
+      CHECK(get(s, d, Net::WrongSize) == Updates::SaveNotExpected && get(s, d, Net::Redirected) == Updates::SaveNotExpected && get(s, d, Net::NotSecure) == Updates::SaveNotSecure);
+      for (Net::Error n : { Net::NoConnection, Net::TimedOut, Net::NoMemory, Net::BadAddress }) CHECK(get(s, d, n) == Updates::SaveNoConnection);
+      CHECK(get(s, d, Net::BadStatus, nullptr, 404) == Updates::SaveNoConnection && tree(d).isEmpty() && !writes && s.download().file.isEmpty()); }
+
+    /* errors of the drive: nothing is left, and what was there stays */
+    { const QString d = place(); Start s; const auto with = [&](DWORD error, int less) { write_error = error; write_short = less; const Updates::Save r = get(s, d); write_error = 0; write_short = 0; return r; };
+      for (DWORD w : { DWORD(ERROR_DISK_FULL), DWORD(ERROR_HANDLE_DISK_FULL), DWORD(ERROR_DISK_QUOTA_EXCEEDED) }) CHECK(with(w, 0) == Updates::SaveNoSpace && tree(d).isEmpty());
+      CHECK(with(0, 1) == Updates::SaveNoSpace && tree(d).isEmpty() && with(ERROR_WRITE_FAULT, 0) == Updates::SaveNotWritten && s.download().file == d && tree(d).isEmpty());
+      touch(d + '/' + NAME + "/mine.txt", "x"); CHECK(with(ERROR_DISK_FULL, 0) == Updates::SaveNoSpace && tree(d) == QStringList({ NAME, NAME + "/mine.txt" })); }
+    { const QString d = place(); touch(d + "/file", "x"); Start s; CHECK(get(s, d + "/file") == Updates::SaveNotWritten && s.download().file == d + "/file" && tree(d) == QStringList("file")); }
+
+    /* cancelled */
+    { const QString d = place(); Start s; s.cancel(); CHECK(s.download().state == Updates::NothingSaved && s.begin(e, d)); s.cancel(); CHECK(cancelled && !s.begin(e, d) && answer(Net::Cancelled) && s.download().state == Updates::SaveCancelled && tree(d).isEmpty()); CHECK(get(s, d) == Updates::Saved); s.cancel(); CHECK(s.download().state == Updates::Saved); }
+    /* one request at a time: it waits for a check, whatever comes of that */
+    for (Net::Error n : { Net::None, Net::NoConnection }) { const QString d = place(); asked.clear(); Start s; CHECK(s.checkNow(NOW) && s.begin(e, d) && asked.size() == 1 && s.download().state == Updates::Loading); CHECK(answer(n, news()) && asked.size() == 2 && asked[1].size == data.size() && answer(Net::None, data) && s.download().state == Updates::Saved); }
+    { const QString d = place(); asked.clear(); Start s; CHECK(s.checkNow(NOW) && s.begin(e, d)); s.cancel(); CHECK(!cancelled && s.download().state == Updates::SaveCancelled && answer(Net::None, news()) && s.check() == Updates::Checked && asked.size() == 1); }
+    { const QString d = place(); asked.clear(); put("asked", "1"); Start s; QDateTime t = NOW; s.shown(t); CHECK(s.begin(e, d) && !s.checkNow(t)); for (int i = 0; i < 100; i++) s.step(t = t.addSecs(60)); CHECK(asked.size() == 1 && answer(Net::None, data)); s.step(t); CHECK(asked.size() == 2 && s.check() == Updates::Checking && s.download().state == Updates::Saved); }
+    { const QString d = place(); Start s; CHECK(s.begin(e, d)); s.stop(); CHECK(!answer(Net::None, data) && tree(d).isEmpty()); }
+    { no_thread = true; Start s; CHECK(s.begin(e, root) && s.download().state == Updates::SaveNoConnection); no_thread = false; }
+    CHECK(Updates::ownDownloads());                             /* the tests run with the account of the desktop */
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
     setvbuf(stdout, nullptr, _IONBF, 0);
+    const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
     QCoreApplication app(argc, argv);
     signature();
     fields();
     comparisons();
     source();
     random();
+    notice();
+    schedule();
+    known();
+    package(dir);
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

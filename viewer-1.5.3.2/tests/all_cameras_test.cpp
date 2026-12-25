@@ -114,7 +114,7 @@ int main(int argc, char **argv)
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
-    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); s.setValue("camera/902/wanted/card_recording", "always"); s.setValue("camera/903/wanted/power", "true"); }
+    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); s.setValue("camera/902/wanted/card_recording", "always"); s.setValue("camera/903/wanted/power", "true"); s.setValue("update/check", "off"); }
     CHECK(put_cloud(base(), cover, cover + sizeof cover));
     const std::initializer_list<BYTE> usual = { 0x55, 0x8B, 0xEC, 0x51, 0x89, 0x4D, 0xFC };
     CHECK(put(0x45FF00, usual, a_count) && put(0x460450, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x64 }, a_place) && put(0x45C830, usual, a_setMode)

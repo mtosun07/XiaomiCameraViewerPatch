@@ -210,7 +210,7 @@ int main(int argc, char **argv)
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
     QDir().mkpath(dir + "/temp"); qputenv("TMP", QDir::toNativeSeparators(dir + "/temp").toLocal8Bit());    /* previews */
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
-    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); }
+    { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.setValue("folder", dir + "/clips"); s.setValue("language/turkish", true); s.setValue("update/check", "off"); }
     /* what was left the last time */
     DWORD kept = DWORD(QDateTime(QDate::currentDate().addDays(-4), QTime(0, 10)).toSecsSinceEpoch()) + 10 * 1200;
     { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); q.open(QIODevice::WriteOnly); q.write("777 " + QByteArray::number(uint(kept)) + " 60 0\n"); }
