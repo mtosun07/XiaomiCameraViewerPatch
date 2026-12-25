@@ -570,7 +570,33 @@ static void compareWindowUi(const QJsonObject &models, const QJsonObject &untest
     s.stop();
 }
 
-/* ---- 4. Report logic, privacy, preview dialog and clipboard copy ---- */
+/* ---- 4. Steps without a change, both halves of a swap ---- */
+
+static void compareEnds(const QJsonObject &models, const QJsonObject &untested)
+{
+    const QHash<QString, Model> all = models_read(models, untested);
+
+    /* The start value has no word (096ac1: 3), so the first step has to change something. Without a change it is asked again; else every
+     * later value could be taken for that of the step before, and the last question could not show it. */
+    {
+        const Model m = all.value(C096);
+        QMap<QString, QJsonValue> s = { { "2.1", true }, { "2.3", 0 }, { "2.5", true }, { "2.11", 3 } };
+        Compare c(m, m, "2.11", s);
+        CHECK(c.record(s) == Compare::NoChange && c.stepNumber() == 1 && c.stepCount() == 3);
+        s["2.11"] = 2; CHECK(c.record(s) == Compare::Next && c.stepNumber() == 2);
+    }
+
+    /* A step without a change is no proof, even if every option ends up with a number of its own. */
+    {
+        const Model m = all.value(C302N); auto s = c302nStart();
+        Compare c(m, m, "2.11", s);
+        CHECK(c.record(s) == Compare::Next && c.record(s) == Compare::NoChange && c.acceptNoChange(s) == Compare::Next);
+        s["2.11"] = 0; CHECK(c.record(s) == Compare::Next); s["2.11"] = 1; CHECK(c.record(s) == Compare::Done);
+        CHECK(c.result().outcome == Compare::Unclear && !c.finalCorrection(true).compared && c.result().toRestore.value("2.11") == QJsonValue(2));
+    }
+}
+
+/* ---- 5. Report logic, privacy, preview dialog and clipboard copy ---- */
 
 static void reportTests(const QJsonObject &models, const QJsonObject &untested, AppTexts &texts)
 {
@@ -712,6 +738,7 @@ int main(int argc, char **argv)
     compareLogic(all);
     cameraCompareCore(models, untested);
     compareWindowUi(models, untested, texts);
+    compareEnds(models, untested);
     reportTests(models, untested, texts);
 
     CHECK(!cloud.wrong && !cloud.nested && cloud.gone == cloud.made);

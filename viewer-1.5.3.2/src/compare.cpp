@@ -8,6 +8,12 @@ static bool whole(const QJsonValue &v) { return v.isDouble() && std::fabs(v.toDo
 
 static bool correctable(const QString &name) { return !name.startsWith("card_") || name == "card_recording"; }
 
+static bool hasChoiceNumber(const Setting &s, qint64 n)
+{
+    for (const auto &c : s.choices) if (c.second == n) return true;
+    return false;
+}
+
 static QStringList orderedChoiceWords(const Setting &s)
 {
     static const QStringList order = {
@@ -131,7 +137,9 @@ Compare::StepState Compare::record(const QMap<QString, QJsonValue> &snapshot)
     if (diff.isEmpty()) {
         /* On the very first step of a bool or choice setting, the camera may already be on that option:
          * no change is normal, not proof; ask this option again later after another option has changed the camera. */
-        const bool firstStep = m_done.isEmpty() && (m_type == Setting::Bool || m_type == Setting::Choice);
+        const Setting &s = *m_original.property(m_property);
+        const bool worded = m_type == Setting::Bool || (m_type == Setting::Choice && hasChoiceNumber(s, qint64(m_start[m_property].toDouble())));      /* else it cannot be on any of the options */
+        const bool firstStep = m_done.isEmpty() && worded;
         if (firstStep && !m_reasked.contains(keyOf(asked))) {
             m_reasked << keyOf(asked);
             /* Insert a closing option before the last non-closing option if one remains, so closing is never last. */
@@ -198,12 +206,6 @@ QMap<QString, QJsonValue> Compare::changedFromStart() const
         if (touched) out.insert(id, m_start[id]);
     }
     return out;
-}
-
-static bool hasChoiceNumber(const Setting &s, qint64 n)
-{
-    for (const auto &c : s.choices) if (c.second == n) return true;
-    return false;
 }
 
 static bool sameChoices(QVector<QPair<QString, qint64>> a, QVector<QPair<QString, qint64>> b)
