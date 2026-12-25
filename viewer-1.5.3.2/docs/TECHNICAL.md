@@ -433,6 +433,8 @@ A mutex allows one installation at a time. Until the app ends, the module looks 
 3. The release is published.
 4. `updates.txt` is written from the same package, signed and pushed. Earlier it would offer a file that is not there yet. With `-From` and `-Module` it gets `direct`: the script compares the EXE, the camera list and the files that are installed in the tags of all releases since that patch, and the published `libmiss.rec` with the one in the package.
 
+The entries for other versions of the app stay in the file and are signed again. The script takes them only from a file whose signature is right, and names them if the file was not signed. Before it signs, it shows every field.
+
 A version is withdrawn with a new `updates.txt` that names the one before it.
 
 ### Files

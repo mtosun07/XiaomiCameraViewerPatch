@@ -125,13 +125,27 @@ try {
     $zip = [IO.Compression.ZipFile]::Open("$dir\release.zip", 'Create'); $in = [ordered]@{ 'dist/libmiss.rec' = 'module'; 'TERMS.md' = 'en'; 'TERMS.tr.md' = 'tr'; 'TERMS.zh.md' = 'zh' }
     foreach ($n in $in.Keys) { $s = $zip.CreateEntry($n).Open(); $s.Write($utf8.GetBytes($in[$n])); $s.Dispose() }; $zip.Dispose()
     $new = [string][char]0x65B0
-    [IO.File]::WriteAllText("$dir\notes.json", ('{ "en": "New", "tr": "Yeni", "zh": "' + $new + '" }'), $utf8)
+    [IO.File]::WriteAllText("$dir\notes.json", ('{ "en": "New", "tr": "Yeni\n\u001b[2K\u202e.", "zh": "' + $new + '" }'), $utf8)
     Assert-That (-not (Invoke-Tool @{ Viewer = '1.10.0.0'; Patch = '1.0.0'; Package = "$dir\release.zip"; Notes = "$dir\notes.json" })) 'a second entry'
     Assert-Refused 'changed after signing' 'is not signed'
     $all = ([IO.File]::ReadAllText($file).TrimStart() | ConvertFrom-Json).viewers; $hash = { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($args[0]))) }
     Assert-That ($all.Count -eq 2 -and $all[0].viewer -eq '1.5.3.2' -and $all[0].sha256 -ceq $sha -and $all[1].viewer -eq '1.10.0.0') 'both entries, in order'
     Assert-That ($all[1].sha256 -ceq (Get-FileHash "$dir\release.zip").Hash -and $all[1].module -ceq (& $hash 'module') -and $all[1].terms.en -ceq (& $hash 'en') -and $all[1].terms.tr -ceq (& $hash 'tr') -and $all[1].terms.zh -ceq (& $hash 'zh') -and $all[1].notes.zh -ceq $new) 'the values from the ZIP'
+    # Before it is signed, all of it is shown, also what the window of the app would say.
+    Set-Item function:Read-Host { 'n' }
+    $shown = & { try { & $tool -File $file -Keys $keys -Sign "$dir\2.pem" -Password $password } catch { $null = $_ } } 6>&1 | Out-String
+    Assert-That ($shown.Contains('Yeni\u000A\u001B[2K\u202E.') -and $shown -notmatch "[`e\u202E]") 'text that could hide other text on the console'
+    foreach ($x in 'New', 'Yeni', $new, (& $hash 'en'), (& $hash 'tr'), (& $hash 'zh')) { Assert-That ($shown.Contains($x)) "'$x' is not shown before signing" }
     Assert-That (-not (Invoke-Tool @{ Sign = "$dir\2.pem"; Password = $password })) 'signed with the second key'; Assert-Good 'two entries'
+    # Somebody without a key has changed the other entry. It is not taken over to be signed with the new one.
+    $two = [IO.File]::ReadAllText($file); $bad = $two.Replace($sha, 'F' * 64); Assert-That ($bad -cne $two) 'the other entry is changed'
+    [IO.File]::WriteAllText($file, $bad, $utf8)
+    foreach ($w in @{ Patch = '1.0.1'; Package = "$dir\release.zip" }, @{ Remove = $true }) { Assert-That ((Invoke-Tool (@{ Viewer = '1.10.0.0' } + $w)) -like '*signature with key 2 is wrong*' -and [IO.File]::ReadAllText($file) -ceq $bad) 'another entry that was changed' }
+    [IO.File]::WriteAllText($file, $two.Replace('sha256 2 ', 'sha256 7 '), $utf8); Assert-That ((Invoke-Tool @{ Viewer = '1.10.0.0'; Remove = $true }) -like '*no signature with a known key*') 'signed with an unknown key only'
+    [IO.File]::WriteAllText($file, $two.Substring($two.IndexOf("`n`n") + 1), $utf8); Set-Item function:Read-Host { 'y' }
+    $said = & $tool -File $file -Keys $keys -Viewer '1.10.0.0' -Patch '1.0.1' -Package "$dir\release.zip" 3>&1 6>$null | Out-String
+    Assert-That ($said -like '*not signed*1.5.3.2*') "the entries of an unsigned file: '$said'"
+    [IO.File]::WriteAllText($file, $two, $utf8)
     foreach ($v in '1.10.0.0', '1.5.3.2') { Assert-That (-not (Invoke-Tool @{ Viewer = $v; Remove = $true })) "$v removed" }
     Assert-That (-not (Invoke-Tool @{ Sign = "$dir\1.pem"; Password = $password })) 'signed without entries'; Assert-Good 'no entries'
     $zip = [IO.Compression.ZipFile]::Open("$dir\empty.zip", 'Create'); $null = $zip.CreateEntry('README.md'); $zip.Dispose()

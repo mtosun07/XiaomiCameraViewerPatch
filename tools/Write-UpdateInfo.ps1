@@ -123,7 +123,10 @@ function Get-FieldText([Text.Json.JsonElement]$e, [string]$where, [string]$patte
     $e.GetString()
 }
 
-# Every field. Returns what the file says in short.
+# Text for the console. What could hide or move other text there is shown as its number.
+function Get-Plain([string]$s) { [regex]::Replace($s, '\p{C}', { '\u{0:X4}' -f [int][char]$args[0].Value }) }
+
+# Every field. Returns what the file says.
 function Test-Text([byte[]]$text) {
     $doc = [Text.Json.JsonDocument]::Parse($utf8.GetString($text))
     try {
@@ -155,39 +158,48 @@ function Test-Text([byte[]]$text) {
                 if ($d.size.ValueKind -ne 'Number' -or -not $d.size.TryGetInt32([ref]$bytes) -or $bytes -lt 1 -or $bytes -gt 16MB) { throw "${name}: size of the module is not valid." }
                 $only = "  From patch $first only the module, $bytes bytes, for the EXE $(Get-FieldText $d.exe "${name}: exe" '^[0-9A-F]{64}\z')"
             }
+            $more = @()
             foreach ($part in 'terms', 'notes') {
                 if (-not $v.ContainsKey($part)) { continue }
                 $l = Get-Field $v[$part] "${name}: $part" 'en', 'tr', 'zh'
-                foreach ($k in $l.Keys) { $null = Get-FieldText $l[$k] "${name}: $part $k" $(if ($part -eq 'terms') { '^[0-9A-F]{64}\z' } else { '\A(?=[\s\S]*\S)[\s\S]{1,1000}\z' }) }
+                foreach ($k in $l.Keys) { $more += "  $part, ${k}: $(Get-Plain (Get-FieldText $l[$k] "${name}: $part $k" $(if ($part -eq 'terms') { '^[0-9A-F]{64}\z' } else { '\A(?=[\s\S]*\S)[\s\S]{1,1000}\z' })))" }
             }
             $short += "Viewer ${name}: patch $patchNow, $size bytes", "  SHA-256 of the file:   $sha", "  SHA-256 of the module: $module"
             if ($only) { $short += $only }
+            $short += $more
         }
         $short
     } finally { $doc.Dispose() }
 }
 
-# The signatures: each line has the right form, and for each file with keys one of them is valid.
-function Test-Info([string]$path, [string[]]$keyFiles) {
-    $info = Read-Info $path
-    if (-not $info.Lines.Count) { throw 'The file is not signed.' }
-    if ($info.Lines.Count -gt 4) { throw 'There are more than four signatures.' }
-    if (-not $keyFiles) { throw 'There is no file with public keys.' }
-    $signatures = foreach ($l in $info.Lines) {
+# The lines of the signatures. Each has the right form.
+function Get-Signature([string[]]$lines) {
+    if ($lines.Count -gt 4) { throw 'There are more than four signatures.' }
+    foreach ($l in $lines) {
         if ($l -cnotmatch '^signature ([a-z0-9-]+) ([1-9]\d{0,2}) ([A-Za-z0-9+/]+={0,2})\z') { throw "This line is not a signature: $l" }
         @{ Algorithm = $Matches[1]; Number = [int]$Matches[2]; Value = $Matches[3] }
     }
-    foreach ($f in $keyFiles) {
-        $public = Get-PublicKey $f
-        $good = 0
-        foreach ($s in $signatures) {
-            if ($s.Algorithm -cne $algorithm -or -not $public.ContainsKey($s.Number)) { continue }
-            $raw = [Convert]::FromBase64String($s.Value)
-            if ($raw.Length -ne 64 -or -not (Test-Signature $info.Text $raw $public[$s.Number])) { throw "The signature with key $($s.Number) is wrong." }
-            $good++
-        }
-        if (-not $good) { throw "There is no signature with a key of $f." }
+}
+# How many of the signatures are made with a key of this file. Not one of those may be wrong.
+function Get-GoodCount([byte[]]$text, [object[]]$signatures, [string]$keyFile) {
+    $public = Get-PublicKey $keyFile
+    $good = 0
+    foreach ($s in $signatures) {
+        if ($s.Algorithm -cne $algorithm -or -not $public.ContainsKey($s.Number)) { continue }
+        $raw = [Convert]::FromBase64String($s.Value)
+        if ($raw.Length -ne 64 -or -not (Test-Signature $text $raw $public[$s.Number])) { throw "The signature with key $($s.Number) is wrong." }
+        $good++
     }
+    $good
+}
+
+# For each file with keys one of the signatures is valid.
+function Test-Info([string]$path, [string[]]$keyFiles) {
+    $info = Read-Info $path
+    if (-not $info.Lines.Count) { throw 'The file is not signed.' }
+    if (-not $keyFiles) { throw 'There is no file with public keys.' }
+    $signatures = @(Get-Signature $info.Lines)
+    foreach ($f in $keyFiles) { if (-not (Get-GoodCount $info.Text $signatures $f)) { throw "There is no signature with a key of $f." } }
     Test-Text $info.Text
 }
 
@@ -282,9 +294,15 @@ if ($NewKey) {
     if ($Viewer -notmatch $version4) { throw "'$Viewer' is not a version of the app." }
     $entries = @()
     if (Test-Path -LiteralPath $File) {
-        $old = (Read-Info $File).Text
-        $null = Test-Text $old
-        $entries = @(($utf8.GetString($old) | ConvertFrom-Json -DateKind String).viewers | Where-Object viewer -ne $Viewer)
+        $old = Read-Info $File
+        $null = Test-Text $old.Text
+        $entries = @(($utf8.GetString($old.Text) | ConvertFrom-Json -DateKind String).viewers | Where-Object viewer -ne $Viewer)
+        # The other entries are signed again with the new one. Somebody without a key may have changed them.
+        if ($entries -and $old.Lines.Count) {
+            $signatures = @(Get-Signature $old.Lines); $good = 0
+            foreach ($f in $Keys) { $good += Get-GoodCount $old.Text $signatures $f }
+            if (-not $good) { throw "$File has no signature with a known key. Nothing changed." }
+        } elseif ($entries) { Write-Warning "$File was not signed. Compare these entries before you sign them: $($entries.viewer -join ', ')" }
     }
     if (-not $Remove) {
         if ($Patch -notmatch $version3) { throw "'$Patch' is not a version of the patch." }
