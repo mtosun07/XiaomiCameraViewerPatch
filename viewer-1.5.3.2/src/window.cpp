@@ -3,6 +3,7 @@
 #include "camera_settings.h"
 #include "downloads.h"
 #include "frame.h"
+#include "icons.h"
 #include "settings_window.h"
 #include "text.h"
 #include "titlebar.h"
@@ -19,7 +20,6 @@
 #include <QEvent>
 #include <QLabel>
 #include <QMenu>
-#include <QPainter>
 #include <QPointer>
 #include <QTimer>
 #include <QToolButton>
@@ -66,7 +66,7 @@ protected:
             g_update_bar->sync(m_update_window);
             frame_watch(views->window());
         }
-        else if (e->type() == QEvent::LanguageChange && o == m_button) { m_button->setText(T("SD card recordings")); showTrouble(); }
+        else if (e->type() == QEvent::LanguageChange && o == m_button) { titlebar_button(m_button, T("SD card recordings")); showTrouble(); }
         /* Sent whenever the app shows or hides a widget, also in a cell that is not on the page. */
         if ((e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) && o->objectName() == QLatin1String("record_btn_off_")) g_all->showRecording();
         if (e->type() == QEvent::MouseButtonPress && o->isWidgetType()) {
@@ -123,23 +123,8 @@ public:
 private:
     void mark(bool on)
     {
-        QIcon dot;
-        if (on) {
-            const qreal scale = m_button->devicePixelRatioF();
-            QPixmap p(QSize(8, 8) * scale);
-            p.setDevicePixelRatio(scale);
-            p.fill(Qt::transparent);
-            QPainter d(&p);
-            d.setRenderHint(QPainter::Antialiasing);
-            d.setPen(Qt::NoPen);
-            d.setBrush(QColor(0xff, 0x52, 0x52));
-            d.drawEllipse(QRectF(0, 0, 8, 8));
-            d.end();
-            dot.addPixmap(p);
-        }
-        m_button->setIconSize(QSize(8, 8));
-        m_button->setIcon(dot);
-        m_button->setToolButtonStyle(on ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonTextOnly);
+        m_button->setIconSize(QSize(16, 16));
+        m_button->setIcon(picture_icon(CardPicture, m_button->devicePixelRatioF(), on));
         m_button->setStyleSheet(QString("QToolButton{color:#ffffff;background:transparent;border:1px solid %1;border-radius:4px;padding:0 10px;font-size:12px}QToolButton:hover{background:#00bc9c}").arg(on ? "#ff5252" : "#00bc9c"));
     }
 
@@ -153,7 +138,7 @@ private:
         mark(false);
         m_button->setFixedHeight(26);
         m_button->setFocusPolicy(Qt::NoFocus);
-        m_button->setText(T("SD card recordings"));
+        titlebar_button(m_button, T("SD card recordings"));
         connect(m_button.data(), &QToolButton::clicked, this, [this] { open(); });
         line->insertWidget(line->indexOf(views), m_button);
         titlebar_fit(views);

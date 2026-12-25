@@ -160,6 +160,9 @@ int main(int argc, char **argv)
     bar(720); CHECK(apart() && name->width() > 0 && name->width() < 100 && name->text().endsWith(QChar(0x2026)) && button->width() >= button->sizeHint().width() && recordings->width() >= recordings->sizeHint().width()); u->bar->grab().save(dir + "/bar-720.png");
     bar(640); CHECK(apart() && name->width() == 0); u->bar->grab().save(dir + "/bar-640.png");
     bar(1300); CHECK(name->width() == 100 && name->text() == "Somebody Else");
+    /* the buttons lose their texts only when there is no room for them, and get them back at the same width */
+    { const auto whole = [&] { return button->text().size() > 2 && recordings->text().size() > 2; }; const auto at = [&](int w) { u->bar->resize(w, 40); for (int i = 0; i < 4; i++) QCoreApplication::processEvents(); return whole(); };
+      int down = 1300, up; while (down > 400 && at(down)) down--; up = down; while (up < 1300 && !at(up)) up++; printf("  texts from %d, needs %d\n", up, u->bar->layout()->minimumSize().width()); CHECK(down > 400 && up == down + 1 && whole() && name->width() == 0 && u->bar->layout()->minimumSize().width() == up && apart()); bar(1300); CHECK(whole() && name->width() == 100); }
     /* before the app has its main window ready there is nothing to choose, but the settings of all cameras */
     const QString settings_tr = QString::fromUtf8("Kamera ayarlar\xC4\xB1");
     { const Seen s = choose(button, -1); CHECK(s.entries == QStringList({ play_tr, stop_tr, QString::fromUtf8("T\xC3\xBCm\xC3\xBCn\xC3\xBC kaydet"), QString::fromUtf8("Kayd\xC4\xB1 durdur"), settings_tr }) && s.enabled == QList<bool>({ false, false, false, false, true }) && s.fits && s.separator == 4); }

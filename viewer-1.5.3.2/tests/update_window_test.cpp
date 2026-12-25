@@ -1,5 +1,6 @@
 /* Checks src/update_window.cpp, title bar integration, first-start notice, consent, terms and downloads with a fake network.
  * Usage: update_window_test <empty folder> */
+#include "../src/icons.h"
 #include "../src/library.h"
 #include "../src/open_file.h"
 #include "../src/text.h"
@@ -23,7 +24,9 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QHelpEvent>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTranslator>
 #include <cstdio>
 #include <string>
@@ -225,12 +228,14 @@ struct FakeMain {
         line->addWidget(user);
         allBtn = new QToolButton(bar);
         allBtn->setObjectName("all_cameras_button");
-        allBtn->setText(U("T\xC3\xBCm kameralar \xE2\x96\xBE"));
+        allBtn->setIcon(picture_icon(CameraPicture, 1));
+        titlebar_button(allBtn, U("T\xC3\xBCm kameralar"), QChar(0x25BE));
         allBtn->setFixedHeight(26);
         line->addWidget(allBtn);
         recBtn = new QToolButton(bar);
         recBtn->setObjectName("recordings_button");
-        recBtn->setText(U("SD kart kay\xC4\xB1tlar\xC4\xB1"));
+        recBtn->setIcon(picture_icon(CardPicture, 1));
+        titlebar_button(recBtn, U("SD kart kay\xC4\xB1tlar\xC4\xB1"));
         recBtn->setFixedHeight(26);
         line->addWidget(recBtn);
         views = new QLabel("v", bar);
@@ -409,7 +414,7 @@ static void testTitleBarAndToast()
         CHECK(!bar.toast()->isVisible());                           /* shown only once */
     }
 
-    /* Narrow title bar: user_name_ elides, then hides, then update_button collapses to arrow only, no overlap. */
+    /* Narrow title bar: user_name_ elides, then hides, then all three buttons keep only their pictures, no overlap. */
     for (const char *l : { "tr", "en", "zh" }) {
         setLang(l);
         m.bar->resize(1100, 40); tick();
@@ -418,10 +423,16 @@ static void testTitleBarAndToast()
         m.bar->resize(fullW - 40, 40); tick();
         CHECK(m.apart() && m.user->width() > 0 && m.user->width() < 100 && m.user->text().endsWith(QChar(0x2026)) && bar.button()->text().size() > 1);
         m.bar->resize(fullW - 110, 40); tick();
-        CHECK(m.apart() && m.user->width() == 0 && bar.button()->text() == QString(QChar(0x2193)));
+        CHECK(m.apart() && m.user->width() == 0 && bar.button()->text() == QString(QChar(0x2193)) && m.allBtn->text() == QString(QChar(0x25BE)) && m.recBtn->text().isEmpty() && m.recBtn->toolButtonStyle() == Qt::ToolButtonIconOnly);
+        for (QToolButton *b : { bar.button(), m.allBtn, m.recBtn }) CHECK(b->width() >= b->sizeHint().width() && b->width() < 60);
+        /* a picture alone says what it is, and what it said before */
+        const auto tip = [&](QToolButton *b) { QToolTip::hideText(); QHelpEvent e(QEvent::ToolTip, { 2, 2 }, { 2, 2 }); QCoreApplication::sendEvent(b, &e); return QToolTip::text(); };
+        CHECK(tip(m.recBtn) == U("SD kart kay\xC4\xB1tlar\xC4\xB1")); m.recBtn->setToolTip("<p>Disk dolu</p>"); CHECK(tip(m.recBtn) == U("<p>SD kart kay\xC4\xB1tlar\xC4\xB1</p><p>Disk dolu</p>")); m.recBtn->setToolTip("x < y"); CHECK(tip(m.recBtn) == U("SD kart kay\xC4\xB1tlar\xC4\xB1\nx < y")); m.recBtn->setToolTip(QString());
         { Requests again(m.bar); tick(); CHECK(again.count <= 1); if (again.count > 1) printf("  %d requests\n", again.count); }
         m.bar->resize(1100, 40); tick();
-        CHECK(m.apart() && m.user->width() == 100 && bar.button()->text().size() > 1);
+        CHECK(m.apart() && m.user->width() == 100 && bar.button()->text().size() > 1 && m.allBtn->text().size() > 2 && m.recBtn->text().size() > 2 && m.recBtn->toolButtonStyle() == Qt::ToolButtonTextBesideIcon); m.recBtn->setToolTip("Disk"); CHECK(tip(m.recBtn) == "Disk"); m.recBtn->setToolTip(QString()); QToolTip::hideText();
+        /* exactly at the place where they fit, and one pixel below: the width was added up right */
+        int whole = 1100; while (whole > 300 && bar.button()->text().size() > 1) { m.bar->resize(--whole, 40); QCoreApplication::processEvents(); } CHECK(whole > 300 && m.line->minimumSize().width() < whole); m.bar->resize(whole + 1, 40); tick(); CHECK(bar.button()->text().size() > 1 && m.apart() && m.line->minimumSize().width() == whole + 1); m.bar->resize(1100, 40); tick();
     }
     setLang("tr");
 

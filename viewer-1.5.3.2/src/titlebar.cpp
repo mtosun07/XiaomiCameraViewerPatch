@@ -5,8 +5,12 @@
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QHelpEvent>
 #include <QScreen>
+#include <QTextDocument>
 #include <QToolButton>
+#include <QToolTip>
+#include <QVector>
 #include <windows.h>
 
 /* The app maximizes on the screen that has the top left corner of the window, although most of the window can be on
@@ -46,38 +50,72 @@ void titlebar_resize_live(QWidget *window)
 }
 
 /* The app gives the name of the account a fixed width, so in a narrow window the buttons would be drawn over it.
- * If the update button is there and there is still not enough room after hiding the name, it shrinks to its arrow. */
+ * If there is still not enough room after hiding the name, the buttons shrink to their pictures, all of them together. */
 class NameFit : public QObject {
 public:
-    NameFit(QWidget *area, QLabel *name) : QObject(area), m_area(area), m_name(name), m_width(name ? name->minimumWidth() : 0) { area->installEventFilter(this); fit(); }
+    NameFit(QWidget *area, QLabel *name) : QObject(area), m_area(area), m_name(name), m_width(name ? name->minimumWidth() : 0)
+    {
+        area->installEventFilter(this);
+        if (area->parentWidget()) area->parentWidget()->installEventFilter(this);       /* it can become wider while the area keeps its size */
+        fit();
+    }
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override
     {
-        if (o == m_area && (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) fit();
-        return false;
+        const bool button = o != m_area && m_area && o != m_area->parentWidget();
+        if (!button && (e->type() == QEvent::Resize || (o == m_area && e->type() == QEvent::LayoutRequest))) fit();
+        return button && e->type() == QEvent::ToolTip && showName(static_cast<QToolButton *>(o), static_cast<QHelpEvent *>(e)->globalPos());
     }
 
 private:
     void fit()
     {
         if (!m_area || !m_area->layout()) return;
-        QToolButton *update = m_area->findChild<QToolButton *>("update_button", Qt::FindDirectChildrenOnly);
-        const QString whole = update ? update->property("full_text").toString() : QString();
-        /* As if the button had its whole text: changing that to find it out would ask for the next arrangement, without an end. */
-        const int more = whole.isEmpty() ? 0 : textWidth(update, whole) - textWidth(update, update->text());
-        const int room = m_area->width() - (m_area->layout()->minimumSize().width() - (m_name ? m_name->minimumWidth() : 0) + more);
+        QVector<QToolButton *> buttons;
+        for (QToolButton *b : m_area->findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly)) if (!b->property("full_text").toString().isEmpty()) buttons << b;
+        /* As if they had their whole text: changing that to find it out would ask for the next arrangement, without an end. */
+        int more = 0;
+        for (const QToolButton *b : buttons) more += textWidth(b, b->property("full_text").toString()) - textWidth(b, b->text());
+        const int room = available() - (m_area->layout()->minimumSize().width() - (m_name ? m_name->minimumWidth() : 0) + more);
         const int width = room < 24 ? 0 : qMin(room, m_width);  /* less than that shows no letter */
         if (m_name && width != m_name->minimumWidth()) {
             m_name->setFixedWidth(width);
             const QString full = m_name->toolTip();             /* the app has the whole name there */
             if (!full.isEmpty()) m_name->setText(m_name->fontMetrics().elidedText(full, Qt::ElideRight, width));
         }
-        if (!whole.isEmpty()) update->setText(room < 0 ? update->property("short_text").toString() : whole);
+        for (QToolButton *b : buttons) {
+            const QString text = b->property(room < 0 ? "short_text" : "full_text").toString();
+            if (!b->icon().isNull()) b->setToolButtonStyle(text.isEmpty() ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+            b->setText(text);
+            if (!m_watched.contains(b)) { m_watched << b; b->installEventFilter(this); }
+        }
     }
-    static int textWidth(const QWidget *w, const QString &text) { return w->fontMetrics().size(Qt::TextShowMnemonic, text).width(); }
+    /* What the area can have: also what is empty beside it now, because the title bar only gives it what it asks for. */
+    int available() const
+    {
+        const QWidget *bar = m_area->parentWidget();
+        QLayout *l = bar ? bar->layout() : nullptr;
+        const int at = l ? l->indexOf(m_area) : -1;
+        return at < 0 ? m_area->width() : qMax(m_area->width(), bar->width() - l->minimumSize().width() + l->itemAt(at)->minimumSize().width());
+    }
+    /* As Qt adds it up: a space on each side of the text, and 4 pixels between it and the picture. */
+    static int textWidth(const QToolButton *b, const QString &text)
+    {
+        const QFontMetrics m = b->fontMetrics();
+        return text.isEmpty() ? 0 : m.size(Qt::TextShowMnemonic, text).width() + 2 * m.horizontalAdvance(QLatin1Char(' ')) + (b->icon().isNull() ? 0 : 4);
+    }
+    /* A button without its text says there what it is. */
+    static bool showName(QToolButton *b, const QPoint &at)
+    {
+        const QString name = b->property("name").toString(), tip = b->toolTip();
+        if (name.isEmpty() || b->text() == b->property("full_text").toString()) return false;
+        QToolTip::showText(at, tip.isEmpty() ? name : Qt::mightBeRichText(tip) ? "<p>" + name.toHtmlEscaped() + "</p>" + tip : name + '\n' + tip, b);
+        return true;
+    }
     QPointer<QWidget> m_area;
     QPointer<QLabel> m_name;
+    QVector<QPointer<QToolButton>> m_watched;
     int m_width;
 };
 

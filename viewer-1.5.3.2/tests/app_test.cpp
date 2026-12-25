@@ -360,8 +360,10 @@ int main(int argc, char **argv)
     CHECK(wait([&] { return text(68, 3) == saved_text && bar->text().startsWith("1 / 1"); }));
     CHECK(!error->isVisible() && bar->text().startsWith("1 / 1") && !bar->text().contains(fail1) && text(69, 3) == refused);
     /* the button in the title bar tells what needs the user, but not what the user has in front */
-    const auto marked = [&](const QString &why) { return recordings->toolTip().contains(why.toHtmlEscaped()) && !recordings->icon().isNull(); };
-    const auto unmarked = [&] { return recordings->toolTip().isEmpty() && recordings->icon().isNull(); };
+    /* the picture is always there, with a red dot in its corner or without */
+    const auto dot = [&] { return !recordings->icon().isNull() && recordings->icon().pixmap(16, 16).toImage().pixelColor(13, 3) == QColor(0xff, 0x52, 0x52); };
+    const auto marked = [&](const QString &why) { return recordings->toolTip().contains(why.toHtmlEscaped()) && dot() && recordings->styleSheet().contains("#ff5252"); };
+    const auto unmarked = [&] { return recordings->toolTip().isEmpty() && !dot() && !recordings->icon().isNull() && !recordings->styleSheet().contains("#ff5252"); };
     wait([] { return false; }, 2500); CHECK(w->isActiveWindow() && unmarked());
     /* a folder that cannot be made: said at once, nothing is asked of the camera */
     QSettings set(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings");
@@ -443,7 +445,7 @@ int main(int argc, char **argv)
     /* a failure while the window is closed, until the user has seen it there */
     {
         QApplication::setActiveWindow(w); CHECK(wait([&] { return unmarked(); })); const int plain = recordings->sizeHint().width(); const QString why = name + ", " + d + " 00:50:00 - " + refused, target = QFileInfo(f.fileName()).path() + '/' + d + '_' + text(64, 1).replace(':', '-') + f.fileName().right(19);
-        pick(69); go->click(); w->hide(); CHECK(wait([&] { return marked(why); }) && recordings->sizeHint().width() > plain && recordings->text() == entry_tr); wait([] { return false; }, 50); title.grab().save(dir + "/title-trouble.png");
+        pick(69); go->click(); w->hide(); CHECK(wait([&] { return marked(why); }) && recordings->sizeHint().width() == plain && recordings->text() == entry_tr); wait([] { return false; }, 50); title.grab().save(dir + "/title-trouble.png");
         const auto look = [&] { w->show(); QApplication::setActiveWindow(w); wait([] { return false; }, 700); };       /* for a moment, like a user. Without a screen, a window that was hidden does not become active by itself */
         look(); CHECK(wait([&] { return unmarked(); }) && error->isVisible() && error->text() == why); CHECK(recordings->sizeHint().width() == plain); w->hide(); wait([] { return false; }, 2500); CHECK(unmarked());
         /* with the window in front there is no flash of the mark, however late the window gets to it */

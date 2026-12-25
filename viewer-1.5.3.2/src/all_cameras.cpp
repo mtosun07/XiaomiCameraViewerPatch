@@ -1,6 +1,8 @@
 #include "all_cameras.h"
 #include "owned.h"
+#include "icons.h"
 #include "text.h"
+#include "titlebar.h"
 #include "view.h"
 #include <QApplication>
 #include <QBoxLayout>
@@ -273,6 +275,8 @@ void AllCameras::addButton(QWidget *views)
     m_button->setObjectName("all_cameras_button");
     m_button->setStyleSheet("QToolButton{color:#ffffff;background:transparent;border:1px solid #00bc9c;border-radius:4px;padding:0 10px;font-size:12px}QToolButton:hover{background:#00bc9c}");
     m_button->setFixedHeight(26);
+    m_button->setIconSize(QSize(16, 16));
+    m_button->setIcon(picture_icon(CameraPicture, m_button->devicePixelRatioF()));
     m_button->setFocusPolicy(Qt::NoFocus);
     m_button->installEventFilter(this);
     connect(m_button.data(), &QToolButton::clicked, this, [this] { menu(); }, Qt::QueuedConnection);        /* not inside the event of a button that may be gone when the menu is closed */
@@ -290,7 +294,7 @@ void AllCameras::addButton(QWidget *views)
 bool AllCameras::eventFilter(QObject *o, QEvent *e)
 {
     if (o == m_button && e->type() == QEvent::LanguageChange) {
-        m_button->setText(T("All cameras") + ' ' + QChar(0x25BE));
+        titlebar_button(m_button, T("All cameras"), QChar(0x25BE));
         m_button->setToolTip(T("For the cameras of the selected room"));
         if (m_notice) m_notice->hide();
         showRecording();
