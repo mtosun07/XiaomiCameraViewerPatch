@@ -3,6 +3,7 @@
 #include "../src/text.h"
 #include "../src/update_info.h"
 #include "../src/updates.h"
+#include "low_memory.h"
 #include "sign.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -501,6 +502,10 @@ static void termsLoading()
 /* ---- 10. a new module in the place of the one that is running ---- */
 
 static int replaces; static DWORD replace_error; static int replace_fails; static bool replace_half, replace_damages, write_damages;
+static DWORD holds = ~0u; static HANDLE held = INVALID_HANDLE_VALUE;       /* another program opens the new one at once, and shares this */
+static int unreadable;                                          /* so many times nobody can open a file to compare it */
+static HANDLE WINAPI fakeOpen(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES x, DWORD d, DWORD f, HANDLE t) { if (unreadable && held != INVALID_HANDLE_VALUE) { unreadable--; SetLastError(ERROR_SHARING_VIOLATION); return INVALID_HANDLE_VALUE; } return CreateFileW(p, a, s, x, d, f, t); }
+static void letGo() { if (held != INVALID_HANDLE_VALUE) CloseHandle(held); held = INVALID_HANDLE_VALUE; }
 static BOOL WINAPI fakeReplace(LPCWSTR a, LPCWSTR b, LPCWSTR c, DWORD f, LPVOID x, LPVOID y)
 {
     replaces++;
@@ -508,6 +513,7 @@ static BOOL WINAPI fakeReplace(LPCWSTR a, LPCWSTR b, LPCWSTR c, DWORD f, LPVOID 
     if (replace_fails) { replace_fails--; SetLastError(replace_error); return FALSE; }
     const BOOL ok = ReplaceFileW(a, b, c, f, x, y);
     if (replace_damages) { const HANDLE h = CreateFileW(a, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr); DWORD n; WriteFile(h, "damaged", 7, &n, nullptr); CloseHandle(h); }
+    if (ok && holds != ~0u) held = CreateFileW(a, GENERIC_READ, holds, nullptr, OPEN_EXISTING, 0, nullptr);
     return ok;
 }
 static BOOL WINAPI shortWrite(HANDLE f, LPCVOID d, DWORD n, LPDWORD done, LPOVERLAPPED o) { if (write_damages) { const QByteArray other(int(n), 0); return WriteFile(f, other.constData(), n, done, o); } if (write_error) { WriteFile(f, d, n / 2, done, o); SetLastError(write_error); return FALSE; } return WriteFile(f, d, n - DWORD(write_short), done, o); }
@@ -532,7 +538,7 @@ static void place(const QString &root)
     static const QStringList BOTH = { "libmiss.rec", "libmiss.rec.old" }, ONE("libmiss.rec");
     const QByteArray data = "MZ" + QByteArray(5000, 'n'), later = "MZ" + QByteArray(6000, 'l'); int number = 0;
     const auto dir = [&] { return root + "/app " + QString::number(++number); };
-    install_replace = fakeReplace; install_write = shortWrite; static const std::wstring own = L"Local\\update-test-" + std::to_wstring(GetCurrentProcessId()); install_lock = own.c_str();
+    install_replace = fakeReplace; install_write = shortWrite; install_open = fakeOpen; static const std::wstring own = L"Local\\update-test-" + std::to_wstring(GetCurrentProcessId()); install_lock = own.c_str();
     /* while the old one is loaded; and once more, before and after the next start */
     { Folder f(dir()); CHECK(install_module(f.place, data) == InstallDone && f.now() == data && f.files() == BOTH && content(f.place.module + ".old") == f.old);
       CHECK(install_module(f.place, later) == InstallWaits && f.now() == data && f.files() == BOTH); f.restart(); CHECK(install_module(f.place, later) == InstallDone && f.now() == later && content(f.place.module + ".old") == data && f.files() == BOTH); }
@@ -544,6 +550,19 @@ static void place(const QString &root)
     { Folder f(dir()); replace_half = true; replaces = 0; CHECK(install_module(f.place, data) == InstallFailed && replaces == 1 && f.now() == f.old && f.files() == ONE); replace_half = false; }
     /* another content than the one that was written, before and after it is in place */
     { Folder f(dir()); write_damages = true; replaces = 0; CHECK(install_module(f.place, data) == InstallFailed && !replaces && f.now() == f.old && f.files() == ONE); write_damages = false; replace_damages = true; CHECK(install_module(f.place, data) == InstallFailed && f.now() == f.old && f.files() == ONE); replace_damages = false; }
+    const auto signedFor = [&](const Folder &f) { return "{\"viewer\": \"1.5.3.2\", \"patch\": \"1.5.0\", \"size\": 999, \"sha256\": \"" + SHA + "\", \"module\": \"" + update_sha256(data).toHex().toUpper() + "\", \"direct\": {\"from\": \"1.4.0\", \"size\": " + QByteArray::number(data.size()) + ", \"exe\": \"" + update_sha256(f.exe).toHex().toUpper() + "\"}}"; };
+    /* it is in place, but nobody can look at it: it was right before it got its name. The old one is not said to be there, and the new one is watched */
+    { Folder f(dir()); holds = 0; CHECK(install_module(f.place, data) == InstallDone); CHECK(held != INVALID_HANDLE_VALUE); letGo(); CHECK(f.now() == data && f.files() == BOTH); }
+    { Folder f(dir()); fresh(); Start s; s.setPlace(f.place); const QByteArray e = signedFor(f);      CHECK(s.checkNow(NOW) && answer(Net::None, news(e)) && s.install(s.offers().entries.value(0), NOW) && answer(Net::None, news(e)) && answer(Net::None, data)); CHECK(s.download().state == Updates::Installed && s.installed() == "1.5.0"); letGo();
+      QFile::remove(f.place.module); s.step(NOW); CHECK(f.now() == f.old && s.download().state == Updates::NotInstalled); }
+    /* only for a moment, and then it has another content: seen in time, as long as it can be deleted. If not, the window has to say so, and it is tried again */
+    { Folder f(dir()); replace_damages = true; holds = FILE_SHARE_READ | FILE_SHARE_DELETE; unreadable = 4; CHECK(install_module(f.place, data) == InstallFailed && !unreadable); letGo(); CHECK(f.now() == f.old && f.files() == ONE);
+      holds = FILE_SHARE_READ; unreadable = 4; CHECK(install_module(f.place, data) == InstallDamaged && !unreadable && install_keep(f.place, true) == InstallDamaged && f.files() == BOTH); letGo(); CHECK(install_keep(f.place, true) == InstallFailed && f.now() == f.old && f.files() == ONE); }
+    { Folder f(dir()); fresh(); Start s; s.setPlace(f.place); const QByteArray e = signedFor(f); CHECK(s.checkNow(NOW) && answer(Net::None, news(e)) && s.install(s.offers().entries.value(0), NOW) && answer(Net::None, news(e)) && answer(Net::None, data));
+      CHECK(s.broken() && s.installed().isEmpty() && ini("installed").isEmpty()); s.step(NOW); s.step(NOW); CHECK(s.broken() && f.files() == BOTH); letGo(); s.step(NOW); CHECK(!s.broken() && s.download().state == Updates::NotInstalled && f.now() == f.old && f.files() == ONE); replace_damages = false; }
+    holds = ~0u;
+    /* hardly any memory is left once the module has been read from the network */
+    { Folder f(dir()); const QByteArray large = "MZ" + QByteArray(12 << 20, 'g'); InstallResult r = InstallFailed; try { const LowMemory low(4 << 20); r = install_module(f.place, large); } catch (const std::bad_alloc &) {} CHECK(r == InstallDone && same_file(f.place.module, large) && f.files() == BOTH); }
     /* the drive */
     { Folder f(dir()); for (DWORD e : { DWORD(ERROR_DISK_FULL), DWORD(ERROR_WRITE_FAULT) }) { write_error = e; CHECK(install_module(f.place, data) == (e == ERROR_DISK_FULL ? InstallNoSpace : InstallFailed) && f.now() == f.old && f.files() == ONE); }
       write_error = 0; write_short = 1; CHECK(install_module(f.place, data) == InstallNoSpace && f.files() == ONE); write_short = 0; CHECK(install_module(f.place, QByteArray()) == InstallFailed && f.now() == f.old); }
@@ -575,6 +594,8 @@ static void place(const QString &root)
     /* who can have it */
     { Folder f(dir()); const auto can = [&](const char *patch, const QByteArray &e) { fresh(); Start s(patch); s.setPlace(f.place); return look(s, e) && s.canInstall(first(s)); };
       CHECK(can("1.4.0", entries(f)) && can("1.4.9", entries(f)) && !can("1.3.9", entries(f)) && !can("1.4.0", entries(f, "1.10.0", "1.9.0")) && can("1.9.0", entries(f, "1.10.0", "1.9.0")) && !can("1.9.0", entries(f, "1.11.0", "1.10.0")) && !can("1.4.0", entries(f, "1.5.0", "1.4.0", "1.6.0.0")) && !can("1.4.0", entry("1.5.3.2", "1.5.0")));
+      /* a large EXE and hardly any memory: the window asks for this again and again */
+      { const QByteArray kept = f.exe; f.exe = "MZ" + QByteArray(12 << 20, 'e'); touch(f.place.exe, f.exe); fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f))); const UpdateEntry u = first(s); bool yes = false; try { const LowMemory low(4 << 20); yes = s.canInstall(u); } catch (const std::bad_alloc &) {} CHECK(yes); f.exe = kept; touch(f.place.exe, kept); }
       touch(f.place.exe, "MZ another EXE"); QByteArray e = entries(f); CHECK(!can("1.4.0", e)); QFile::remove(f.place.exe); CHECK(!can("1.4.0", e)); }
     /* what the second reading says */
     { Folder f(dir()); const auto second = [&](Net::Error e, const QByteArray &body) { fresh(); Start s; s.setPlace(f.place); if (!look(s, entries(f)) || !s.install(first(s), NOW)) return Updates::NothingSaved; answer(e, body); if (call) answer(Net::None, data); return s.download().state; };
@@ -595,7 +616,15 @@ static void place(const QString &root)
       CHECK(f.now() == f.old && s.installed().isEmpty() && ini("installed").isEmpty() && s.download().state == Updates::NotInstalled && !s.broken() && s.version() != v && s.available()); }
     { Folder f(dir()); fresh(); { Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW) && answer(Net::None, news(entries(f))) && answer(Net::None, data)); QFile::remove(f.place.module); } CHECK(f.now() == f.old && ini("installed").isEmpty()); }
     { Folder f(dir()); fresh(); Start s; s.setPlace(f.place); CHECK(look(s, entries(f)) && s.install(first(s), NOW) && answer(Net::None, news(entries(f)))); f.restart(); CHECK(answer(Net::None, data)); QFile::remove(f.place.module); QFile::remove(f.place.module + ".old"); s.step(NOW); CHECK(s.broken() && s.installed().isEmpty()); touch(f.place.module, data); s.step(NOW); CHECK(!s.broken()); }
-    install_replace = ReplaceFileW; install_write = WriteFile; fresh();
+    install_replace = ReplaceFileW; install_write = WriteFile; install_open = CreateFileW; fresh();
+}
+
+/* Every account of Windows can put a file where the settings for all accounts would be. Nothing is taken from there. */
+static void ownSettings(const QString &common)
+{
+    touch(common + "/XiaomiCameraViewerPatch/settings.ini", "[update]\ncheck=off\nasked=1\n");
+    CHECK(QSettings(QSettings::IniFormat, QSettings::SystemScope, "XiaomiCameraViewerPatch", "settings").value("update/check") == "off");      /* it is the right place */
+    QDateTime now = NOW; Start s; s.shown(now); CHECK(s.often() == Updates::AtStart && s.noticeNeeded() && !s.run(now, HOUR)); CHECK(settings().allKeys().isEmpty());
 }
 
 int main(int argc, char **argv)
@@ -603,8 +632,9 @@ int main(int argc, char **argv)
     if (argc < 2) return 2;
     setvbuf(stdout, nullptr, _IONBF, 0);
     const QString dir = QDir::fromNativeSeparators(QString::fromLocal8Bit(argv[1]));
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config");
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + "/config"); QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, dir + "/common");
     QCoreApplication app(argc, argv);
+    ownSettings(dir + "/common");
     signature();
     fields();
     direct();

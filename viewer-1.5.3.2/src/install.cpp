@@ -2,6 +2,7 @@
 #include "download.h"
 #include <QDir>
 #include <QFileInfo>
+#include <cstring>
 
 #ifndef INSTALL_WAIT_MS
 #define INSTALL_WAIT_MS 200
@@ -9,22 +10,34 @@
 static const int TRIES = 5;
 
 LPCWSTR install_lock = L"Global\\XiaomiCameraViewerPatch-install";
+HANDLE (WINAPI *install_open)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) = CreateFileW;
 BOOL (WINAPI *install_write)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED) = WriteFile;
 BOOL (WINAPI *install_replace)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID) = ReplaceFileW;
 
 static LPCWSTR wide(const QString &s) { return reinterpret_cast<LPCWSTR>(s.utf16()); }
 
-bool same_file(const QString &path, const QByteArray &data)
+enum Content { Same, Other, Unreadable };
+
+/* In small pieces: there may be hardly any memory left. */
+static Content compare(const QString &path, const QByteArray &data)
 {
-    const HANDLE f = CreateFileW(wide(path), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
+    const HANDLE f = install_open(wide(path), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return Unreadable;
     LARGE_INTEGER size;
-    DWORD n = 0;
-    QByteArray there;
-    const bool ok = GetFileSizeEx(f, &size) && size.QuadPart == data.size() && (there.resize(data.size()), ReadFile(f, there.data(), DWORD(there.size()), &n, nullptr)) && int(n) == data.size() && there == data;
+    Content c = !GetFileSizeEx(f, &size) ? Unreadable : size.QuadPart == data.size() ? Same : Other;
+    char part[16384];
+    for (int at = 0; c == Same && at < data.size(); ) {
+        const DWORD want = DWORD(qMin(data.size() - at, int(sizeof part)));
+        DWORD n = 0;
+        if (!ReadFile(f, part, want, &n, nullptr)) c = Unreadable;
+        else if (n != want || memcmp(part, data.constData() + at, n)) c = Other;
+        at += int(want);
+    }
     CloseHandle(f);
-    return ok;
+    return c;
 }
+
+bool same_file(const QString &path, const QByteArray &data) { return compare(path, data) == Same; }
 
 bool install_place_good(const InstallPlace &place)
 {
@@ -91,17 +104,22 @@ InstallResult install_module(const InstallPlace &place, const QByteArray &data)
         if (i) Sleep(INSTALL_WAIT_MS);
         if (install_replace(wide(module), wide(part), wide(old), REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr) || !there(module)) break;
     }
-    if (same_file(module, data)) return InstallDone;
-    if (there(module) && there(old)) removed(module);           /* it was replaced, but not with what was written */
+    Content c = compare(module, data);
+    for (int i = 1; i < TRIES && c == Unreadable && there(module) && there(old); i++) { Sleep(INSTALL_WAIT_MS); c = compare(module, data); }
+    if (c == Same) return InstallDone;
+    /* It was replaced, but not with what was written, or it cannot be opened now. If it cannot be deleted either, it is what it
+     * was a moment ago under its other name, unless it has another content. */
+    if (there(module) && there(old) && !removed(module)) return c == Other ? InstallDamaged : InstallDone;
     /* Windows can fail after it has renamed the old one. */
-    if (!there(module) && !MoveFileExW(wide(old), wide(module), 0) && same_file(part, data) && MoveFileExW(wide(part), wide(module), 0) && same_file(module, data)) return InstallDone;
+    if (!there(module) && !MoveFileExW(wide(old), wide(module), 0) && same_file(part, data) && MoveFileExW(wide(part), wide(module), 0)) return compare(module, data) == Other ? InstallDamaged : InstallDone;
     removed(part);
     return there(module) ? InstallFailed : InstallBroken;
 }
 
-InstallResult install_keep(const InstallPlace &place)
+InstallResult install_keep(const InstallPlace &place, bool damaged)
 {
-    const QString module = QDir::toNativeSeparators(place.module);
+    const QString module = QDir::toNativeSeparators(place.module), old = module + ".old";
+    if (damaged && there(old) && !removed(module)) return InstallDamaged;
     if (there(module)) return InstallDone;
-    return MoveFileExW(wide(module + ".old"), wide(module), 0) ? InstallFailed : InstallBroken;
+    return MoveFileExW(wide(old), wide(module), 0) ? InstallFailed : InstallBroken;
 }

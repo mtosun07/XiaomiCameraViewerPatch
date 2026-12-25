@@ -421,7 +421,7 @@
     "The version information could not be read again. Nothing was installed.": "无法重新读取版本信息。未安装任何内容。",
     "An earlier version is still in use. Close the app, open it again, and try once more.": "早期版本仍在使用中。请关闭并重新打开应用，然后重试。",
     "The new version could not be put in the folder of the app, and the old one stays. You can only download it and install it yourself.": "无法将新版本放入应用文件夹，旧版本保持不变。您可以仅下载，然后自行安装。",
-    "Do not close the app. Its file libmiss.rec is missing, perhaps because of a virus scanner, and it does not start without that. In this folder, give libmiss.rec.old that name: %1": "请勿关闭应用。其文件 libmiss.rec 已丢失（可能是杀毒软件所致），没有它应用无法启动。请在此文件夹中将 libmiss.rec.old 改为该名称：%1",
+    "Do not close the app. Its file libmiss.rec is missing or damaged, perhaps because of a virus scanner, and it does not start without that. In this folder, delete libmiss.rec if it is there, and give libmiss.rec.old that name: %1": "请勿关闭应用。其文件 libmiss.rec 已丢失或损坏（可能是杀毒软件所致），没有它应用无法启动。请在此文件夹中删除 libmiss.rec（如果存在），并将 libmiss.rec.old 改为该名称：%1",
     "Choose a folder for the update": "选择保存更新的文件夹",
     "Downloaded and verified": "已下载并验证",
     "Open the folder": "打开文件夹",

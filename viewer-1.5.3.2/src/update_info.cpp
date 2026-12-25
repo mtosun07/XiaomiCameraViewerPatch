@@ -1,6 +1,7 @@
 #include "update_info.h"
 #include <windows.h>
 #include <bcrypt.h>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -14,18 +15,42 @@ static const QStringList &languages() { static const QStringList l = { "en", "tr
 
 /* ---- Windows ---- */
 
+class Sha256 {
+public:
+    Sha256() { m_ok = BCryptOpenAlgorithmProvider(&m_algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 && BCryptCreateHash(m_algorithm, &m_hash, nullptr, 0, nullptr, 0, 0) >= 0; }
+    ~Sha256() { if (m_hash) BCryptDestroyHash(m_hash); if (m_algorithm) BCryptCloseAlgorithmProvider(m_algorithm, 0); }
+    Sha256(const Sha256 &) = delete;
+    Sha256 &operator=(const Sha256 &) = delete;
+    void add(const char *data, int size) { m_ok = m_ok && BCryptHashData(m_hash, reinterpret_cast<PUCHAR>(const_cast<char *>(data)), ULONG(size), 0) >= 0; }
+    QByteArray result()
+    {
+        QByteArray out(HASH_SIZE, 0);
+        m_ok = m_ok && BCryptFinishHash(m_hash, reinterpret_cast<PUCHAR>(out.data()), HASH_SIZE, 0) >= 0;
+        return m_ok ? out : QByteArray();
+    }
+
+private:
+    BCRYPT_ALG_HANDLE m_algorithm = nullptr;
+    BCRYPT_HASH_HANDLE m_hash = nullptr;
+    bool m_ok;
+};
+
 QByteArray update_sha256(const QByteArray &data)
 {
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    QByteArray out(HASH_SIZE, 0);
-    const bool ok = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0
-        && BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) >= 0
-        && BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char *>(data.constData())), ULONG(data.size()), 0) >= 0
-        && BCryptFinishHash(hash, reinterpret_cast<PUCHAR>(out.data()), HASH_SIZE, 0) >= 0;
-    if (hash) BCryptDestroyHash(hash);
-    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
-    return ok ? out : QByteArray();
+    Sha256 h;
+    h.add(data.constData(), data.size());
+    return h.result();
+}
+
+QByteArray update_sha256_file(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) return QByteArray();
+    Sha256 h;
+    char part[16384];
+    qint64 n;
+    while ((n = f.read(part, sizeof part)) > 0) h.add(part, int(n));
+    return n < 0 ? QByteArray() : h.result();
 }
 
 static bool verify(const QByteArray &hash, const QByteArray &signature, const QByteArray &point)

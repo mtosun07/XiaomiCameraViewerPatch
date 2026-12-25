@@ -421,7 +421,7 @@
     "The version information could not be read again. Nothing was installed.": "Sürüm bilgisi yeniden okunamadı. Hiçbir şey kurulmadı.",
     "An earlier version is still in use. Close the app, open it again, and try once more.": "Önceki sürüm hâlâ kullanılıyor. Uygulamayı kapatıp açın ve yeniden deneyin.",
     "The new version could not be put in the folder of the app, and the old one stays. You can only download it and install it yourself.": "Yeni sürüm uygulamanın klasörüne konulamadı, eskisi duruyor. Yalnızca indirip kurulumu kendiniz yapabilirsiniz.",
-    "Do not close the app. Its file libmiss.rec is missing, perhaps because of a virus scanner, and it does not start without that. In this folder, give libmiss.rec.old that name: %1": "Uygulamayı kapatmayın. libmiss.rec dosyası, belki bir virüs programı yüzünden, yerinde yok ve uygulama onsuz açılmaz. Şu klasördeki libmiss.rec.old dosyasına bu adı verin: %1",
+    "Do not close the app. Its file libmiss.rec is missing or damaged, perhaps because of a virus scanner, and it does not start without that. In this folder, delete libmiss.rec if it is there, and give libmiss.rec.old that name: %1": "Uygulamayı kapatmayın. libmiss.rec dosyası, belki bir virüs programı yüzünden, eksik veya bozuk ve uygulama onsuz açılmaz. Şu klasörde libmiss.rec varsa silin ve libmiss.rec.old dosyasına bu adı verin: %1",
     "Choose a folder for the update": "Güncelleme için bir klasör seçin",
     "Downloaded and verified": "İndirildi ve doğrulandı",
     "Open the folder": "Klasörü aç",

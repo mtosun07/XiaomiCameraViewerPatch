@@ -63,7 +63,7 @@ public:
     bool canInstall(const UpdateEntry &entry) const;            /* only the module is another one, and this patch and this EXE are those that it is for */
     bool install(const UpdateEntry &entry, const QDateTime &now);       /* false: there is a download already, or it is not possible */
     const QString &installed() const { return m_installed; }    /* the patch that waits for the next start, or empty */
-    bool broken() const { return m_broken; }                    /* the new module was taken away, and the old one could not be put back. Without it the app does not start */
+    bool broken() const { return m_broken; }                    /* the new module was taken away or changed, and the old one could not be put back. Without it the app does not start */
     QString installedBefore() const;                            /* the patch of this start, if it was installed in the one before and the user does not know yet that it runs */
     void installedTold();
     const InstallPlace &place() const { return m_place; }
@@ -116,7 +116,7 @@ private:
     QString m_folder, m_installed;
     InstallPlace m_place;
     mutable QByteArray m_exe;                                   /* SHA-256 of the EXE, once it is needed */
-    bool m_confirmed = false, m_broken = false;
+    bool m_confirmed = false, m_broken = false, m_damaged = false;
     QDateTime m_asked;                                          /* when the user wanted the download */
     QMap<QByteArray, QString> m_termsCache;                     /* by SHA-256 */
     QSet<QByteArray> m_termsFailed;

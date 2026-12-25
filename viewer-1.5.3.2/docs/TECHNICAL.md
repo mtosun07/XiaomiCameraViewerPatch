@@ -420,7 +420,8 @@ The button is there if the entry is for this version of the app, the running pat
 4. `libmiss.rec.new` is written, and read again to compare it.
 5. `ReplaceFileW` gives the running module the name `libmiss.rec.old` and the new one its place. It is tried five times in a second if another program has one of the files open. If it stops half way, the old module gets its name back.
 
-A mutex allows one installation at a time. Until the app ends, the module looks every two seconds whether its file is still there, and puts the old one back if a virus scanner has taken the new one away. The app does not start without a `libmiss.rec`, so this and a new version that does not run cannot be repaired from inside. For that, the window tells what to do with `libmiss.rec.old` before the app is closed, and this file stays until the next update. `installed` in `settings.ini` is only for the message at the next start.
+6. The new file is read once more, also up to five times. If it has another content, it is deleted and the old one gets its name back. If it can neither be opened nor deleted, it counts as installed, because it was compared under its other name just before.
+A mutex allows one installation at a time. Until the app ends, the module looks every two seconds whether its file is still there, and puts the old one back if a virus scanner has taken the new one away. It does the same for a file with another content that could not be deleted at once. The app does not start without a `libmiss.rec`, so this and a new version that does not run cannot be repaired from inside. For that, the window tells what to do with `libmiss.rec.old` before the app is closed, and this file stays until the next update. `installed` in `settings.ini` is only for the message at the next start.
 
 #### A new version
 
@@ -449,6 +450,8 @@ A version is withdrawn with a new `updates.txt` that names the one before it.
 Groups of `settings.ini` for the camera settings and the updates:
 
 | Group | Content |
+Nothing is read from `C:\ProgramData`, where Qt also looks for settings by default and every account of Windows can write.
+
 |---|---|
 | `camera`, by camera ID | `known` and `read`: the last known value and its time. `wanted` and `tries`: a change that waits. `before`: the value before a trial or a comparison. A tested setting is stored with its name and a word. All others are stored with the number of the property and the value of the camera (`2.11=0`), so that a later correction does not change what the entry means |
 | `correction`, by model | The corrections, a line for each property |

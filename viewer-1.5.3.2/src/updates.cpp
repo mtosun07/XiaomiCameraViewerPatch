@@ -255,10 +255,7 @@ bool Updates::canInstall(const UpdateEntry &entry) const
 {
     const UpdateEntry::Direct &d = entry.direct;
     if (!m_source.valid || !m_installed.isEmpty() || d.from.isEmpty() || entry.viewer != m_viewer || compare_versions(m_patch, d.from) < 0 || compare_versions(entry.patch, m_patch) <= 0 || !install_place_good(m_place)) return false;
-    if (m_exe.isEmpty()) {
-        QFile f(m_place.exe);
-        if (f.open(QIODevice::ReadOnly)) m_exe = update_sha256(f.readAll());
-    }
+    if (m_exe.isEmpty()) m_exe = update_sha256_file(m_place.exe);
     return m_exe == d.exe;
 }
 
@@ -290,7 +287,8 @@ void Updates::put(const QByteArray &data)
     InstallResult r = InstallFailed;
     try { r = install_module(m_place, data); }
     catch (const std::bad_alloc &) {}
-    m_broken = r == InstallBroken;
+    m_damaged = r == InstallDamaged;
+    m_broken = r == InstallBroken || m_damaged;
     if (r == InstallDone) {
         m_installed = m_download.entry.patch;
         setValue("installed", m_installed);
@@ -302,9 +300,10 @@ void Updates::put(const QByteArray &data)
 void Updates::keep()
 {
     if (m_installed.isEmpty() && !m_broken) return;
-    const InstallResult r = install_keep(m_place);
+    const InstallResult r = install_keep(m_place, m_damaged);
     if (r == InstallDone && !m_broken) return;
-    if (r == InstallBroken && m_broken) return;
+    m_damaged = r == InstallDamaged;
+    if ((r == InstallBroken || m_damaged) && m_broken) return;
     m_broken = r == InstallBroken;
     m_installed.clear();
     setValue("installed", QString());

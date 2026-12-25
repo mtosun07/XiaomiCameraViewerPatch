@@ -97,7 +97,7 @@ static bool sameOffer(const UpdateEntry &a, const UpdateEntry &b) { return sameE
 
 QString update_broken_text(const Updates *updates)
 {
-    return T("Do not close the app. Its file libmiss.rec is missing, perhaps because of a virus scanner, and it does not start without that. In this folder, give libmiss.rec.old that name: %1").arg(QDir::toNativeSeparators(QFileInfo(updates->place().module).path()));
+    return T("Do not close the app. Its file libmiss.rec is missing or damaged, perhaps because of a virus scanner, and it does not start without that. In this folder, delete libmiss.rec if it is there, and give libmiss.rec.old that name: %1").arg(QDir::toNativeSeparators(QFileInfo(updates->place().module).path()));
 }
 
 static bool inFront(const QWidget *w) { return w && w->isVisible() && !w->isMinimized() && w->isActiveWindow(); }

@@ -21,7 +21,11 @@ static const int FOLDER_SECONDS = 60;                           /* between two l
 
 QSettings &settings()
 {
-    static QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings");   /* in %APPDATA% */
+    static QSettings &s = []() -> QSettings & {
+        static QSettings own(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings");     /* in %APPDATA% */
+        own.setFallbacksEnabled(false);                         /* not from the folder for all accounts, where each of them can write */
+        return own;
+    }();
     return s;
 }
 

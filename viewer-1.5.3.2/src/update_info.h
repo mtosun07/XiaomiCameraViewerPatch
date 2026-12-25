@@ -77,4 +77,5 @@ struct UpdateOffers {
 UpdateOffers update_offers(const UpdateInfo &info, const QString &viewer, const QString &patch);
 
 QByteArray update_sha256(const QByteArray &data);               /* 32 bytes, or nothing if Windows cannot do it */
+QByteArray update_sha256_file(const QString &path);             /* the same for a file, also if there is no room for all of it in memory */
 #endif
