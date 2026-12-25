@@ -56,13 +56,21 @@ bool open_file(const QString &path)
 
 /* The Explorer takes everything behind the comma as the path. It needs the quotation marks, because a path can have
  * commas too. With a path that is too long for it, it would show another folder. */
-bool show_in_folder(const QString &path)
+static bool selectFile(const QString &path)
 {
     const QString native = QDir::toNativeSeparators(path);
     wchar_t windows[MAX_PATH];
     const UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
-    if (!n || n >= MAX_PATH || native.size() >= MAX_PATH || !isVideo(path)) return false;
+    if (!n || n >= MAX_PATH || native.size() >= MAX_PATH) return false;
     return openFromDesktop(QString::fromWCharArray(windows) + "\\explorer.exe", "/select,\"" + native + '"');
+}
+
+bool show_in_folder(const QString &path) { return isVideo(path) && selectFile(path); }
+
+bool show_package(const QString &path)
+{
+    const QFileInfo f(path);
+    return f.isFile() && f.fileName().startsWith("XiaomiCameraViewerPatch-") && path.endsWith(".zip") && selectFile(path);
 }
 
 bool recycle_files(const QStringList &files, QWidget *window)

@@ -180,7 +180,12 @@ static void inExplorer(const QString &dir)
     const QString base = QDir::toNativeSeparators(dir + "/shell/"); const int rest = MAX_PATH - 1 - base.size() - 5; CHECK(rest > 20); if (rest <= 20) return;
     const QString folder = dir + "/shell/" + QString(rest / 2, 'd') + '/', fits = folder + QString(rest - rest / 2, 'n') + ".mp4", longer = folder + QString(rest - rest / 2 + 1, 'n') + ".mp4"; CHECK(fits.size() == MAX_PATH - 1);
     touch(fits); touch(longer); CHECK(QFileInfo(longer).isFile() && show_in_folder(fits) && started()[1].size() == 9 + MAX_PATH && !show_in_folder(longer) && started() == nothing);
-    shell_away = 1; CHECK(!show_in_folder(video) && !open_file(video) && started() == nothing); shell_away = 0;
+    /* the package of a new version, and nothing else that way */
+    const QString package = dir + "/shell/XiaomiCameraViewerPatch-1.4.0-viewer-1.5.3.2/XiaomiCameraViewerPatch-1.4.0-viewer-1.5.3.2.zip"; touch(package);
+    CHECK(show_package(package) && started() == QStringList({ explorer, "/select,\"" + QDir::toNativeSeparators(package) + '"' }));
+    for (const char *other : { "/shell/other.zip", "/shell/XiaomiCameraViewerPatch-1.4.0.exe", "/shell/XiaomiCameraViewerPatch-x.zip.lnk" }) { touch(dir + other); CHECK(!show_package(dir + other)); }
+    CHECK(!show_package(video) && !show_package(QFileInfo(package).path()) && !show_package(dir + "/shell/XiaomiCameraViewerPatch-none.zip") && !show_in_folder(package) && !open_file(package) && started() == nothing);
+    shell_away = 1; CHECK(!show_package(package) && started() == nothing); CHECK(!show_in_folder(video) && !open_file(video) && started() == nothing); shell_away = 0;
 }
 
 static QWidget *window() { for (QWidget *w : QApplication::topLevelWidgets()) if (w->objectName() == "sd_downloads") return w; return nullptr; }
