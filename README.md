@@ -231,8 +231,8 @@ The scripts check the SHA-256 hash of the app and stop if it is any other versio
 
 Skip this if Xiaomi Camera Viewer 1.5.3.2 is installed already. You do not need to install it again, only the patch.
 
-1. Download the app from [Xiaomi's page for it](https://www.mi.com/in/product/xiaomi-camera-viewer-app). In December 2026 that was `XiaomiCameraViewerInstaller_1.5.3.2_build20220614_sign.zip`. If the page offers a later version, the patch does not fit it.
-2. Extract the ZIP, open PowerShell in that folder and check the installer:
+1. Look for **Xiaomi Camera Viewer** on Xiaomi's official website, [www.mi.com](https://www.mi.com), and download version 1.5.3.2 there. Its page may move, and not every regional site has it. The patch does not fit another version.
+2. If it is a ZIP, extract it. Open PowerShell in the folder with the installer and check it:
 
    ```powershell
    Get-FileHash .\XiaomiCameraViewerInstaller.exe
