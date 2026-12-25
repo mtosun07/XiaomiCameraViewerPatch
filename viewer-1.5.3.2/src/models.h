@@ -44,6 +44,11 @@ struct Setting {
     bool obscure() const { return lock != Free && lock != Useless && lock != Unlisted; }     /* a value is shown as the camera calls it: its meaning may be wrong */
     bool plain() const { return standing == Tested && !corrected && lock == Free; }          /* as in the first file */
     bool compareFirst() const { return standing == Untested && (doubt || name == "card_recording" || origin == "card_recording"); }     /* a wrong number would stop the recording, and nobody would notice */
+    bool recorded() const { return corrected || standing == Compared || (lock != Free && lock != Doubtful); }       /* there is a line of the user about it, which can be taken back */
+    bool same(const Setting &s) const                           /* the user sees no difference */
+    {
+        return name == s.name && choices == s.choices && inverted == s.inverted && standing == s.standing && lock == s.lock && corrected == s.corrected;
+    }
     QString id() const { return QString("%1.%2").arg(siid).arg(piid); }
 
     QVariant checked(const QVariant &value) const;              /* invalid if the setting cannot have it */

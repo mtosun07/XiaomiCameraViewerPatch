@@ -263,18 +263,13 @@ bool CameraSettings::uncorrect(const QString &model, const QString &property)
     return true;
 }
 
-static bool alike(const Setting &x, const Setting &y)
-{
-    return x.name == y.name && x.choices == y.choices && x.inverted == y.inverted && x.standing == y.standing && x.lock == y.lock;
-}
-
 void CameraSettings::redefine(const QString &model, const Model &before)
 {
     m_revisions[model]++;
     m_version++;
     const Model &now = *m_models.model(model);
     QStringList names;                                          /* before and now: a name can go to another property */
-    for (const Setting &s : now.settings) { const Setting &was = *before.property(s.id()); if (!alike(s, was)) names << s.name << was.name << s.id(); }
+    for (const Setting &s : now.settings) { const Setting &was = *before.property(s.id()); if (!s.same(was)) names << s.name << was.name << s.id(); }
     for (const QByteArray &did : m_items.keys()) {
         Item &i = m_items[did];
         if (!i.loaded || i.model != model) continue;            /* the others are checked against the new definition when they are read */
@@ -286,7 +281,7 @@ void CameraSettings::redefine(const QString &model, const Model &before)
             settings().remove(key(did, "known", name));
             settings().remove(key(did, "read", name));
         }
-        if (i.run.number && !i.run.back && i.run.step != Run::Look && !alike(*now.property(i.run.property), *before.property(i.run.property))) {
+        if (i.run.number && !i.run.back && i.run.step != Run::Look && !now.property(i.run.property)->same(*before.property(i.run.property))) {
             m_dropped << Dropped{ did, now.property(i.run.property)->name };        /* it was chosen with the old meaning */
             const QString property = i.run.property;
             end(did, i, Trial::Failed, NoProblem, 0);
@@ -690,6 +685,7 @@ void CameraSettings::end(const QByteArray &did, Item &i, Trial::State state, Pro
 {
     const QString property = i.run.property;
     const QJsonValue had = i.run.start.value(property, QJsonValue::Undefined);
+    const bool written = i.run.step == Run::Look;
     Attempt &a = i.attempts[property];
     if (state == Trial::Failed && !i.run.now.isUndefined() && i.run.now == a.before) a.until = QDateTime();     /* there is nothing to go back from */
     i.run = Run();
@@ -698,7 +694,7 @@ void CameraSettings::end(const QByteArray &did, Item &i, Trial::State state, Pro
     a.problem = problem;
     a.code = code;
     if (state == Trial::Unfinished) { a.until = QDateTime(); if (!m_unfinished.contains(did)) m_unfinished << did; }
-    else if (!a.back) a.watched = clock().addSecs(UNDO_SECONDS);
+    else if (!a.back && written) a.watched = clock().addSecs(UNDO_SECONDS);
     if (a.sent || a.back || (!a.before.isUndefined() && had != a.before)) return;
     /* Nothing was sent, and the camera has the old value. Only the reason is left to be shown. */
     a.before = QJsonValue(QJsonValue::Undefined);

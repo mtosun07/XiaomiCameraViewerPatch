@@ -1,5 +1,6 @@
 #include "settings_window.h"
 #include "connect.h"
+#include "owned.h"
 #include "style.h"
 #include "text.h"
 #include <QCheckBox>
@@ -15,6 +16,7 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShowEvent>
@@ -22,6 +24,7 @@
 #include <QTimeEdit>
 #include <QTimer>
 #include <algorithm>
+#include <functional>
 
 typedef CameraSettings CS;
 
@@ -33,7 +36,7 @@ static const char STYLE[] =
     "QLabel#title{font-weight:bold}"
     "QLabel#group{color:#008770;font-weight:bold;border:0;border-bottom:1px solid #cccccc;padding:10px 0 4px 0}"
     "QLabel#fixed,QLabel#note[kind=\"quiet\"]{color:#7f7f7f}"
-    "QLabel#note[kind=\"bad\"]{color:#c62828}"
+    "QLabel#note[kind=\"bad\"],QLabel#trial[kind=\"bad\"]{color:#c62828}"
     "QLabel#applied{color:#008770}";
 static const int CARD_WIDTH = 196, CONTROL_WIDTH = 190;
 static const int LOCK_SECONDS = 30;                             /* the longest time that a control is locked for a change on its way */
@@ -45,7 +48,7 @@ static const int LINES = 5;                                     /* of changes th
 
 /* ---- the texts ---- */
 
-enum Group { Image, Recording, Itself, Groups };
+enum Group { Image, Recording, Itself, Useless, Groups };        /* the last one: what the user says that it does nothing */
 struct Name { const char *setting; Group group; QString (*text)(); };
 
 /* In the order of the window. The space on the card is one line for three settings. */
@@ -54,9 +57,11 @@ static const Name NAMES[] = {
     { "time_stamp", Image, [] { return T("Time stamp"); } },
     { "flip", Image, [] { return T("Flip image"); } },
     { "hdr", Image, [] { return T("HDR"); } },
+    { "wdr", Image, [] { return T("WDR"); } },
     { "low_light_colour", Image, [] { return T("Colour in low light"); } },
     { "card_recording", Recording, [] { return T("Recording to the SD card"); } },
     { "tracking", Recording, [] { return T("Motion tracking"); } },
+    { "human_tracking", Recording, [] { return T("Person tracking"); } },
     { "motion_detection", Recording, [] { return T("Motion detection"); } },
     { "motion_interval", Recording, [] { return T("Time between two alarms (minutes)"); } },
     { "motion_sensitivity", Recording, [] { return T("Sensitivity"); } },
@@ -74,15 +79,18 @@ static QString nameOf(const QString &setting)
     for (const Name &n : NAMES) if (setting == QLatin1String(n.setting)) return n.text();
     return setting;
 }
+static QString nameOf(const Setting &s) { return nameOf(s.lock == Setting::Useless || s.lock == Setting::Unlisted ? s.origin : s.name); }
 
 static QString word(const QString &w)
 {
     static const struct { const char *word; QString (*text)(); } words[] = {
         { "auto", [] { return T("Automatic"); } }, { "on", [] { return T("On"); } }, { "off", [] { return T("Off"); } },
+        { "auto_colour", [] { return T("Automatic, in colour"); } }, { "on_colour", [] { return T("On, in colour"); } }, { "smart_colour", [] { return T("Automatic, smart colour"); } }, { "black_white", [] { return T("Black and white"); } }, { "full_colour", [] { return T("In colour"); } },
         { "never", [] { return T("Never"); } }, { "motion", [] { return T("Only when something moves"); } }, { "always", [] { return T("Always"); } },
         { "low", [] { return T("Low"); } }, { "medium", [] { return T("Medium"); } }, { "high", [] { return T("High"); } },
         { "normal", [] { return T("In order"); } }, { "missing", [] { return T("No card"); } }, { "full", [] { return T("Full"); } }, { "broken", [] { return T("Damaged"); } },
         { "formatting", [] { return T("Being formatted"); } }, { "ejected", [] { return T("Ejected"); } }, { "repairing", [] { return T("Being repaired"); } }, { "ejecting", [] { return T("Being ejected"); } },
+        { "uninitialized", [] { return T("Not formatted"); } }, { "too_small", [] { return T("Too small"); } }, { "file_error", [] { return T("File error"); } }, { "incompatible", [] { return T("Not compatible"); } },
     };
     for (const auto &x : words) if (w == QLatin1String(x.word)) return x.text();
     return w;
@@ -97,11 +105,23 @@ static QString valueText(const QString &setting, const QVariant &v)
     return v.type() == QVariant::String ? word(v.toString()) : v.toString();
 }
 
+/* What the camera has sent. The number stands beside a word, because the word can be wrong. */
+static QString rawText(const Setting &s, const QJsonValue &raw)
+{
+    if (raw.isUndefined()) return T("unknown");
+    const QVariant v = s.obscure() ? QVariant() : s.fromCamera(raw);
+    if (!v.isValid()) return T("Value %1, its meaning is not known").arg(Setting::rawText(raw));
+    return valueText(s.name, v) + (s.type == Setting::Choice && s.name != "flip" ? " (" + Setting::rawText(raw) + ")" : QString());
+}
+
 /* The names of these numbers are those of the MIoT cloud. Its own text is never shown. */
 static QString problemText(CS::Problem p, int code)
 {
     if (p == CS::NoAnswer) return T("there was no answer");
     if (p == CS::NotTaken) return T("the camera has kept another value");
+    if (p == CS::NotRead) return T("the value that the camera has could not be read");
+    if (p == CS::NotStored) return T("the old value could not be saved on this computer");
+    if (p == CS::Unreachable) return T("the camera has gone offline");
     switch (code) {
     case -704030023: case -4002: return T("the camera does not allow this change (%1)").arg(code);
     case -704220043: case -4005: return T("the camera does not accept this value (%1)").arg(code);
@@ -126,6 +146,8 @@ static QString gigabytes(const QVariant &v)
 
 static QVector<CS::Applied> g_applied;                          /* until the window has shown them and is closed */
 static int g_told;                                              /* so many of them were told outside of the window */
+static QVector<std::function<QString()>> g_notes;               /* the same for what else has happened, in the language of the moment */
+static int g_notesTold;
 
 static bool inFront(const QWidget *w) { return w && w->isVisible() && !w->isMinimized() && w->isActiveWindow(); }
 
@@ -135,12 +157,41 @@ static QString cameraName(Library *library, const QByteArray &did)
     return QString::fromUtf8(did);
 }
 
+static QString corrected() { return " (" + T("with your own correction") + ")"; }
+static QString corrected(const CameraSettings *settings, const QByteArray &did, const QString &setting)
+{
+    const Model *m = settings->model(did);
+    const Setting *s = m ? m->find(setting) : nullptr;
+    return s && s->corrected ? corrected() : QString();
+}
+
+/* What has happened since the last look. */
+static void collect(Library *library, CameraSettings *settings)
+{
+    g_applied += settings->takeApplied();
+    for (const QByteArray &did : settings->takeUnfinished()) g_notes << [=] { return T("%1: a trial was not finished. The old value was not set again.").arg(cameraName(library, did)); };
+    for (const Corrections::News &n : settings->takeCorrected()) g_notes << [=] { return nameOf(n.name) + " (" + n.model + "): " + T("Your correction is part of the definition now."); };
+    for (const CS::Dropped &d : settings->takeDropped()) {
+        const Model *m = settings->model(d.did);
+        const Setting *s = m ? m->find(d.name) : nullptr;
+        const QString name = s && s->name == s->id() ? s->origin : d.name;
+        g_notes << [=] { return T("%1: the change was cancelled, because the setting has another meaning now.").arg(cameraName(library, d.did) + " - " + nameOf(name)); };
+    }
+}
+
+static QStringList notes(int from)
+{
+    QStringList l;
+    for (const std::function<QString()> &n : g_notes.mid(from)) l << n();
+    return l;
+}
+
 /* The last ones first. */
-static QString appliedText(Library *library, int from)
+static QString appliedText(Library *library, const CameraSettings *settings, int from)
 {
     QStringList l;
     for (int i = g_applied.size() - 1; i >= from && l.size() < LINES; i--)
-        l << T("Applied: %1").arg(cameraName(library, g_applied[i].did) + " - " + nameOf(g_applied[i].name) + ": " + valueText(g_applied[i].name, g_applied[i].value));
+        l << T("Applied: %1").arg(cameraName(library, g_applied[i].did) + " - " + nameOf(g_applied[i].name) + ": " + valueText(g_applied[i].name, g_applied[i].value) + corrected(settings, g_applied[i].did, g_applied[i].name));
     const int more = g_applied.size() - from - l.size();
     if (more > 0) l << T("and %1 more").arg(more);
     return l.join('\n');
@@ -148,12 +199,15 @@ static QString appliedText(Library *library, int from)
 
 QString settings_news(Library *library, CameraSettings *settings, const QWidget *window)
 {
-    g_applied += settings->takeApplied();
+    collect(library, settings);
     if (inFront(window)) settings_told();
-    return appliedText(library, g_told);
+    QStringList l = notes(g_notesTold);
+    const QString applied = appliedText(library, settings, g_told);
+    if (!applied.isEmpty()) l << applied;
+    return l.join('\n');
 }
 
-void settings_told() { g_told = g_applied.size(); }
+void settings_told() { g_told = g_applied.size(); g_notesTold = g_notes.size(); }
 
 /* ---- the window ---- */
 
@@ -178,7 +232,16 @@ public:
         g->addWidget(m_title = label("title"), 0, 1);
         g->addWidget(m_read = new QPushButton, 0, 2, 2, 1, Qt::AlignTop);
         g->addWidget(m_when = label("hint"), 1, 1);
-        g->addWidget(m_area = new QScrollArea, 2, 1, 1, 2);
+        QVBoxLayout *right = new QVBoxLayout;
+        QHBoxLayout *notice = new QHBoxLayout, *own = new QHBoxLayout;
+        notice->addWidget(m_notice = label("notice"), 1);
+        notice->addWidget(m_understand = new QPushButton, 0, Qt::AlignTop);
+        own->addWidget(m_corrections = label("corrections"), 1);
+        own->addWidget(m_undo = new QPushButton);
+        right->addLayout(notice);
+        right->addLayout(own);
+        right->addWidget(m_area = new QScrollArea, 1);
+        g->addLayout(right, 2, 1, 1, 2);
         m_area->setWidgetResizable(true);
         m_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_area->setFrameShape(QFrame::NoFrame);
@@ -187,19 +250,29 @@ public:
         line->addWidget(m_cancel = new QPushButton);
         g->addLayout(line, 3, 0, 1, 3);
         g->addWidget(m_applied = label("applied"), 4, 0, 1, 3);
-        g->addWidget(m_passed = label("passed"), 5, 0, 1, 3);
-        g->addWidget(m_error = label("error"), 6, 0, 1, 3);
-        g->addWidget(m_hint = label("hint"), 7, 0, 1, 3);
+        g->addWidget(m_notes = label("notes"), 5, 0, 1, 3);
+        g->addWidget(m_passed = label("passed"), 6, 0, 1, 3);
+        g->addWidget(m_error = label("error"), 7, 0, 1, 3);
+        g->addWidget(m_hint = label("hint"), 8, 0, 1, 3);
         g->setColumnStretch(1, 1);
         g->setRowStretch(2, 1);
         m_read->setObjectName("read");
         m_cancel->setObjectName("cancel_waiting");
-        for (QPushButton *b : { m_read, m_cancel }) b->setAutoDefault(false);
+        m_understand->setObjectName("understand");
+        m_undo->setObjectName("undo_all");
+        for (QPushButton *b : { m_read, m_cancel, m_understand, m_undo }) b->setAutoDefault(false);
 
         connect(m_cameras, &QListWidget::currentRowChanged, this, [this](int) { if (!m_building) choose(); });
         connect(m_read, &QPushButton::clicked, this, [this] { ask(); refresh(); });
         connect(m_cancel, &QPushButton::clicked, this, [this] {
             if (const Model *m = m_settings->model(m_did)) for (const Setting &s : m->settings) if (m_settings->change(m_did, s.name).state == CS::Waiting) m_settings->cancel(m_did, s.name);
+            refresh();
+        });
+        connect(m_understand, &QPushButton::clicked, this, [this] { if (const QWidget *c = cell_find(m_did)) m_settings->understand(cell_model(c)); refresh(); });
+        connect(m_undo, &QPushButton::clicked, this, [this] {
+            const QString model = modelName();
+            if (!sure(T("Take back all of your corrections for this model? Nothing is changed in the cameras."), T("Undo all"))) return;
+            m_settings->uncorrect(model);
             refresh();
         });
         QTimer *t = new QTimer(this);
@@ -225,7 +298,7 @@ protected:
     }
     void hideEvent(QHideEvent *e) override
     {
-        if (!e->spontaneous()) { commit(); g_applied.remove(0, g_told); g_told = 0; }
+        if (!e->spontaneous()) { commit(); g_applied.remove(0, g_told); g_told = 0; g_notes = g_notes.mid(g_notesTold); g_notesTold = 0; }
         QDialog::hideEvent(e);
     }
     /* The wheel moves the page. It never changes a setting by accident. */
@@ -242,6 +315,9 @@ private:
         QLabel *name = nullptr, *fixed = nullptr, *note = nullptr;
         QWidget *control = nullptr;
         QPushButton *again = nullptr, *cancel = nullptr;
+        QLabel *trial = nullptr;
+        QPushButton *back = nullptr, *keep = nullptr;           /* of a trial */
+        QPushButton *original = nullptr, *mine = nullptr;       /* of a correction that cannot be used as it is */
         QTimer *timer = nullptr;                                /* a number or a time that is not passed on yet */
         QVariant shown;
         QDateTime sent;                                         /* since then a change is on its way; else invalid */
@@ -261,6 +337,8 @@ private:
     {
         setWindowTitle(T("Camera settings"));
         m_cancel->setText(T("Cancel the waiting changes"));
+        m_understand->setText(T("I understand"));
+        m_undo->setText(T("Undo all"));
         m_hint->setText(T("Changes are sent at once. Click a setting with the right mouse button to apply it to all cameras."));
         m_passed->clear();
     }
@@ -273,6 +351,20 @@ private:
         const QWidget *cell = cell_find(did);
         const int state = cell ? cell_state(cell) : 0;
         return r == CS::Offline ? T("Offline") : r != CS::Online ? T("State not known yet") : state == CellSleeping ? T("Asleep") : state == CellPlaying ? T("Online, live video is open") : T("Online");
+    }
+
+    QString modelName() const { const QWidget *c = cell_find(m_did); return c ? cell_model(c) : QString(); }
+
+    /* false also if the window has gone meanwhile: then nothing of it may be touched. */
+    bool sure(const QString &question, const QString &yes)
+    {
+        const Owned<QMessageBox> ask(new QMessageBox(QMessageBox::Question, T("Camera settings"), question, QMessageBox::NoButton, this));
+        ask->setObjectName("ask");
+        ask->setTextFormat(Qt::PlainText);
+        const QPushButton *b = ask->addButton(yes, QMessageBox::AcceptRole);
+        ask->setDefaultButton(ask->addButton(T("Cancel"), QMessageBox::RejectRole));
+        ask->exec();
+        return ask && ask->clickedButton() == b;
     }
 
     int count(const QByteArray &did, CS::State state) const
@@ -302,6 +394,7 @@ private:
             QStringList c;
             if (waiting) c << QString(QChar(0x25CF)) + ' ' + T("%1 waiting").arg(waiting);
             if (failed) c << T("%1 not applied").arg(failed);
+            if (m_settings->tried(ids[i])) c << T("Trial under way");
             if (!c.isEmpty()) l << c.join(", ");
             QListWidgetItem *item = m_cameras->item(i);
             if (item->text() == l.join('\n')) continue;
@@ -337,7 +430,7 @@ private:
         v->setContentsMargins(0, 0, 8, 0);
         v->setSpacing(4);
         const Model *m = m_settings->model(m_did);
-        const QString titles[Groups] = { T("Image"), T("Recording and detection"), T("Camera") };
+        const QString titles[Groups] = { T("Image"), T("Recording and detection"), T("Camera"), T("Not working") };
         for (int group = 0; m && group < Groups; group++) {
             bool first = true;
             for (const Name &n : NAMES) {
@@ -346,6 +439,12 @@ private:
                 if (first) { QLabel *l = label("group"); l->setText(titles[group]); l->setIndent(0); v->addWidget(l); }
                 first = false;
                 add(v, *s, n.text());
+            }
+            if (group == Useless) for (const Setting &s : m->settings) {
+                if (s.lock != Setting::Useless && s.lock != Setting::Unlisted) continue;
+                if (first) { QLabel *l = label("group"); l->setText(titles[group]); l->setIndent(0); v->addWidget(l); }
+                first = false;
+                add(v, s, nameOf(s));
             }
         }
         if (!m) {
@@ -382,7 +481,7 @@ private:
         r.name->setWordWrap(false);
         r.name->setText(text);
         const QString name = s.name;
-        if (s.readOnly) {
+        if (!s.writable()) {
             g->addWidget(r.fixed = label("fixed"), 0, 1);
             r.fixed->setWordWrap(false);
             r.fixed->setMinimumWidth(CONTROL_WIDTH);
@@ -396,10 +495,29 @@ private:
             r.control->setContextMenuPolicy(Qt::NoContextMenu);  /* that of the row comes up instead */
             for (QLineEdit *e : r.control->findChildren<QLineEdit *>()) e->setContextMenuPolicy(Qt::NoContextMenu);
             g->addWidget(r.control, 0, 1);
+        }
+        if (r.control || s.recorded()) {
             r.line->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(r.line, &QWidget::customContextMenuRequested, this, [this, name](const QPoint &p) { if (Row *r = row(name)) menu(name, r->line->mapToGlobal(p)); });
         }
-        if (!s.readOnly) {
+        /* Below that: what became of a trial, and what can be done about it or about a correction. */
+        g->addWidget(r.trial = label("trial"), 2, 1, 1, 4);
+        QHBoxLayout *below = new QHBoxLayout;
+        below->setSpacing(8);
+        const auto button = [&](QPushButton *&b, const char *object, const QString &text) { below->addWidget(b = new QPushButton(text)); b->setObjectName(object); b->setAutoDefault(false); b->hide(); };
+        button(r.back, "back", T("Go back to the old value"));
+        button(r.keep, "keep", T("Keep it"));
+        button(r.original, "original", s.lock == Setting::Outdated ? T("Use the new definition") : T("Back to the original definition"));
+        button(r.mine, "mine", T("Keep my correction"));
+        below->addStretch();
+        g->addLayout(below, 3, 1, 1, 4);
+        r.trial->hide();
+        const QString id = s.id();
+        connect(r.back, &QPushButton::clicked, this, [this, name] { m_settings->goBack(m_did, name); refresh(); });
+        connect(r.keep, &QPushButton::clicked, this, [this, name] { m_settings->keep(m_did, name); refresh(); });
+        connect(r.original, &QPushButton::clicked, this, [this, id] { m_settings->uncorrect(modelName(), id); refresh(); });
+        connect(r.mine, &QPushButton::clicked, this, [this, id] { m_passed->setText(m_settings->keepCorrection(modelName(), id) ? QString() : T("Your correction does not fit the new definition.")); refresh(); });
+        if (s.writable()) {
             g->addWidget(r.note = label("note"), 1, 1, 1, 4);
             g->addWidget(r.again = new QPushButton(T("Try again")), 0, 3);
             g->addWidget(r.cancel = new QPushButton(T("Cancel")), 0, 4);
@@ -412,7 +530,7 @@ private:
                 r.timer = new QTimer(r.line);
                 r.timer->setSingleShot(true);
                 r.timer->setInterval(COMMIT_MS);
-                connect(r.timer, &QTimer::timeout, this, [this, name] { if (Row *r = row(name)) commit(*r); refresh(); });
+                connect(r.timer, &QTimer::timeout, this, [this, name] { if (Row *r = row(name)) commit(*r); });
             }
         }
         v->addWidget(r.line);
@@ -436,7 +554,7 @@ private:
             QComboBox *b = new QComboBox;
             b->setSizeAdjustPolicy(QComboBox::AdjustToContents);
             QVector<QPair<QString, qint64>> choices = s.choices;
-            static const QStringList order = { "auto", "on", "off", "always", "motion", "never", "low", "medium", "high" };     /* the same for every model */
+            static const QStringList order = { "auto", "auto_colour", "smart_colour", "on", "on_colour", "off", "black_white", "full_colour", "always", "motion", "never", "low", "medium", "high" };     /* the same for every model */
             std::stable_sort(choices.begin(), choices.end(), [](const QPair<QString, qint64> &x, const QPair<QString, qint64> &y) { return order.indexOf(x.first) < order.indexOf(y.first); });
             for (const auto &c : choices) b->addItem(valueText(s.name, c.first), c.first);
             b->setCurrentIndex(-1);
@@ -456,7 +574,12 @@ private:
             box = b;
         }
         box->setKeyboardTracking(false);                        /* what is typed counts when it is complete */
-        connect(box, &QAbstractSpinBox::editingFinished, this, [this, name] { Row *r = row(name); if (r && r->timer->isActive()) { commit(*r); refresh(); } });
+        connect(box, &QAbstractSpinBox::editingFinished, this, [this, name] {
+            Row *r = row(name);
+            if (!r || !r->timer->isActive()) return;
+            if (r->setting.standing == Setting::Untested) r->timer->start(0);       /* a question may come up, and not in the middle of a key press */
+            else commit(*r);
+        });
         return box;
     }
 
@@ -466,14 +589,21 @@ private:
         return nullptr;
     }
 
+    /* The row can be another one after the question, or the window can be gone. */
     void want(Row &r, const QVariant &value)
     {
+        const QString name = r.setting.name;
+        const QByteArray did = m_did;
+        const QPointer<QWidget> here(this);
+        if (r.timer) r.timer->stop();
+        const bool yes = !m_settings->risky(did, name) || sure(T("The camera may stop filming or recording. Change it all the same?"), T("Change it"));
+        if (!here) return;
         m_passed->clear();
-        m_settings->want(m_did, r.setting.name, value);
+        if (yes && did == m_did) m_settings->want(did, name, value);
         refresh();
     }
 
-    void later(const QString &name) { Row *r = row(name); if (r && !m_filling) r->timer->start(); }
+    void later(const QString &name) { Row *r = row(name); if (r && !m_filling) r->timer->start(COMMIT_MS); }
 
     static QVariant entered(const Row &r)
     {
@@ -484,13 +614,18 @@ private:
     {
         r.timer->stop();
         const QVariant v = r.setting.checked(entered(r));
-        if (v.isValid() && v != r.shown) m_settings->want(m_did, r.setting.name, v);
+        if (v.isValid() && v != r.shown) want(r, v);
+        else refresh();
     }
     void commit()                                               /* before the rows go away */
     {
         for (Row &r : m_rows) if (r.timer) {
             if (QLineEdit *e = r.control->findChild<QLineEdit *>()) if (e->isModified()) static_cast<QAbstractSpinBox *>(r.control)->interpretText();
-            if (r.timer->isActive()) commit(r);
+            if (!r.timer->isActive()) continue;
+            r.timer->stop();
+            const QVariant v = r.setting.checked(entered(r));
+            if (r.setting.standing == Setting::Untested) continue;      /* somebody has to look at what a trial does */
+            if (v.isValid() && v != r.shown) m_settings->want(m_did, r.setting.name, v);
         }
     }
 
@@ -532,14 +667,15 @@ private:
 
     static void say(QLabel *l, const QString &text) { l->setText(text); l->setVisible(!text.isEmpty()); }
 
-    void note(Row &r, const QString &text, const char *kind)
+    static void say(QLabel *l, const QString &text, const char *kind)
     {
-        say(r.note, text);
-        if (r.note->property("kind").toByteArray() == kind) return;
-        r.note->setProperty("kind", QByteArray(kind));
-        r.note->style()->unpolish(r.note);
-        r.note->style()->polish(r.note);
+        say(l, text);
+        if (l->property("kind").toByteArray() == kind) return;
+        l->setProperty("kind", QByteArray(kind));
+        l->style()->unpolish(l);
+        l->style()->polish(l);
     }
+    static void note(Row &r, const QString &text, const char *kind) { say(r.note, text, kind); }
 
     /* When most of what is shown was read. The others tell their own time. */
     QString usualTime() const
@@ -551,15 +687,87 @@ private:
         return best;
     }
 
+    /* Where the meaning of a setting comes from, if it is not known from real cameras; and what is wrong with it. */
+    static QStringList marks(const Setting &s)
+    {
+        QStringList l;
+        if (s.untested && s.standing == Setting::Untested) l << T("Untested");
+        if (s.corrected && s.lock != Setting::Useless && s.lock != Setting::Unlisted) l << T("Your own correction");
+        if (s.standing == Setting::Compared) l << T("Compared with the Mi Home app by you");
+        switch (s.lock) {
+        case Setting::Free: break;
+        case Setting::Doubtful: l << (s.doubt ? T("The catalogue contradicts itself here. Compare this setting with the Mi Home app first.") : T("With a wrong value the recording would stop without a word. Compare this setting with the Mi Home app first.")); break;
+        case Setting::Useless: l << T("You have found that it does nothing"); break;
+        case Setting::Unlisted: l << T("You have found that it is another setting, which is not listed here"); break;
+        case Setting::Invalid: l << T("Your correction of this setting cannot be used, so the setting cannot be changed."); break;
+        case Setting::Clash: l << T("After a correction two settings have the same name, so neither of them can be changed."); break;
+        case Setting::Outdated: l << T("This version has another definition of this setting. Choose which one to use."); break;
+        }
+        return l;
+    }
+    static QString sentences(QStringList l) { for (QString &s : l) if (s.endsWith('.')) s.chop(1); return l.join(". "); }
+
+    void showTrial(Row &r, CS::Reach reach)
+    {
+        const Setting &s = r.setting;
+        const CS::Trial t = m_settings->trial(m_did, s.name);
+        const bool there = !t.before.isUndefined() && t.state != CS::Trial::Running;
+        const QString before = T("Before the trial: %1.").arg(rawText(s, t.before));
+        const QJsonValue now = m_settings->known(m_did, s.name).raw;
+        QStringList l;
+        bool bad = t.off || t.recording;
+        switch (t.state) {
+        case CS::Trial::None: case CS::Trial::Running: break;
+        case CS::Trial::Done:
+            if (!now.isUndefined() && now != t.tried) { l << T("The camera has another value by now.") << T("Tried: %1.").arg(rawText(s, t.tried)) << before; break; }      /* changed with the Mi Home app, for example */
+            l << T("The camera has taken the value. This does not show that its meaning is right: look at the picture or at the Mi Home app.");
+            break;
+        case CS::Trial::Failed:
+            bad = true;
+            l << (t.back ? T("The old value was not set again: %1.") : T("Not applied: %1.")).arg(problemText(t.problem, t.code));
+            if (t.back) l << T("Set it back in the Mi Home app. It was: %1.").arg(rawText(s, t.before));
+            else if (there) l << before;
+            break;
+        case CS::Trial::Unfinished:
+            bad = true;
+            l << T("%1: a trial was not finished. The old value was not set again.").arg(nameOf(s)) << T("Tried: %1.").arg(rawText(s, t.tried)) << before;
+            break;
+        }
+        if (t.off) l << T("The camera has stopped filming.");
+        if (t.recording) l << T("The recording to the SD card has changed.");
+        QStringList also;
+        const Model *m = m_settings->model(m_did);
+        for (const QString &n : t.also) if (const Setting *x = m ? m->find(n) : nullptr) also << nameOf(*x);
+        if (!also.isEmpty()) l << T("Also changed: %1.").arg(also.join(", "));
+        if (t.seconds >= 0) l << T("The old value is set again in %1 seconds.").arg(t.seconds);
+        say(r.trial, l.join(' '), bad ? "bad" : "");
+        r.back->setVisible(there);
+        r.keep->setVisible(there);
+        r.back->setEnabled(m_settings->available() && reach == CS::Online && !m_running);
+        r.original->setVisible(s.lock == Setting::Invalid || s.lock == Setting::Clash || s.lock == Setting::Outdated || s.lock == Setting::Useless || s.lock == Setting::Unlisted);
+        r.mine->setVisible(s.lock == Setting::Outdated);
+    }
+
     void show(Row &r, const QString &usual, CS::Reach reach)
     {
         const QString name = r.setting.name;
+        showTrial(r, reach);
         const CS::Known k = m_settings->known(m_did, name);
         const bool known = k.value.isValid();
         const QString own = known && minute(k.read) != usual ? T("Read: %1").arg(minute(k.read)) : QString();
         r.name->setToolTip(known ? T("Read: %1").arg(minute(k.read)) : T("Not read yet"));
         if (r.fixed) {
             const auto space = [this](const char *s) { return gigabytes(m_settings->known(m_did, s).value); };
+            const Setting &s = r.setting;
+            if (!s.plain()) {
+                const bool space = name == "card_total";
+                r.fixed->setText(k.code ? T("The camera did not give this setting (%1)").arg(k.code) : k.raw.isUndefined() ? T("Not read yet") : !s.lists(k.raw) ? T("Unexpected value") : space ? T("The unit is not known") : s.obscure() ? rawText(s, k.raw) : known ? valueText(name, k.value) : rawText(s, k.raw));
+                QStringList l = marks(s);
+                if (s.readOnly && !name.startsWith("card_")) l << T("Cannot be changed here");
+                if (!own.isEmpty()) l << own;
+                note(r, sentences(l), "quiet");
+                return;
+            }
             r.fixed->setText(!known ? T("Not read yet") : name == "card_total" ? T("%1 GB free, %2 GB used, %3 GB in all").arg(space("card_free"), space("card_used"), space("card_total")) : valueText(name, k.value));
             QStringList l;
             if (name != "card_total" && !name.startsWith("card_")) l << T("Cannot be changed here");
@@ -574,15 +782,27 @@ private:
         if (c.state != CS::Sending) r.sent = QDateTime();
         else if (!r.sent.isValid()) r.sent = CS::clock();
         const bool locked = r.sent.isValid() && reach == CS::Online && r.sent.secsTo(CS::clock()) < LOCK_SECONDS;
-        const bool enabled = m_settings->available() && !locked;
+        const bool untested = r.setting.standing == Setting::Untested;
+        const bool sendable = !untested || (reach == CS::Online && !k.code && r.setting.lists(k.raw) && m_understood);     /* a trial needs an old value to go back to */
+        const bool enabled = m_settings->available() && !locked && !m_trying && sendable;
         if (!enabled && r.control->hasFocus()) m_area->setFocus();      /* or the next key would change the setting below */
         r.control->setEnabled(enabled);
         const QString before = T("The camera has: %1").arg(known ? valueText(name, k.value) + " (" + minute(k.read) + ")" : T("unknown"));
         const QString dot = QString(QChar(0x25CF)) + ' ';
         switch (c.state) {
-        case CS::Settled: note(r, known ? own : T("Not read yet"), "quiet"); break;
+        case CS::Settled:
+            if (r.setting.plain()) note(r, known ? own : T("Not read yet"), "quiet");
+            else {
+                QStringList l = marks(r.setting);
+                if (k.code) l << T("The camera did not give this setting (%1)").arg(k.code);
+                else if (k.raw.isUndefined()) l << T("Not read yet");
+                else if (!known) l << (r.setting.lists(k.raw) ? rawText(r.setting, k.raw) : T("Unexpected value"));
+                if (!own.isEmpty()) l << own;
+                note(r, sentences(l), "quiet");
+            }
+            break;
         case CS::Sending: note(r, T("Being applied...") + ' ' + before, "quiet"); break;
-        case CS::Waiting: note(r, dot + (reach != CS::Online ? T("Waits until the camera is online.") : c.problem ? T("Is tried again: %1.").arg(problemText(c.problem, c.code)) : T("Waits to be sent.")) + ' ' + before, "waiting"); break;
+        case CS::Waiting: note(r, dot + (reach != CS::Online ? r.setting.plain() ? T("Waits until the camera is online.") : T("Waits until the camera is online, but only while the app is open.") : c.problem ? T("Is tried again: %1.").arg(problemText(c.problem, c.code)) : T("Waits to be sent.")) + ' ' + before, "waiting"); break;
         case CS::Failed:  note(r, T("Not applied: %1.").arg(problemText(c.problem, c.code)) + ' ' + before, "bad"); break;
         }
         r.again->setVisible(c.state == CS::Failed);
@@ -603,6 +823,7 @@ private:
 
         const Model *m = m_settings->model(m_did);
         if (m && m_rows.isEmpty()) { build(); return; }         /* the app has told the model only now */
+        if (m) for (const Row &r : m_rows) { const Setting *s = m->property(r.setting.id()); if (!s || !s->same(r.setting)) { build(); return; } }      /* after a correction */
         const CS::Reach reach = m_did.isEmpty() ? CS::Gone : CS::reach(m_did);
         const bool online = reach == CS::Online;
         if (m && online && !m_online) ask();                    /* it was chosen, or it is back */
@@ -617,14 +838,27 @@ private:
         m_read->setText(reading ? T("Reading...") : T("Read again"));
         m_read->setVisible(m);
         m_read->setEnabled(available && online && !reading);
+        const QString model = modelName();
+        bool untested = false;
+        if (m) for (const Setting &s : m->settings) untested = untested || s.untested;
+        m_understood = !untested || CS::understood(model);
+        m_trying = m_settings->trying(m_did);
+        m_running = false;
+        for (const Row &r : m_rows) m_running = m_running || m_settings->trial(m_did, r.setting.name).state == CS::Trial::Running;
+        say(m_notice, m_understood ? QString() : T("The settings of this model come from a public catalogue and were never tested. Some of them may do something else than their name says."));
+        m_understand->setVisible(!m_understood);
+        const int corrections = m ? m_settings->corrections().count(model) : 0;
+        say(m_corrections, corrections ? T("Corrections: %1").arg(corrections) : QString());
+        m_undo->setVisible(corrections);
         for (Row &r : m_rows) show(r, usual, reach);
 
         const int waiting = m ? count(m_did, CS::Waiting) : 0;
         say(m_waiting, !waiting ? QString() : online ? T("Waiting changes: %1").arg(waiting) : T("Waiting changes: %1. They are applied once the camera is online.").arg(waiting));
         m_cancel->setVisible(waiting);
 
-        if (inFront(this)) { g_applied += m_settings->takeApplied(); settings_told(); }
-        say(m_applied, appliedText(m_library, 0));
+        if (inFront(this)) { collect(m_library, m_settings); settings_told(); }
+        say(m_applied, appliedText(m_library, m_settings, 0));
+        say(m_notes, notes(0).join('\n'));
         say(m_passed, m_passed->text());
         QDateTime last;
         if (m) for (const Setting &s : m->settings) last = qMax(last, m_settings->known(m_did, s.name).read);
@@ -639,16 +873,24 @@ private:
     {
         Row *r = row(name);
         if (!r) return;
-        if (r->timer && r->timer->isActive()) { commit(*r); refresh(); }
+        const QPointer<QWidget> here(this);
+        if (r->timer && r->timer->isActive()) commit(*r);
+        if (!here || !(r = row(name))) return;
         const QVariant value = r->shown;
-        QMenu m(this);
-        m.setObjectName("setting_menu");
-        const QAction *all = m.addAction(T("Apply to all cameras"));
-        m.actions()[0]->setEnabled(value.isValid() && m_settings->available());
-        if (m.exec(where) == all) applyToAll(name, value);
+        const QString id = r->setting.id(), model = modelName();
+        const Owned<QMenu> m(new QMenu(this));
+        m->setObjectName("setting_menu");
+        QAction *all = r->control ? m->addAction(T("Apply to all cameras")) : nullptr;
+        if (all) all->setEnabled(value.isValid() && m_settings->available() && r->setting.standing != Setting::Untested);
+        const QAction *original = r->setting.recorded() ? m->addAction(T("Back to the original definition")) : nullptr;
+        const QAction *chosen = m->exec(where);
+        if (!m || !chosen) return;
+        if (chosen == all) applyToAll(name, value);
+        else if (chosen == original) { m_settings->uncorrect(model, id); refresh(); }
     }
 
-    /* The camera that is shown has the value already, or is about to get it. */
+    /* The camera that is shown has the value already, or is about to get it. Where nobody has compared the setting, it can only be
+     * tried, and only by somebody who looks at that camera. */
     void applyToAll(const QString &setting, const QVariant &value)
     {
         QStringList to, without;
@@ -657,10 +899,13 @@ private:
                 if (m_settings->change(did, setting).state == CS::Failed) m_settings->want(did, setting, value);
                 continue;
             }
-            (m_settings->want(did, setting, value) ? to : without) << name(did);
+            const Model *m = m_settings->model(did);
+            const Setting *s = m ? m->find(setting) : nullptr;
+            const bool good = s && s->standing != Setting::Untested && m_settings->want(did, setting, value);
+            (good ? to : without) << name(did) + (good ? corrected(m_settings, did, setting) : QString());
         }
         QStringList l;
-        const QString what = nameOf(setting) + ": " + valueText(setting, value);
+        const QString what = nameOf(setting) + ": " + valueText(setting, value) + corrected(m_settings, m_did, setting);
         l << (to.isEmpty() ? T("%1 - there is no other camera that can have this.").arg(what) : T("%1 - is also applied to: %2").arg(what, to.join(", ")));
         if (!without.isEmpty()) l << T("Left out, because the setting or this value does not exist there or cannot be changed: %1").arg(without.join(", "));
         m_passed->setText(l.join('\n'));
@@ -670,8 +915,8 @@ private:
     Library *m_library;
     CameraSettings *m_settings;
     QListWidget *m_cameras;
-    QLabel *m_title, *m_when, *m_waiting, *m_applied, *m_passed, *m_error, *m_hint;
-    QPushButton *m_read, *m_cancel;
+    QLabel *m_title, *m_when, *m_notice, *m_corrections, *m_waiting, *m_applied, *m_notes, *m_passed, *m_error, *m_hint;
+    QPushButton *m_read, *m_cancel, *m_understand, *m_undo;
     QScrollArea *m_area;
     QList<QByteArray> m_ids;
     QByteArray m_did, m_last;                                   /* the camera that is shown; the same after the window was closed */
@@ -679,6 +924,7 @@ private:
     QElapsedTimer m_looked;                                     /* since the last refresh() */
     int m_version = -1;                                         /* of the settings, at that time */
     QDateTime m_asked;                                          /* invalid: there is an answer */
+    bool m_understood = false, m_trying = false, m_running = false;      /* of the camera that is shown */
     bool m_online = false, m_building = false, m_filling = false, m_refreshing = false;
 };
 

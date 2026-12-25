@@ -244,7 +244,7 @@ static void start()
     g_connector = new Connector(g_library, qApp);
     g_layouts = view_start();
     g_all = new AllCameras(g_connector, qApp);
-    g_settings = new CameraSettings(text_file(g_module, L"MODELS"), nullptr);     /* never deleted: a request can still be on its way */
+    g_settings = new CameraSettings(text_file(g_module, L"MODELS"), nullptr, text_file(g_module, L"UNTESTED"));     /* never deleted: a request can still be on its way */
     Hook *hook = new Hook(qApp);
     qApp->installEventFilter(hook);
     if (g_settings->available()) g_all->openSettings = [hook] { hook->openSettings(); };
