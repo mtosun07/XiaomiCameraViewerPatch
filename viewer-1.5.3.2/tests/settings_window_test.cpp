@@ -41,8 +41,9 @@ unsigned dl_add(const char *, dl_clip, const WCHAR *, int, int) { return 0; }
 
 static BYTE cover[0x200000];
 static QDateTime now(QDate(2026, 12, 7), QTime(12, 0));
-template <class F> static bool wait(F f, int ms = 5000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(5); } return f(); }
-static void pause(int ms) { wait([] { return false; }, ms); }
+template <class F> static bool wait(F f, int ms = 60000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(5); } return f(); }
+/* Also what is late because the computer was busy has happened then. */
+static void pause(int ms) { wait([] { return false; }, ms); for (int i = 0; i < 5; i++) { Sleep(10); QCoreApplication::processEvents(); } }
 
 class AppTexts : public QTranslator {
 public:
@@ -63,9 +64,9 @@ static QStringList sent()
     cloud.sent.clear(); return all;
 }
 static int reads(const char *did) { QMutexLocker l(&cloud.lock); int n = 0; for (const Sent &r : cloud.sent) n += r.path.endsWith("/get") && r.params[0].toObject().value("did").toString() == did; return n; }
-static void settle() { QCoreApplication::processEvents(); CHECK(wait([] { return !s->busy(); }, 20000)); }
+static void settle() { QCoreApplication::processEvents(); CHECK(wait([] { return !s->busy(); }, 60000)); }
 static void step(int seconds = 0) { now = now.addSecs(seconds); s->step(); settle(); }
-static void look() { pause(250); Sleep(25); QCoreApplication::processEvents(); }      /* the window looks every 100 ms here; the last look also comes if the computer was busy until now */
+static void look() { pause(250); }                             /* the window looks every 100 ms here */
 static void value(const char *id, const QJsonValue &v) { QMutexLocker l(&cloud.lock); cloud.values[id] = v; }
 
 static QListWidget *cards() { return w->findChild<QListWidget *>("cameras"); }

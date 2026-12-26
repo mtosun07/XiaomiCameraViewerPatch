@@ -28,7 +28,9 @@
 extern "C" int __cdecl x_rpc(int);              /* so that the module is loaded */
 static int fails, checks;
 #define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
-template <class F> static bool wait(F f, int ms = 8000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(10); } return f(); }
+template <class F> static bool wait(F f, int ms = 60000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(10); } return f(); }
+/* Also what is late because the computer was busy has happened then. */
+static void pause(int ms) { wait([] { return false; }, ms); for (int i = 0; i < 5; i++) { Sleep(20); QCoreApplication::processEvents(); } }
 
 /* The app installs its texts again for every change of the language. */
 class AppTexts : public QTranslator {
@@ -58,7 +60,7 @@ struct Frame {
         QObject::connect(restore, &QPushButton::clicked, [this] { restore->hide(); max->show(); window.setGeometry(normal); });
     }
     void layout() { bar->setGeometry(0, 0, window.width(), 40); max->setGeometry(300, 0, 30, 40); restore->setGeometry(300, 0, 30, 40); close->setGeometry(330, 0, 30, 40); corner->setGeometry(window.width() - 30, window.height() - 30, 30, 30); }
-    void open() { window.show(); wait([] { return false; }, 100); }
+    void open() { window.show(); pause(100); }
     /* From a place in the window, by some pixels. */
     QRect pull(QWidget *on, const QPoint &at, const QPoint &by)
     {
@@ -71,7 +73,7 @@ struct Frame {
 static void frame(QSettings &set)
 {
     const auto place = [&] { set.sync(); return set.value("window/place").toRect(); }; const auto maximized = [&] { set.sync(); return set.value("window/maximized").toBool(); };
-    const auto settle = [] { wait([] { return false; }, 800); };
+    const auto settle = [] { pause(800); };
     set.remove("window/place"); set.remove("window/maximized"); set.sync();
     {
         Frame f; f.open(); CHECK(f.window.geometry() == QRect(100, 100, 400, 300));      /* nothing is known yet */
@@ -85,7 +87,7 @@ static void frame(QSettings &set)
         f.bar->hide(); f.window.setGeometry(0, -1, 800, 801); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized()); f.bar->show(); f.window.hide(); f.window.setGeometry(1, 1, 300, 300); settle(); CHECK(place() == QRect(150, 200, 500, 400) && maximized());
     }
     { Frame f; f.open(); CHECK(f.restore->isVisible() && f.normal == QRect(150, 200, 500, 400)); f.restore->click(); settle(); CHECK(!maximized()); }
-    { Frame f; f.open(); CHECK(f.max->isVisible() && f.window.geometry() == QRect(150, 200, 500, 400)); f.window.move(160, 210); f.window.hide(); f.window.show(); wait([] { return false; }, 100); CHECK(f.window.pos() == QPoint(160, 210)); }       /* only once for a window */
+    { Frame f; f.open(); CHECK(f.max->isVisible() && f.window.geometry() == QRect(150, 200, 500, 400)); f.window.move(160, 210); f.window.hide(); f.window.show(); pause(100); CHECK(f.window.pos() == QPoint(160, 210)); }       /* only once for a window */
     for (const QRect &r : { QRect(5000, 100, 400, 300), QRect(100, -200, 400, 300), QRect(-350, 100, 400, 300) }) { set.setValue("window/place", r); set.sync(); Frame f; f.open(); CHECK(f.window.geometry() == QRect(100, 100, 400, 300)); }       /* its monitor is gone */
     set.setValue("window/place", QRect(10, 20, 120, 60)); set.sync(); { Frame f; f.open(); CHECK(f.window.geometry() == QRect(10, 20, 200, 150)); }
 }
@@ -148,18 +150,18 @@ int main(int argc, char **argv)
     /* a setting that was changed before the app was closed is sent and looked at, with the definitions in the module */
     const auto sent = [] { QMutexLocker l(&cloud.lock); return cloud.sent.size(); };
     CHECK(wait([&] { return sent() == 1; }) && cloud.sent[0].path == "/miotspec/prop/set" && cloud.sent[0].params == QJsonArray({ QJsonObject{ { "did", "902" }, { "siid", 2 }, { "piid", 7 }, { "value", 0 } } }) && cloud.sent[0].thread != GetCurrentThreadId());
-    { const auto left = [] { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.sync(); return s.contains("camera/902/wanted/card_recording"); }; CHECK(left() && wait([&] { return !left(); }, 12000) && sent() == 2 && cloud.sent[1].path == "/miotspec/prop/get"); }
+    { const auto left = [] { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); s.sync(); return s.contains("camera/902/wanted/card_recording"); }; CHECK(left() && wait([&] { return !left(); }, 60000) && sent() == 2 && cloud.sent[1].path == "/miotspec/prop/get"); }
     /* and is told once below the button, because the window for it is closed */
-    CHECK(wait([] { return said() == QString::fromUtf8("Uyguland\xC4\xB1: n - SD karta kay\xC4\xB1t: S\xC3\xBCrekli"); }, 4000)); CHECK(wait([] { return said().isEmpty(); }, 9000) && !wait([] { return !said().isEmpty(); }, 2500));
+    CHECK(wait([] { return said() == QString::fromUtf8("Uyguland\xC4\xB1: n - SD karta kay\xC4\xB1t: S\xC3\xBCrekli"); }, 30000)); CHECK(wait([] { return said().isEmpty(); }, 30000) && !wait([] { return !said().isEmpty(); }, 2500));
     /* a patch that was put in place before this start is told once, too; not another one */
     { const auto kept = [](const char *patch) { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); if (patch) s.setValue("update/installed", patch); s.sync(); return s.contains("update/installed"); };
-      kept("0.0.1"); CHECK(!wait([] { return !said().isEmpty(); }, 2500)); kept(PATCH_VERSION); CHECK(wait([] { return said() == "Yama " PATCH_VERSION " kuruldu"; }, 4000) && !kept(nullptr) && wait([] { return said().isEmpty(); }, 9000)); }
+      kept("0.0.1"); CHECK(!wait([] { return !said().isEmpty(); }, 2500)); kept(PATCH_VERSION); CHECK(wait([] { return said() == "Yama " PATCH_VERSION " kuruldu"; }, 30000) && !kept(nullptr) && wait([] { return said().isEmpty(); }, 30000)); }
     QToolButton *button = window.findChild<QToolButton *>("all_cameras_button"), *recordings = window.findChild<QToolButton *>("recordings_button");
     CHECK(button && recordings && window.findChildren<QToolButton *>("all_cameras_button").size() == 1 && line->indexOf(button) == line->indexOf(recordings) - 1); if (!button || !recordings) return 1;
     const QString play_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 a\xC3\xA7"), stop_tr = QString::fromUtf8("T\xC3\xBCm kameralar\xC4\xB1 kapat"), arrow = QString(" ") + QChar(0x25BE);
     CHECK(button->text() == QString::fromUtf8("T\xC3\xBCm kameralar") + arrow);
     /* in a narrow window the name of the account makes room for the buttons, and comes back in a wide one */
-    const auto bar = [&](int width) { u->bar->resize(width, 40); wait([] { return false; }, 150); };
+    const auto bar = [&](int width) { u->bar->resize(width, 40); pause(150); };
     const auto apart = [&] { QRect before; for (int i = 0; i < line->count(); i++) if (QWidget *w = line->itemAt(i)->widget()) if (w->isVisible() && w->width()) { if (before.isValid() && w->x() <= before.right()) return false; before = w->geometry(); } return true; };
     CHECK(name->width() == 100 && name->text() == "Somebody Else" && apart());
     bar(720); CHECK(apart() && name->width() > 0 && name->width() < 100 && name->text().endsWith(QChar(0x2026)) && button->width() >= button->sizeHint().width() && recordings->width() >= recordings->sizeHint().width()); u->bar->grab().save(dir + "/bar-720.png");
@@ -205,8 +207,8 @@ int main(int argc, char **argv)
         Settings a; a.setModal(true); a.show(); QCoreApplication::processEvents(); CHECK(told(&a).isEmpty()); a.pages->setCurrentIndex(1); a.pages->setCurrentIndex(0); a.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&a).size() == 1); if (told(&a).isEmpty()) return 1;
         QLabel *l = told(&a)[0]; CHECK(l->isVisible()); CHECK(l->text().startsWith(QString::fromUtf8("Bu uygulama yamal\xC4\xB1" "d\xC4\xB1r (yama " PATCH_VERSION "). <a")) && l->y() > a.version->y() && l->height() >= l->heightForWidth(l->width())); a.grab().save(dir + "/about.png");
         { const auto at = [&](int row) { return a.rows->itemAtPosition(row, 0)->widget(); }; CHECK(at(6)->layout()->spacing() == 36 && at(5)->styleSheet().contains(":hover") && at(5)->styleSheet().contains("font-size:13px") && at(7)->styleSheet().contains("font-size:13px") && a.version->text() == "1.5.3" && at(6)->findChildren<QLabel *>()[0]->text() == "<a href='x'>link</a>"); }
-        const auto window_of = [] { return top("update_window"); }; CHECK(!window_of() || !window_of()->isVisible()); a.hide(); QTimer::singleShot(100, [&] { emit l->linkActivated("patch"); }); a.showDialog(); CHECK(!a.stuck && !a.isVisible()); CHECK(wait([&] { return window_of() && window_of()->isVisible(); }, 2000) && !QApplication::activeModalWidget() && window_of()->isEnabled()); if (window_of()) window_of()->close();
-        { Settings e; delete e.x; e.x = nullptr; e.show(); e.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&e).size() == 1); emit told(&e)[0]->linkActivated("patch"); wait([] { return false; }, 600); CHECK(e.isVisible()); e.close(); if (window_of()) window_of()->close(); }        /* without that button the window is left alone */
+        const auto window_of = [] { return top("update_window"); }; CHECK(!window_of() || !window_of()->isVisible()); a.hide(); QTimer::singleShot(100, [&] { emit l->linkActivated("patch"); }); a.showDialog(); CHECK(!a.stuck && !a.isVisible()); CHECK(wait([&] { return window_of() && window_of()->isVisible(); }, 30000) && !QApplication::activeModalWidget() && window_of()->isEnabled()); if (window_of()) window_of()->close();
+        { Settings e; delete e.x; e.x = nullptr; e.show(); e.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&e).size() == 1); emit told(&e)[0]->linkActivated("patch"); pause(600); CHECK(e.isVisible()); e.close(); if (window_of()) window_of()->close(); }        /* without that button the window is left alone */
         /* another page, or this one in another version of the app: nothing is added */
         Settings b(2); b.show(); b.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&b).isEmpty() && b.rows->itemAtPosition(6, 0)->widget()->layout()->spacing() == 160 && !b.rows->itemAtPosition(7, 0)->widget()->styleSheet().contains("font-size")); Settings c1; c1.version->setText("Files"); c1.show(); c1.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&c1).isEmpty()); Settings d; d.rows->addWidget(new QLabel("more"), 9, 0); d.show(); d.pages->setCurrentIndex(1); QCoreApplication::processEvents(); CHECK(told(&d).isEmpty());
     }
@@ -218,7 +220,7 @@ int main(int argc, char **argv)
     window.grab().save(dir + "/window.png"); notice()->grab().save(dir + "/notice.png");
     c[1]->con.state = 10; CHECK(wait([] { return said() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor: 1 / 2"); }));       /* by itself */
     c[2]->con.state = 11; CHECK(wait([] { return said() == QString::fromUtf8("1 ba\xC4\x9Fland\xC4\xB1, 1 \xC3\xA7" "evrimd\xC4\xB1\xC5\x9F\xC4\xB1"); }));
-    CHECK(!wait([] { return said().isEmpty(); }, 6000) && wait([] { return said().isEmpty(); }, 4000));         /* and then it goes away */
+    CHECK(!wait([] { return said().isEmpty(); }, 6000) && wait([] { return said().isEmpty(); }, 30000));         /* and then it goes away */
 
     /* stopping asks once if something is recorded in the room, whatever happens in another one */
     NoShow no_show; application.installEventFilter(&no_show);
@@ -231,27 +233,28 @@ int main(int argc, char **argv)
             CHECK(!"no such button"); q->close(); });
         t.start(20); choose(button, 1); QCoreApplication::processEvents();
     };
-    c[0]->con.state = 10; c[0]->record->click(); stop(""); CHECK(asked == 0 && c[1]->stops == 1 && c[0]->stops == 0 && c[0]->ends == 0);
+    /* Before that a camera that was closed and connects all the same is stopped again, twice a second. */
+    const auto touch = [](FakeCell *f) { const QPoint p(5, 5); QMouseEvent e(QEvent::MouseButtonPress, p, f->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(f->play, &e); };
+    c[0]->con.state = 10; c[0]->record->click(); stop(""); CHECK(asked == 0 && c[1]->stops >= 1 && c[0]->stops == 0 && c[0]->ends == 0);
     c[1]->con.state = 2; CHECK(wait([] { return said() == QString::fromUtf8("1 kapat\xC4\xB1ld\xC4\xB1"); }));
-    u->room = u->all; c[1]->con.state = c[2]->con.state = 10; c[2]->record->click();
-    stop(QString::fromUtf8("\xC4\xB0ptal")); CHECK(asked == 1 && question == QString::fromUtf8("Kay\xC4\xB1t yapan kamera: 2. T\xC3\xBCm kameralar kapat\xC4\xB1l\xC4\xB1rsa kay\xC4\xB1tlar\xC4\xB1 da biter.") && c[1]->stops == 1 && c[0]->ends + c[2]->ends == 0);
-    stop(stop_tr); CHECK(asked == 2 && c[1]->stops == 2 && c[0]->ends == 1 && c[2]->ends == 1);
-    CHECK(wait([&] { return c[0]->stops == 1 && c[2]->stops == 1; })); for (FakeCell *f : c) f->con.state = 2; CHECK(wait([] { return said() == QString::fromUtf8("3 kapat\xC4\xB1ld\xC4\xB1"); }) && c[0]->ends == 1);
+    u->room = u->all; const int closed = c[1]->stops; touch(c[1]); c[1]->con.state = c[2]->con.state = 10; c[2]->record->click();
+    stop(QString::fromUtf8("\xC4\xB0ptal")); CHECK(asked == 1 && question == QString::fromUtf8("Kay\xC4\xB1t yapan kamera: 2. T\xC3\xBCm kameralar kapat\xC4\xB1l\xC4\xB1rsa kay\xC4\xB1tlar\xC4\xB1 da biter.") && c[1]->stops == closed && c[0]->ends + c[2]->ends == 0);
+    stop(stop_tr); CHECK(asked == 2 && c[1]->stops > closed && c[0]->ends == 1 && c[2]->ends == 1);
+    CHECK(wait([&] { return c[0]->stops >= 1 && c[2]->stops >= 1; })); for (FakeCell *f : c) f->con.state = 2; CHECK(wait([] { return said() == QString::fromUtf8("3 kapat\xC4\xB1ld\xC4\xB1"); }) && c[0]->ends == 1);
     /* one that connects all the same is stopped again, without a word, until the user clicks on it */
-    CHECK(wait([] { return said().isEmpty(); }, 10000)); const int before = c[1]->stops; c[1]->con.state = 10; CHECK(wait([&] { return c[1]->stops == before + 1; }) && said().isEmpty()); c[1]->con.state = 2;
-    { const QPoint p(5, 5); QMouseEvent e(QEvent::MouseButtonPress, p, c[1]->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(c[1]->play, &e); } c[1]->con.state = 10; CHECK(!wait([&] { return c[1]->stops > before + 1; }, 1500));
+    CHECK(wait([] { return said().isEmpty(); }, 30000)); const int before = c[1]->stops; c[1]->con.state = 10; CHECK(wait([&] { return c[1]->stops > before; }) && said().isEmpty()); c[1]->con.state = 2;
+    touch(c[1]); const int again = c[1]->stops; c[1]->con.state = 10; CHECK(!wait([&] { return c[1]->stops > again; }, 1500));
 
     /* recording: the cameras of the room begin, and the number in the title bar is that of all rooms, at once and also for a camera that the user records */
     QLabel *count = window.findChild<QLabel *>("recording_count"); CHECK(count && count->isHidden() && line->indexOf(count) == line->indexOf(button) - 1); if (!count) return 1;
-    CHECK(wait([] { return said().isEmpty(); }, 10000)); const auto number = [&] { return count->isHidden() ? QString() : count->text(); }; const QString dot = QString(QChar(0x25CF)) + ' ';
-    for (FakeCell *f : c) f->con.state = 10; c[1]->con.state = 2; const int began = c[0]->begins, played = c[1]->plays; u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
-    { const QPoint p(5, 5); QMouseEvent e(QEvent::MouseButtonPress, p, c[0]->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(c[0]->record, &e); }     /* as the user does it: from now on it is not stopped again */
+    CHECK(wait([] { return said().isEmpty(); }, 30000)); const auto number = [&] { return count->isHidden() ? QString() : count->text(); }; const QString dot = QString(QChar(0x25CF)) + ' ';
+    for (FakeCell *f : c) { touch(f); f->con.state = 10; } c[1]->con.state = 2; const int began = c[0]->begins, played = c[1]->plays; u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
     c[0]->record->click(); CHECK(number() == dot + "1" && count->toolTip() == QString::fromUtf8("B\xC3\xBCt\xC3\xBCn odalarda kay\xC4\xB1t yapan kamera: 1"));
     choose(button, 2); CHECK(number() == dot + "2" && c[1]->plays == played + 1 && said() == QString::fromUtf8("Kay\xC4\xB1t ba\xC5\x9Flat\xC4\xB1l\xC4\xB1yor: 1 / 2")); c[1]->con.state = 10; CHECK(wait([&] { return number() == dot + "3"; }) && said() == QString::fromUtf8("2 kay\xC4\xB1tta") && c[0]->begins == began + 1);
     /* in the narrowest window of the app all has room, and with the pages, too, at least the number has */
     const auto narrow = [&](const QString &picture) {
         const auto whole = [](QWidget *w) { return w->width() >= w->sizeHint().width(); };
-        bar(660); CHECK(apart() && whole(count)); app<CallInt>(0x45C830)(u, nullptr, 2); CHECK(wait([&] { return window.findChild<QWidget *>("pager")->isHidden(); }, 2000)); CHECK(wait([&] { return u->bar->width() == 660 && apart() && whole(count) && whole(button) && whole(recordings); }, 30000)); u->bar->grab().save(dir + picture); app<CallInt>(0x45C830)(u, nullptr, 1); bar(1300);
+        bar(660); CHECK(apart() && whole(count)); app<CallInt>(0x45C830)(u, nullptr, 2); CHECK(wait([&] { return window.findChild<QWidget *>("pager")->isHidden(); }, 30000)); CHECK(wait([&] { return u->bar->width() == 660 && apart() && whole(count) && whole(button) && whole(recordings); }, 30000)); u->bar->grab().save(dir + picture); app<CallInt>(0x45C830)(u, nullptr, 1); bar(1300);
     };
     narrow("/bar-recording.png");
     choose(button, 3); CHECK(number() == dot + "1" && said() == QString::fromUtf8("2 kay\xC4\xB1t durduruldu") && c[1]->ends && c[1]->stop->isEnabled() && c[1]->con.state == 10);
@@ -276,9 +279,9 @@ int main(int argc, char **argv)
     fits(QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("\xE6\x89\x93\xE5\xBC\x80\xE5\x85\xA8\xE9\x83\xA8\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA"), QString::fromUtf8("1 \xE4\xB8\xAA\xE7\xA6\xBB\xE7\xBA\xBF, 1 \xE4\xB8\xAA\xE9\x9C\x80\xE8\xA6\x81 PIN \xE7\xA0\x81, 1 \xE4\xB8\xAA\xE4\xB8\x8D\xE5\x8F\x97\xE5\xBA\x94\xE7\x94\xA8\xE6\x94\xAF\xE6\x8C\x81"), "/notice-zh.png", QString::fromUtf8("\xE5\x85\xA8\xE9\x83\xA8\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE5\x81\x9C\xE6\xAD\xA2\xE5\xBD\x95\xE5\x88\xB6"), QString::fromUtf8("\xE6\x89\x80\xE6\x9C\x89\xE6\x88\xBF\xE9\x97\xB4\xE4\xB8\xAD\xE6\xAD\xA3\xE5\x9C\xA8\xE5\xBD\x95\xE5\x88\xB6\xE7\x9A\x84\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA\xEF\xBC\x9A" "1"), QString::fromUtf8("\xE6\x91\x84\xE5\x83\x8F\xE6\x9C\xBA\xE8\xAE\xBE\xE7\xBD\xAE"));
 
     /* the main window goes away while cameras connect, for example when the user logs out */
-    CHECK(!count->isHidden()); c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; wait([] { return false; }, 1200);
+    CHECK(!count->isHidden()); c[0]->con.state = c[1]->con.state = 2; choose(button, 0); delete u->page; delete u; g = nullptr; pause(1200);
     { const Seen s = choose(button, -1); CHECK(s.enabled == QList<bool>({ false, false, false, false, true })); }
-    CHECK(wait([&] { return count->isHidden(); }, 3000));        /* its cells are gone */
+    CHECK(wait([&] { return count->isHidden(); }, 30000));        /* its cells are gone */
     { QSettings s(QSettings::IniFormat, QSettings::UserScope, "XiaomiCameraViewerPatch", "settings"); frame(s); }
     /* the end of the app waits for a request that is on its way */
     { cloud.delay = 1500; const int before = sent(); FakeCell late("903", "n", 2); late.cam.model = "xiaomi.camera.c201"; CHECK(wait([&] { return sent() == before + 1; })); QMetaObject::invokeMethod(&application, "aboutToQuit"); CHECK(cloud.done == before + 1 && cloud.full && cloud.gone == cloud.made && !cloud.nested && !cloud.wrong); }

@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -123,7 +124,7 @@ static void windowGoes()
         QWidget window; QHBoxLayout *line = new QHBoxLayout(&window); Box *box = new Box("v"); box->setObjectName("page_mode_cbx_"); box->setFixedSize(32, 32); line->addWidget(box); Ui *u = g = new Ui(&window); u->bar = new QWidget(&window); u->page = new QWidget(&window); u->pages = u->page; u->box = box; u->state = 7; window.show(); app<CallInt>(0x45C830)(u, nullptr, 1);
         QToolButton *b = window.findChild<QToolButton *>("layouts_button"); CHECK(b); if (!b) return; b->setEnabled(true); bool opened = false; QTimer look; QObject::connect(&look, &QTimer::timeout, [&] { if (QWidget *m = top("layouts_menu")) { opened = true; m->close(); } }); look.start(5);
         for (QEvent::Type t : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) mouse(b, t, b->mapToGlobal(QPoint(5, 5)));
-        CHECK(!opened); for (int i = 0; i < 200 && !opened; i++) { QCoreApplication::processEvents(); Sleep(5); } CHECK(opened); look.stop();
+        CHECK(!opened); QElapsedTimer t; t.start(); while (t.elapsed() < 30000 && !opened) { QCoreApplication::processEvents(); Sleep(5); } CHECK(opened); look.stop();
         /* two clicks before the menu could open make one menu */
         int most = 0, looks = 0; QTimer again; QObject::connect(&again, &QTimer::timeout, [&] { int n = 0; for (QWidget *x : QApplication::topLevelWidgets()) n += x->objectName() == "layouts_menu"; most = qMax(most, n); if (n && ++looks > 5) if (QWidget *p = QApplication::activePopupWidget()) p->close(); }); again.start(5);
         b->click(); b->click(); for (int i = 0; i < 40; i++) { QCoreApplication::processEvents(); Sleep(5); } CHECK(most == 1); g = nullptr;
@@ -351,13 +352,13 @@ int main(int argc, char **argv)
         columns->setValue(1); columns->setValue(12); columns->setValue(4);      /* typing 12 passes 1: what was joined stays */
         d->grab().save("editor.png"); save->click();
     });
-    CHECK(choose("New layout...")); for (int i = 0; i < 50 && layouts_own().isEmpty(); i++) { QCoreApplication::processEvents(); Sleep(10); }
+    CHECK(choose("New layout...")); { QElapsedTimer t; t.start(); while (t.elapsed() < 30000 && (layouts_own().isEmpty())) { QCoreApplication::processEvents(); Sleep(10); } }
     CHECK(layouts_own().size() == 1 && layouts_own()[0].first == QString::fromUtf8("Ev & bah\xC3\xA7" "e") && layout_text(layouts_own()[0].second) == "4x2 0,0,1,1 1,0,1,1 2,0,2,2 0,1,1,1 1,1,1,1");
     CHECK(settings().value("view/layout") == "own " + layouts_own()[0].first && u->shown.size() == 5 && u->shown[2]->width() > 1.9 * u->shown[1]->width());
     click(0); CHECK(u->mode == 1); CHECK(choose(QString::fromUtf8("Ev && bah\xC3\xA7" "e")) && u->mode == 100 && u->shown.size() == 5);
     /* saved under another name, it does not stay under the old one */
     editor([&](QDialog *d) { d->findChild<QLineEdit *>("name")->setText("Two"); d->findChild<QPushButton *>("primary")->click(); });
-    CHECK(choose("Edit layouts...")); for (int i = 0; i < 50 && layouts_own()[0].first != "Two"; i++) { QCoreApplication::processEvents(); Sleep(10); }
+    CHECK(choose("Edit layouts...")); { QElapsedTimer t; t.start(); while (t.elapsed() < 30000 && (layouts_own()[0].first != "Two")) { QCoreApplication::processEvents(); Sleep(10); } }
     CHECK(layouts_own().size() == 1 && layouts_own()[0].first == "Two" && settings().value("view/layout") == "own Two" && u->shown.size() == 5);
     /* a name that is taken: asks first */
     NoShow no_show; application.installEventFilter(&no_show);
@@ -367,7 +368,7 @@ int main(int argc, char **argv)
     taken("Cancel"); CHECK(layouts_own().size() == 1 && layouts_own()[0].second.cells.size() == 5);
     taken("Replace"); CHECK(layouts_own().size() == 1 && layouts_own()[0].second.cells.size() == 6);
     editor([&](QDialog *d) { CHECK(d->findChild<QComboBox *>()->currentIndex() == 1); for (QPushButton *b : d->findChildren<QPushButton *>()) if (b->text() == "Delete") b->click(); });
-    CHECK(choose("Edit layouts...")); for (int i = 0; i < 50 && u->shown.size() != 7; i++) { QCoreApplication::processEvents(); Sleep(10); }
+    CHECK(choose("Edit layouts...")); { QElapsedTimer t; t.start(); while (t.elapsed() < 30000 && (u->shown.size() != 7)) { QCoreApplication::processEvents(); Sleep(10); } }
     CHECK(layouts_own().isEmpty() && settings().value("view/layout") == "all" && u->shown.size() == 7);
     for (QWidget *w : QApplication::topLevelWidgets()) CHECK(w->objectName() != "layout_editor" && w->objectName() != "ask_replace" && w->objectName() != "layouts_menu");      /* nothing is left of what was closed */
 

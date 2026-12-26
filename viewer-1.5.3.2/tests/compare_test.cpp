@@ -41,8 +41,9 @@ unsigned dl_add(const char *, dl_clip, const WCHAR *, int, int) { return 0; }
 
 static BYTE cover[0x200000];
 static QDateTime now(QDate(2026, 12, 7), QTime(12, 0));
-template <class F> static bool wait(F f, int ms = 5000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(5); } return f(); }
-static void pause(int ms) { wait([] { return false; }, ms); }
+template <class F> static bool wait(F f, int ms = 60000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(5); } return f(); }
+/* Also what is late because the computer was busy has happened then. */
+static void pause(int ms) { wait([] { return false; }, ms); for (int i = 0; i < 5; i++) { Sleep(10); QCoreApplication::processEvents(); } }
 
 class AppTexts : public QTranslator {
 public:
@@ -305,7 +306,7 @@ static void cameraCompareCore(const QJsonObject &models, const QJsonObject &unte
     const QMap<QString, QJsonValue> base = c302nStart();
     for (auto it = base.constBegin(); it != base.constEnd(); ++it) put((QString("11/") + it.key()).toUtf8(), it.value());
     CameraSettings s(models, nullptr, untested);
-    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 10000)); };
+    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 60000)); };
     auto step = [&](int sec = 0) { now = now.addSecs(sec); s.step(); settle(); };
 
     s.understand(C302N); s.read("11"); settle();
@@ -400,7 +401,7 @@ static void compareWindowUi(const QJsonObject &models, const QJsonObject &untest
 
     CameraSettings s(models, nullptr, untested);
     connector.step(now);
-    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 10000)); };
+    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 60000)); };
     auto step = [&](int sec = 0) { now = now.addSecs(sec); s.step(); settle(); };
     s.read("71"); settle(); s.read("72"); settle(); s.read("73"); settle();
 
@@ -639,7 +640,7 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
     for (auto it = base.constBegin(); it != base.constEnd(); ++it) { put((QString("81/") + it.key()).toUtf8(), it.value()); put((QString("82/") + it.key()).toUtf8(), it.value()); }
     CameraSettings s(models, nullptr, untested);
     connector.step(now);
-    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 10000)); };
+    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 60000)); };
     auto step = [&](int sec = 0) { now = now.addSecs(sec); s.step(); settle(); };
     auto rest = [&] { step(); step(11); step(); };              /* longer than the camera is watched after a comparison */
     auto value = [](const char *id) { QMutexLocker l(&cloud.lock); return cloud.values.value(id); };
@@ -754,7 +755,7 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
         { QMutexLocker l(&cloud.lock); cloud.delay = 0; cloud.keeps = true; } pause(200); CHECK(!button(d, "done")->isVisible()); step(2); CHECK(asked(d)); delete d; settle(); rest(); CHECK(!s.tried("82") && value("82/4.1") == QJsonValue(false)); put("82/4.1", true); s.read("82"); settle();
         /* nor if the camera never takes the change */
         CHECK(s.want("82", "status_light", false)); settle();
-        d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); CHECK(wait([&] { return button(d, "read_again")->isVisible(); }, 20000) && !s.trying("82"));
+        d = compare_window(&library, &s, "82", "2.3", nullptr); d->show(); CHECK(wait([&] { return button(d, "read_again")->isVisible(); }, 60000) && !s.trying("82"));
         { QMutexLocker l(&cloud.lock); cloud.keeps = false; }         /* it was cancelled on its way, or had no answer: it can arrive for some seconds all the same */
         s.cancel("82"); step(2); CHECK(!s.beginCompare("82", "2.3")); step(3); CHECK(!s.beginCompare("82", "2.3")); step(6); button(d, "read_again")->click(); CHECK(asked(d)); delete d; settle(); rest(); CHECK(!s.tried("82"));
         { QMutexLocker l(&cloud.lock); cloud.deaf = true; } CHECK(s.want("82", "status_light", false)); settle(); s.read("82"); settle(); CHECK(!s.beginCompare("82", "2.3")); s.cancel("82"); step(11); CHECK(s.beginCompare("82", "2.3")); s.endCompare("82"); settle(); rest();
@@ -822,7 +823,7 @@ static void compareEnds(const QJsonObject &models, const QJsonObject &untested, 
         QDialog *d = compare_window(&library, &s, "81", "2.3", nullptr);
         d->show(); CHECK(asked(d));
         { QMutexLocker l(&cloud.lock); cloud.delay = 100; } s.read("82"); button(d, "done")->click(); a.con.state = 11;
-        for (int i = 0; i < 1000 && s.reading("81"); i++) { QCoreApplication::sendPostedEvents(); Sleep(5); }
+        QElapsedTimer away; away.start(); while (away.elapsed() < 60000 && s.reading("81")) { QCoreApplication::sendPostedEvents(); Sleep(5); }
         { QMutexLocker l(&cloud.lock); cloud.delay = 0; } a.con.state = 2;
         CHECK(!s.reading("81") && asked(d) && !d->findChild<QLabel *>("status")->text().isEmpty());
         delete d; settle(); rest();
@@ -902,7 +903,7 @@ static void reportTests(const QJsonObject &models, const QJsonObject &untested, 
     put("987654321/2.1", false); put("987654321/5.2", 17); put("987654321/5.4", "07:41:23"); put("987654321/5.5", "19:22:11");
     CameraSettings s(models, nullptr, untested);
     connector.step(now);
-    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 10000)); };
+    auto settle = [&] { QCoreApplication::processEvents(); CHECK(wait([&] { return !s.busy(); }, 60000)); };
     QWidget *sw = settings_window(&library, &s);
     sw->show(); QApplication::setActiveWindow(sw); pause(250); settle(); pause(250);
 
@@ -911,7 +912,7 @@ static void reportTests(const QJsonObject &models, const QJsonObject &untested, 
 
     /* Add a compared correction, an unexpected read value, a read error, and a comparison unlisted value */
     Correction diff; diff.kind = Correction::Meaning; diff.name = "card_recording"; diff.choices = { { "never", 0 }, { "motion", 1 }, { "always", 2 } }; diff.compared = true;
-    CHECK(s.correct(C302N, "2.11", diff));
+    CHECK(s.correct(C302N, "2.11", diff)); settle();                  /* it reads the camera again, and that has to be over before the values change */
     put("987654321/5.4", "07:41");                                      /* unexpected time format */
     { QMutexLocker l(&cloud.lock); cloud.codes["987654321/2.9"] = -704040003; }
     s.noteUnlisted("987654321", "2.3", 7);

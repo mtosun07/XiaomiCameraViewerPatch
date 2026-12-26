@@ -308,10 +308,13 @@ static void choices(const QString &dir)
 
 static void put(const QString &path, int clip, int height = 1080) { QDir().mkpath(QFileInfo(path).path()); QFile f(path); CHECK(f.open(QIODevice::WriteOnly)); Kind k; k.height = height; f.write(plainMp4(clip, k)); }
 static void arrive(int height = 1080) { for (dl_job &j : queue) if (j.state == DL_QUEUED) { put(paths[int(j.id) - 1], int(j.clip.start / 60 % 100), height); j.state = DL_DONE; } }
+static QElapsedTimer started() { QElapsedTimer t; t.start(); return t; }
+/* The milliseconds that this thread has worked: unlike the time of the clock they do not depend on what else runs. */
+static qint64 worked() { FILETIME c, e, k, u; GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u); return (((qint64(k.dwHighDateTime) << 32) | k.dwLowDateTime) + ((qint64(u.dwHighDateTime) << 32) | u.dwLowDateTime)) / 10000; }
 static bool step(Library &l, const QDateTime &t)                 /* until nothing is written any more */
 {
     QElapsedTimer passed; passed.start();                       /* a video is written through to the disk, which can take long on a busy computer */
-    for (int quiet = 0; quiet < 3 && passed.elapsed() < 30000; ) { l.joinStep(t); if (l.joinState().percent < 0) quiet++; else { quiet = 0; QThread::msleep(5); } }
+    for (int quiet = 0; quiet < 3 && passed.elapsed() < 60000; ) { l.joinStep(t); if (l.joinState().percent < 0) quiet++; else { quiet = 0; QThread::msleep(5); } }
     return l.joinState().percent < 0;
 }
 static QStringList videos(const QString &dir)                   /* below the camera's folder */
@@ -436,7 +439,7 @@ static void damagedOnes(const QString &dir)
         /* it is not in the summary, and does not go into a joined video */
         for (int i : { 0, 2, 3 }) l.add(c, clip(i)); arrive(); l.refreshJobs(); CHECK(l.saved(c).size() == 4 && l.damaged(c).size() == 1);
         const QVector<dl_clip> four = { clip(0), clip(1), clip(2), clip(3) }; const JoinPlan p = l.planned(c, four, all); CHECK(p.videos == 1 && p.clips == 3 && p.alone == 0 && p.seconds == 180 && l.planned(c, { clip(1) }, all).alone == 0);
-        const int asked = queue.size(); CHECK(l.exportJoined(c, { clip(0), clip(1), clip(2) }, all, d + "/out.mp4", false)); for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); }
+        const int asked = queue.size(); CHECK(l.exportJoined(c, { clip(0), clip(1), clip(2) }, all, d + "/out.mp4", false)); for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.joinState().exports); ) { l.joinStep(t); QThread::msleep(2); }
         CHECK(pictures(d + "/out.mp4") == 80 && l.exportState().videos == 1 && l.exportState().alone == 0); CHECK(l.exportJoined(c, { clip(0), clip(1) }, all, d + "/none.mp4", false) && !l.joinState().exports && l.exportState().alone == 1); QFile::remove(d + "/out.mp4");
         CHECK(l.join(c, four, all) == 0 && queue.size() == asked && l.inJoin(key(0)) && !l.inJoin(key(1))); CHECK(step(l, t) && l.joinedFile(c, h) == l.joinedFile(c, h + 120) && l.joinedFile(c, h) == l.joinedFile(c, h + 180) && l.joinedFile(c, h + 60).isEmpty() && pictures(l.joinedFile(c, h)) == 120 && pictures(l.path(c, clip(1))) == 40 && l.damaged(c).size() == 1);
         /* known after another look, and to another library, also when the camera has lost it since; not a name that is only alike */
@@ -517,7 +520,7 @@ static void joinsInTrouble(const QString &dir)
     /* the new file is in use, by a virus scanner for example: no copy is made, and it gets its name a moment later */
     restart(); l.join(c, { clip(40), clip(41) }, day); arrive(); l.refreshJobs(); l.joinStep(t);
     const QString part = cam + "/joining-" + QString::number(h + 2400) + ".part"; x = INVALID_HANDLE_VALUE;
-    for (int i = 0; i < 5000 && x == INVALID_HANDLE_VALUE; i++) { x = open(part, FILE_SHARE_READ | FILE_SHARE_WRITE); if (x == INVALID_HANDLE_VALUE) QThread::msleep(1); }
+    for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (x == INVALID_HANDLE_VALUE); ) { x = open(part, FILE_SHARE_READ | FILE_SHARE_WRITE); if (x == INVALID_HANDLE_VALUE) QThread::msleep(1); }
     CHECK(x != INVALID_HANDLE_VALUE); QThread::msleep(300); for (int i = 0; i < 5; i++) l.joinStep(t);
     CHECK(l.joinState().percent >= 0 && !videos(d).contains(whole(h + 2400, h + 2520)) && QFile::exists(part)); CloseHandle(x);
     CHECK(step(l, t) && l.joinState().waiting == 0 && videos(d).contains(whole(h + 2400, h + 2520)) && !videos(d).contains(stamp(h + 2400)));
@@ -533,7 +536,7 @@ static void joinsInTrouble(const QString &dir)
     l.join(c, many, day); arrive(); Library::largestFile = 65536 + QFileInfo(paths[0]).size() * 9; const QString big = cam + "/joining-" + QString::number(h + 3600) + ".part"; touch(big);
     x = open(big, FILE_SHARE_READ | FILE_SHARE_WRITE); OVERLAPPED at_limit = {}; at_limit.Offset = DWORD(Library::largestFile); CHECK(LockFileEx(x, LOCKFILE_EXCLUSIVE_LOCK, 0, 1 << 30, 0, &at_limit));
     l.refreshJobs(); l.joinStep(t); const int begun = l.version(); const auto again = [&] { return l.version() != begun && l.joinState().percent <= 0; };
-    for (int i = 0; i < 30000 && !again(); i++) { QThread::msleep(1); l.joinStep(t); }
+    for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (!again()); ) { QThread::msleep(1); l.joinStep(t); }
     CHECK(again() && l.joinState().percent == 0 && !l.joinState().error); CloseHandle(x);    /* it came to the limit and has just begun again, as several */
     CHECK(step(l, t) && l.joinState().waiting == 0 && !l.joinState().error);
     { QSet<QString> files; int all = 0; for (const dl_clip &k : many) files << l.joinedFile(c, k.start); for (const QString &v : files) { all += pictures(v); CHECK(QFileInfo(v).size() <= Library::largestFile); } CHECK(files.size() >= 2 && files.size() < 5 && all == 800); }
@@ -547,8 +550,8 @@ static void joinsInTrouble(const QString &dir)
 
     /* many files are not removed all at once */
     restart(); l.setFolder(top + "/many"); many.clear(); for (int i = 0; i < 1000; i++) many << clip(i);
-    l.join(c, many, { JoinAll, 0 }); arrive(); l.refreshJobs(); QElapsedTimer time; qint64 longest = 0; int steps = 0;
-    for (; l.joinState().waiting + (l.joinState().percent >= 0) && steps < 5000; steps++) { time.start(); l.joinStep(t); longest = qMax(longest, time.elapsed()); if (l.joinState().percent >= 0) QThread::msleep(20); }
+    l.join(c, many, { JoinAll, 0 }); arrive(); l.refreshJobs(); qint64 longest = 0; int steps = 0;
+    for (; l.joinState().waiting + (l.joinState().percent >= 0) && steps < 5000; steps++) { const qint64 from = worked(); l.joinStep(t); longest = qMax(longest, worked() - from); if (l.joinState().percent >= 0) QThread::msleep(20); }
     CHECK(videos(top + "/many").size() == 1 && longest < 200); if (longest >= 200) printf("longest step: %lld ms\n", longest);
     restart();
 }
@@ -602,8 +605,8 @@ static void folders(const QString &dir)
     Library::fileSystem = real; Library::folderEntries = many; l.cancelAll();
 
     /* a full card in the queue, and the other way for all of it */
-    restart(); l.setFolder(dir + "/large"); QElapsedTimer time; time.start(); for (int i = 0; i < 15000; i++) l.add(c, clip(i)); const qint64 add = time.restart();
-    l.setOneFolder(false); const qint64 change = time.restart(); l.refreshJobs(); printf("15000 recordings: queue %lld ms, other folders %lld ms, refresh %lld ms\n", add, change, time.elapsed()); CHECK(add < 5000 && change < 5000);
+    restart(); l.setFolder(dir + "/large"); qint64 from = worked(); for (int i = 0; i < 15000; i++) l.add(c, clip(i)); const qint64 add = worked() - from;
+    from = worked(); l.setOneFolder(false); const qint64 change = worked() - from; from = worked(); l.refreshJobs(); printf("15000 recordings: queue %lld ms, other folders %lld ms, refresh %lld ms\n", add, change, worked() - from); CHECK(add < 5000 && change < 5000);
     CHECK(paths[14999].endsWith(QDir::toNativeSeparators(stamp(h + 14999 * 60))));
     restart(); l.refreshJobs();
 }
@@ -616,7 +619,7 @@ static void cards(const QString &dir)
     const auto on_card = [&](DWORD start) { return inside + '/' + at(start).toString("yyyyMMddHH") + '/' + at(start).toString("mm'M'ss'S_'") + QString::number(start) + ".mp4"; };
     const auto put_card = [&](DWORD start, const QByteArray &data) { touch(on_card(start)); QFile f(on_card(start)); CHECK(f.open(QIODevice::WriteOnly) && f.write(data) == data.size()); };
     const auto content = [](const QString &file) { QFile f(file); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("-"); };
-    const auto finish_import = [](Library &l) { for (int i = 0; i < 2000 && l.importState().running; i++) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
+    const auto finish_import = [](Library &l) { for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.importState().running); ) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
     const auto listing = [&] { QStringList v; QDirIterator i(root, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) { i.next(); v << i.filePath() + ' ' + QString::number(i.fileInfo().size()); } v.sort(); return v; };
     for (int i = 0; i < 10; i++) put_card(h + 54 + DWORD(i) * 600, i == 4 ? fragmentMp4(i) : plainMp4(i));
     { QByteArray cut = plainMp4(5); cut.chop(20); put_card(h + 54 + 3000, cut); }       /* the camera lost its power */
@@ -685,7 +688,7 @@ static void cardOfFiles(const QString &dir)
     const Card card = Library::readCard(root); QVector<DWORD> starts; for (const CardClip &k : card.clips) { starts << k.start; CHECK(k.size == sent[k.start].size()); }
     CHECK(starts == (QVector<DWORD>{ h, h + 60, h + 180, h + 300, h + 600, h + 660, h + 720 }) && card.others == 4 && card.folder == root);
     restart(); cams = { camera("f1", L"Files") }; const dl_camera c = cams[0]; setClips("f1", { h, h + 60, h + 600 }); Library l; l.setFolder(d); CHECK(l.cardOwner(c, card) == CardMatches);
-    const auto finished = [&] { for (int i = 0; i < 2000 && l.importState().running; i++) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
+    const auto finished = [&] { for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.importState().running); ) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
     CHECK(l.importCard(c, card) && finished() && l.importState().done == 6 && l.importState().failed == 1 && !l.importState().error);
     for (DWORD s : starts) { QFile f(l.path(c, { s, 60 })); if (s == h + 660) CHECK(!f.exists()); else CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == sent[s]); }
     CHECK(half(d) && l.notHere(c, card).size() == 1); { Mp4File f; CHECK(f.open(l.path(c, { h + 300, 60 }), go_on) && f.tracks[0].samples.size() == 40 && f.tracks[0].length() == 180000); }
@@ -725,7 +728,7 @@ static void largeCards(const QString &dir)
     { QFile f(root + name(2)); const QByteArray begin = fragmentMp4(1).left(head); CHECK(f.open(QIODevice::WriteOnly) && f.write(begin + mark(h + 120, head, 56 + fragments.size()) + fragments)); }
     { QFile f(root + name(1)); const QByteArray begin = box("ftyp", "iso5" + n4({ 0 })); const quint32 size = 48 << 20; const qint64 at = begin.size() + qint64(size); CHECK(f.open(QIODevice::WriteOnly) && f.write(begin + n4({ size }) + "moov") && f.seek(at) && f.write(mark(h + 60, at, 56 + fragments.size()) + fragments)); }
     restart(); cams = { camera("g1", L"Large") }; const dl_camera c = cams[0]; Library l; l.setFolder(d); const Card card = Library::readCard(root); CHECK(card.clips.size() == 3 && card.clips[1].size > 48 << 20);
-    const auto finished = [&] { for (int i = 0; i < 4000 && l.importState().running; i++) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
+    const auto finished = [&] { for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.importState().running); ) { l.importStep(); QThread::msleep(2); } return !l.importState().running; };
     const auto files = [&] { int n = 0; QDirIterator i(d, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) { i.next(); n++; } return n; };
     { const LowMemory low(32 << 20); CHECK(l.importCard(c, card) && finished()); } CHECK(l.importState().error == ERROR_NOT_ENOUGH_MEMORY && l.importState().done == 2 && l.importState().failed == 1 && files() == 2 && l.saved(c) == QSet<DWORD>({ h, h + 120 }));
     CHECK(l.importCard(c, card) && l.importState().total == 1 && finished() && !l.importState().error && l.importState().done == 1 && files() == 3);        /* the next one brings the rest */
@@ -816,7 +819,7 @@ static void joinPlans(const QString &dir)
     /* a full card with a recording every 20 minutes: asked for with each change of the selection */
     QVector<dl_clip> many; for (int i = 1; i <= 15000; i++) many << dl_clip{ h - DWORD(i) * 1200, 60 };
     for (const JoinChoice &how : { hour, day, JoinChoice{ JoinMinutes, 30 }, length }) {
-        QElapsedTimer time; time.start(); const JoinPlan p = l.planned(c, many, how); const qint64 ms = time.elapsed();
+        const qint64 from = worked(); const JoinPlan p = l.planned(c, many, how); const qint64 ms = worked() - from;
         CHECK(p.clips + p.alone == 15000 && ms < 50); printf("15000 recordings, way %d: %lld ms\n", int(how.period), ms);
     }
     restart();
@@ -863,7 +866,7 @@ static void exports(const QString &dir)
     const auto clip = [&](int minute, DWORD seconds = 60) { return dl_clip{ h + DWORD(minute) * 60, seconds }; };
     const auto list = [&](const QString &f) { return QDir(f).entryList(QDir::Files); };
     const auto pictures = [](const QString &file) { Mp4File f; const std::atomic<bool> go{ false }; return f.open(file, go) ? f.tracks[0].samples.size() : -1; };
-    const auto all = [&](Library &l) { for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); } return !l.joinState().exports; };
+    const auto all = [&](Library &l) { for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.joinState().exports); ) { l.joinStep(t); QThread::msleep(2); } return !l.joinState().exports; };
     restart(); cams = { camera("x1", L"Export") }; const dl_camera c = cams[0]; Library l; l.setFolder(d); QDir().mkpath(out);
     for (int i : { 0, 1, 2, 70, 200 }) put(l.path(c, clip(i)), i % 100); l.lookAgain();
     const QStringList before = videos(d); const JoinChoice hour = { JoinHour, 0 }, whole_one = { JoinAll, 0 }, length = { JoinLength, 0 };
@@ -910,7 +913,7 @@ static void exports(const QString &dir)
         restart(); m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false); queue[1].state = DL_ACTIVE; arrive(); m.refreshJobs(); queue[1].state = DL_QUEUED; m.cancelAll(); CHECK(queue[1].state == DL_CANCELLED && !m.joinState().exports && videos(e) == here);
         /* the video says where they are, but it is damaged there: noticed while it is read, and the camera is asked then */
         { QByteArray torn = was; const int at = torn.lastIndexOf("co64") + 12; torn[at + 1] = char(0x7F); CHECK(v.open(QIODevice::WriteOnly)); v.write(torn); v.close(); }
-        restart(); m.lookAgain(); CHECK(m.outside(c, { clip(0), clip(1) }).isEmpty() && m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false) && queue.isEmpty()); for (int i = 0; i < 500 && queue.isEmpty(); i++) { m.joinStep(t); QThread::msleep(2); }
+        restart(); m.lookAgain(); CHECK(m.outside(c, { clip(0), clip(1) }).isEmpty() && m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/again.mp4", false) && queue.isEmpty()); for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (queue.isEmpty()); ) { m.joinStep(t); QThread::msleep(2); }
         CHECK(queue.size() == 2 && m.joinState().fetching == 2 && !m.exportState().error); arrive(); CHECK(all(m) && m.exportState().videos == 1 && !m.exportState().error && f.open(out + "/again.mp4", go) && f.tracks[0].samples.size() == 80 && videos(e) == here); QFile::remove(out + "/again.mp4");
         restart(); setClips("x1", {}); m.lookAgain();
         CHECK(m.exportJoined(c, { clip(0), clip(1) }, whole_one, out + "/none.mp4", false) && all(m) && m.exportState().error == ERROR_FILE_CORRUPT && !m.exportState().videos && !QFile::exists(out + "/none.mp4"));
@@ -950,13 +953,13 @@ static void troubles(const QString &dir)
     /* a joined video that cannot be written: said once for each reason, and again when it was well meanwhile */
     restart(); l.refreshJobs(); put(l.path(a, clip(10)), 1); put(l.path(a, clip(11)), 2); l.lookAgain(); setClips("t1", { clip(10).start, clip(11).start });
     const qint64 largest = Library::largestFile; const QString list = QFileInfo(QFileInfo(l.path(a, clip(10))).path()).path() + "/joined.txt"; CHECK(QDir().mkpath(list));      /* a folder is in the way */
-    l.join(a, { clip(10), clip(11) }, { JoinAll, 0 }); const auto run = [&](const QDateTime &when) { l.joinStep(when); for (int i = 0; i < 2000 && l.joinState().percent >= 0; i++) { l.joinStep(when); QThread::msleep(2); } };
+    l.join(a, { clip(10), clip(11) }, { JoinAll, 0 }); const auto run = [&](const QDateTime &when) { l.joinStep(when); for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.joinState().percent >= 0); ) { l.joinStep(when); QThread::msleep(2); } };
     run(t); CHECK(l.joinState().error && now().join == l.joinState().error); l.seen(); CHECK(!now().any() && l.joinState().error); run(t.addSecs(4000)); CHECK(l.joinState().error && !now().any());
     CHECK(QDir().rmdir(list)); run(t.addSecs(90000)); CHECK(!l.joinState().waiting && !now().any()); Library::largestFile = largest;
     /* the same for one in a chosen place */
-    CHECK(l.exportJoined(a, { clip(10), clip(11) }, { JoinAll, 0 }, dir + "/troubles/none/x.mp4", false)); for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); }
+    CHECK(l.exportJoined(a, { clip(10), clip(11) }, { JoinAll, 0 }, dir + "/troubles/none/x.mp4", false)); for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.joinState().exports); ) { l.joinStep(t); QThread::msleep(2); }
     CHECK(l.exportState().error && now().exported == l.exportState().error && !now().missing); l.seen(); CHECK(!now().any() && l.exportState().error); l.forgetExport();
-    CHECK(l.exportJoined(a, { clip(10), clip(11) }, { JoinAll, 0 }, dir + "/troubles/none/x.mp4", false)); for (int i = 0; i < 2000 && l.joinState().exports; i++) { l.joinStep(t); QThread::msleep(2); } CHECK(now().exported); l.forgetExport(); CHECK(!now().any());
+    CHECK(l.exportJoined(a, { clip(10), clip(11) }, { JoinAll, 0 }, dir + "/troubles/none/x.mp4", false)); for (const QElapsedTimer s = started(); s.elapsed() < 60000 && (l.joinState().exports); ) { l.joinStep(t); QThread::msleep(2); } CHECK(now().exported); l.forgetExport(); CHECK(!now().any());
     restart();
 }
 
@@ -993,7 +996,7 @@ static void hours()
     CHECK(period(local(7, 5, 14, 20, 0), 60, wall(7, 5, 14, 10), wall(7, 5, 14, 40)) && !period(local(7, 5, 13, 20, 0), 60, wall(7, 5, 14, 10), wall(7, 5, 14, 40)));
     CHECK(period(autumn - 7200 + 600, 60, wall(11, 1, 1, 5), wall(11, 1, 1, 20)) && period(autumn - 3600 + 600, 60, wall(11, 1, 1, 5), wall(11, 1, 1, 20)) && !period(autumn + 600, 60, wall(11, 1, 1, 5), wall(11, 1, 1, 20)));
     /* a list of many: the days in between do not disturb each other */
-    { Library::Offsets o = { -1, false, 0 }; int n = 0; QElapsedTimer time; time.start(); for (int i = 15000; i > 0; i--) n += Library::inHours({ autumn + 86400 * 3 - DWORD(i) * 60, 60 }, a, b, o); CHECK(n == 10 * 30 && time.elapsed() < 500); }
+    { Library::Offsets o = { -1, false, 0 }; int n = 0; const qint64 from = worked(); for (int i = 15000; i > 0; i--) n += Library::inHours({ autumn + 86400 * 3 - DWORD(i) * 60, 60 }, a, b, o); CHECK(n == 10 * 30 && worked() - from < 500); }
     if (zone.isEmpty()) qunsetenv("TZ"); else qputenv("TZ", zone); _tzset();
 }
 

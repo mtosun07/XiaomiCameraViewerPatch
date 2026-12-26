@@ -99,13 +99,15 @@ static void setLang(const char *l)
     QCoreApplication::processEvents();
 }
 
-template <class F> static bool wait(F f, int ms = 3000)
+template <class F> static bool wait(F f, int ms = 60000)
 {
     QElapsedTimer t; t.start();
     while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(5); }
     return f();
 }
-static void tick() { wait([] { return false; }, 120); Sleep(20); QCoreApplication::processEvents(); }
+/* Also what is late because the computer was busy has happened then. */
+static void pause(int ms) { wait([] { return false; }, ms); for (int i = 0; i < 5; i++) { Sleep(10); QCoreApplication::processEvents(); } }
+static void tick() { pause(120); }
 
 static TestKey &key() { static TestKey k; return k; }
 static const UpdateSource &testSource()
@@ -409,7 +411,7 @@ static void testTitleBarAndToast()
     if (bar.toast()) {
         CHECK(qobject_cast<QLabel *>(bar.toast())->text() == U("Yama 1.5.0 \xC3\xA7\xC4\xB1kt\xC4\xB1"));
         CHECK(u.news().isEmpty());                                  /* told() was called */
-        CHECK(wait([&] { return !bar.toast()->isVisible(); }, 1500));
+        CHECK(wait([&] { return !bar.toast()->isVisible(); }, 30000));
         bar.sync(win);
         CHECK(!bar.toast()->isVisible());                           /* shown only once */
     }

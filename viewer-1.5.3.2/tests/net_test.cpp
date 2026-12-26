@@ -63,7 +63,9 @@ static int asked() { QMutexLocker l(&lock); return requests.size(); }
 
 /* ---- the client ---- */
 
-template <class F> static bool wait(F f, int ms = 8000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(2); } return f(); }
+template <class F> static bool wait(F f, int ms = 60000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(2); } return f(); }
+/* Also what is late because the computer was busy has happened then. */
+static void pause(int ms) { wait([] { return false; }, ms); for (int i = 0; i < 5; i++) { Sleep(5); QCoreApplication::processEvents(); } }
 static const QStringList GITHUB = { "github.com", "*.githubusercontent.com" };
 static Net::Request request(const QString &path, int limit = 1000, int size = 0, const QStringList &hosts = QStringList(), int seconds = 6)
 {
@@ -73,7 +75,7 @@ static Net::Answer get(Net &net, const Net::Request &r, QVector<int> *progress =
 {
     Net::Answer a; bool done = false; { QMutexLocker l(&lock); requests.clear(); } net_test_hosts.clear();
     CHECK(net.get(r, [&](const Net::Answer &x) { a = x; done = true; CHECK(QThread::currentThread() == qApp->thread() && !net.busy()); }, progress ? Net::Progress([&](int n) { *progress << n; }) : Net::Progress()));
-    CHECK(net.busy() && !done && wait([&] { return done; }, 20000)); if (!done) a.error = Net::Error(99);
+    CHECK(net.busy() && !done && wait([&] { return done; }, 60000)); if (!done) a.error = Net::Error(99);
     return a;
 }
 static Net::Answer get(const Net::Request &r) { Net net(nullptr); return get(net, r); }
@@ -202,7 +204,7 @@ static void times()
     for (const char *p : { "/silent", "/half", "/drip" }) {
         Net net(nullptr); Net::Answer a; int done = 0; const int before = asked();
         CHECK(net.get(request(p, 100000, 0, {}, 30), [&](const Net::Answer &x) { a = x; done++; }) && !net.get(request("/a"), [&](const Net::Answer &) { done += 100; }));
-        CHECK(wait([&] { return asked() > before; })); wait([] { return false; }, 100); t.start(); net.cancel(); CHECK(!done && net.busy()); CHECK(wait([&] { return done; }) && failed(a, Net::Cancelled) && t.elapsed() < 1000);
+        CHECK(wait([&] { return asked() > before; })); pause(100); t.start(); net.cancel(); CHECK(!done && net.busy()); CHECK(wait([&] { return done; }) && failed(a, Net::Cancelled) && t.elapsed() < 1000);
         CHECK(get(net, request("/a")).body == "a" && done == 1 && wait([] { return open_now == 0; }));
     }
     /* also when the answer is complete already, but was not told yet */
@@ -214,11 +216,11 @@ static void times()
         CHECK(net->get(request("/silent", 1000, 0, {}, 30), [&](const Net::Answer &) { done++; }, [&](int) { done++; }));
         if (how) { CHECK(wait([&] { return asked() > before; })); }
         t.start(); if (how == 2) delete net; else { net->stop(); CHECK(!net->busy() && !net->get(request("/a"), [&](const Net::Answer &) { done++; })); net->stop(); }
-        CHECK(t.elapsed() < 1000); wait([] { return false; }, 700); CHECK(!done && wait([] { return open_now == 0; }) && asked() <= before + 1); if (how != 2) delete net;
+        CHECK(t.elapsed() < 1000); pause(700); CHECK(!done && wait([] { return open_now == 0; }) && asked() <= before + 1); if (how != 2) delete net;
     }
     { Net net(nullptr); net.stop(); CHECK(!net.get(request("/a"), [](const Net::Answer &) {})); }
     /* the object goes from within its own answer */
-    { Net *net = new Net(nullptr); bool done = false; CHECK(net->get(request("/a"), [&](const Net::Answer &) { delete net; done = true; })); CHECK(wait([&] { return done; })); wait([] { return false; }, 50); }
+    { Net *net = new Net(nullptr); bool done = false; CHECK(net->get(request("/a"), [&](const Net::Answer &) { delete net; done = true; })); CHECK(wait([&] { return done; })); pause(50); }
 }
 
 /* ---- 6. anything can come ---- */

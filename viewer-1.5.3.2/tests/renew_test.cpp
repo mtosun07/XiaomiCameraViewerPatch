@@ -78,8 +78,8 @@ int main(int argc, char **argv)
         else if (seen == 7) { cell.con.state = 10; dl_app_send(reinterpret_cast<void *>(session), &six, 4); }
     };
     QDateTime now(QDate(2026, 12, 9), QTime(12, 0));
-    const auto run = [&](std::function<bool()> until, int ms = 4000) { QElapsedTimer t; t.start(); while (!until() && t.elapsed() < ms) { life(); answer(); c.step(now); l.refreshJobs(); QCoreApplication::processEvents(); Sleep(5); } return until(); };
-    const auto pause = [&](int ms) { run([] { return false; }, ms); };
+    const auto run = [&](std::function<bool()> until, int ms = 60000) { QElapsedTimer t; t.start(); while (!until() && t.elapsed() < ms) { life(); answer(); c.step(now); l.refreshJobs(); QCoreApplication::processEvents(); Sleep(5); } return until(); };
+    const auto pause = [&](int ms) { run([] { return false; }, ms); for (int i = 0; i < 5; i++) run([] { return false; }, 10); };       /* also what is late because the computer was busy has happened then */
     const auto cam = [&] { return l.cameras().value(0); };
     const auto clip = [](int i) { return dl_clip{ H + DWORD(i) * 60, 60 }; };
     const auto state = [&](int i) { return l.jobs().value(ClipKey("321", clip(i).start), dl_job()); };

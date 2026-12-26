@@ -77,18 +77,26 @@ $env:PATH = "$QtDir\bin;$env:PATH"
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QT_QPA_FONTDIR = "$env:windir\Fonts"
 $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$QtDir\plugins\platforms"
+$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew', 'net', 'update', 'update_window'
+# The tests measure times. So none of them runs while something is compiled, and only as many at once as the computer has room for.
+$cores = [Environment]::ProcessorCount
+$built = @($groups | ForEach-Object -ThrottleLimit ([Math]::Max(2, $cores / 2)) -Parallel {
+    Set-Location "$using:WorkDir\$_"
+    $out = @(& cmd.exe /c '.\b.cmd' 2>&1)
+    [pscustomobject]@{ Name = $_; Code = [int]($LASTEXITCODE -ne 0); Text = $out }
+})
 $run = {
     $d = "$using:WorkDir\$_"
-    Set-Location $d
-    $out = @(& cmd.exe /c '.\b.cmd' 2>&1)
-    if ($LASTEXITCODE) { [pscustomobject]@{ Name = $_; Code = 1; Text = $out }; return }
     $p = Start-Process "$d\test.exe" "`"$d-files`"" -WorkingDirectory $d -PassThru -NoNewWindow -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt"
     $null = $p.Handle
-    if (-not $p.WaitForExit(240000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
+    if (-not $p.WaitForExit(900000)) { $p.Kill(); $code = 'timeout' } else { $code = $p.ExitCode }
     [pscustomobject]@{ Name = $_; Code = $code; Text = @(Get-Content "$d\out.txt") + @(Get-Content "$d\err.txt") }
 }
-$groups = 'core', 'mp4', 'library', 'connect', 'view', 'app', 'cameras', 'settings', 'panel', 'untested', 'compare', 'video', 'renew', 'net', 'update', 'update_window'
-$results = @($groups | Where-Object { $_ -ne 'core' } | ForEach-Object -Parallel $run)
-$results += @($groups | Where-Object { $_ -eq 'core' } | ForEach-Object -Parallel $run)      # alone: its times are very short
+$results = @($built | Where-Object Code)
+$ready = @($built | Where-Object Code -EQ 0 | ForEach-Object Name)
+$alone = 'core', 'renew'                                        # their times are very short
+$long = 'app', 'cameras', 'library'                             # first, so that nothing is left waiting for them at the end
+$results += @(@($long | Where-Object { $_ -in $ready }) + @($ready | Where-Object { $_ -notin $long + $alone }) | ForEach-Object -ThrottleLimit ([Math]::Min(8, [Math]::Max(2, $cores - 1))) -Parallel $run)
+$results += @($alone | Where-Object { $_ -in $ready } | ForEach-Object -ThrottleLimit 1 -Parallel $run)
 $results | Sort-Object Name | ForEach-Object { Write-Host "[$($_.Name)] exit $($_.Code)"; $_.Text | ForEach-Object { Write-Host "  $_" } }
 if ($results.Code -ne 0) { exit 1 }

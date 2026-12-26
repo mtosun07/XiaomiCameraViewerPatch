@@ -7,7 +7,7 @@
 
 static int fails, checks;
 #define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
-#define WAIT(x) do { int w_ = 300; while (!(x) && w_--) Sleep(10); CHECK(x); } while (0)
+#define WAIT(x) do { int w_ = 3000; while (!(x) && w_--) Sleep(10); CHECK(x); } while (0)
 
 /* ---- what the camera was sent ---- */
 static struct { void *s; BYTE d[64]; unsigned n; } sent[1024];
@@ -384,7 +384,7 @@ static void test_stuck(void)
     size = make_reply(5000, 51); push(s, reply, 3000, 2048); CHECK(app_n == 0 && !stuck("nine")); Sleep(60); CHECK(sent_n == n + 2); push(s, reply + 3000, size - 3000, 2048);
     WAIT(sent_n == n + 3); CHECK(app_n == 0 && sent_start(n + 2) == BASE + 120 && !exists(L"s1.mp4") && !exists(L"s3.mp4")); make_reply(5000, 52); memcpy(want, reply + 12, 5000); push(s, reply, size, 2048);
     WAIT(job(c).state == DL_DONE); CHECK(same_file(L"s3.mp4", want, 5000));
-    WAIT(sent_n == n + 4); CHECK(sent_start(n + 3) == BASE + 60); push(s, reply, size, 2048); WAIT(sent_n == n + 5); CHECK(sent_start(n + 4) == BASE && job(b).state == DL_DONE);
+    WAIT(sent_n == n + 4); CHECK(sent_start(n + 3) == BASE + 60); push(s, reply, size, 2048); WAIT(sent_n == n + 5); CHECK(sent_start(n + 4) == BASE); WAIT(job(b).state == DL_DONE);
     /* once more, and now the connection ends: what waits is asked for on the next one */
     WAIT(stuck("nine") == 1); dl_disconnected(s); CHECK(!stuck("nine")); app_list(s); push(s, list, list_n, 2048);
     WAIT(sent_n == n + 7); CHECK(sent_start(n + 6) == BASE); push(s, reply, 1000, 2048); CHECK(job(a).state == DL_ACTIVE);

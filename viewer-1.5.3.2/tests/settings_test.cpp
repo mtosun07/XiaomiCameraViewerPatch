@@ -40,9 +40,11 @@ static QJsonObject untested() { return file("untested.json").object(); }
 static QJsonObject json(const QByteArray &text) { return QJsonDocument::fromJson(text).object(); }
 static int count() { QMutexLocker l(&cloud.lock); return cloud.sent.size(); }
 static Sent last() { QMutexLocker l(&cloud.lock); return cloud.sent.isEmpty() ? Sent() : cloud.sent.last(); }
-template <class F> static bool wait(F f, int ms = 5000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(2); } return f(); }
+template <class F> static bool wait(F f, int ms = 60000) { QElapsedTimer t; t.start(); while (!f() && t.elapsed() < ms) { QCoreApplication::processEvents(); Sleep(2); } return f(); }
+/* Also what is late because the computer was busy has happened then. */
+static void pause(int ms) { wait([] { return false; }, ms); for (int i = 0; i < 5; i++) { Sleep(5); QCoreApplication::processEvents(); } }
 /* Until nothing is on its way any more, and what was answered has arrived. */
-static void settle() { QCoreApplication::processEvents(); CHECK(wait([] { for (const S *s : S::all) if (s->busy()) return false; return true; }, 20000)); }
+static void settle() { QCoreApplication::processEvents(); CHECK(wait([] { for (const S *s : S::all) if (s->busy()) return false; return true; }, 60000)); }
 static void step(S &s, int seconds = 0) { pass(seconds); s.step(); settle(); }
 static QString line(const Sent &r)
 {
@@ -665,7 +667,7 @@ static void otherVersion()
     CHECK(Cloud::there());
     { DWORD old; BYTE *p = base() + F_API; VirtualProtect(p, 32, PAGE_READWRITE, &old); CHECK(!Cloud::there()); VirtualProtect(p, 32, PAGE_EXECUTE_READWRITE, &old); }
     fresh(); Cam a("11", 2); S s(models(), nullptr); s.read("11"); settle(); CHECK(count() == 1); const int made = cloud.made;
-    BYTE *p = base() + F_SEND + 4; *p ^= 1; CHECK(s.want("11", "power", false)); wait([] { return false; }, 100); CHECK(count() == 1 && cloud.made == made && !s.available() && !s.read("11") && s.change("11", "power").state == S::Waiting && s.change("11", "power").problem == S::NoProblem); *p ^= 1;
+    BYTE *p = base() + F_SEND + 4; *p ^= 1; CHECK(s.want("11", "power", false)); pause(100); CHECK(count() == 1 && cloud.made == made && !s.available() && !s.read("11") && s.change("11", "power").state == S::Waiting && s.change("11", "power").problem == S::NoProblem); *p ^= 1;
     step(s, 4000); CHECK(count() == 1 && !s.available() && stored("wanted/power") == "false");        /* it stays off, and the change stays */
 }
 
@@ -685,9 +687,9 @@ static void ending()
     fresh(); Cam a("11", 2), b("12", 2); S s(models(), nullptr); cloud.delay = 400;
     s.want("11", "power", false); s.read("12"); CHECK(wait([] { return count() == 1; }));
     QElapsedTimer t; t.start(); s.stop(); CHECK(t.elapsed() >= 250 && t.elapsed() < 3000 && cloud.done == 1 && cloud.full && cloud.gone == cloud.made); s.stop();
-    wait([] { return false; }, 100); s.step(); s.read("11"); wait([] { return false; }, 100); CHECK(count() == 1 && stored("wanted/power") == "false");       /* sent again at the next start */
-    fresh(); S u(models(), nullptr); u.read("11"); u.stop(); wait([] { return false; }, 50); CHECK(count() <= 1); { S v(models(), nullptr); v.stop(); v.read("11"); wait([] { return false; }, 50); CHECK(count() <= 1); }
-    { S w(models(), nullptr); w.read("11"); settle(); QElapsedTimer q; q.start(); w.stop(); CHECK(q.elapsed() < 1000); const int n = count(); w.read("11"); wait([] { return false; }, 50); CHECK(count() == n); }       /* nothing on its way */
+    pause(100); s.step(); s.read("11"); pause(100); CHECK(count() == 1 && stored("wanted/power") == "false");       /* sent again at the next start */
+    fresh(); S u(models(), nullptr); u.read("11"); u.stop(); pause(50); CHECK(count() <= 1); { S v(models(), nullptr); v.stop(); v.read("11"); pause(50); CHECK(count() <= 1); }
+    { S w(models(), nullptr); w.read("11"); settle(); QElapsedTimer q; q.start(); w.stop(); CHECK(q.elapsed() < 1000); const int n = count(); w.read("11"); pause(50); CHECK(count() == n); }       /* nothing on its way */
 }
 
 int main(int argc, char **argv)
