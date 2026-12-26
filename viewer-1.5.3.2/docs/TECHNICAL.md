@@ -83,7 +83,7 @@ The EXE imports six functions of `libmiss.dll` by number. The module exports the
 | Number | Function | In the module |
 |---|---|---|
 | 75 | `invoke_miss_rpc_process` | Passed on |
-| 79 | `miss_client_session_close` | Ends the downloads of the session first |
+| 79 | `miss_client_session_close` | Ends the downloads of the session first, and keeps the rest of a file from the app until the session is closed |
 | 80 | `miss_client_session_open` | Notes the camera's ID, model and name |
 | 82 | `miss_cmd_send` | Passed on |
 | 85 | `miss_rdt_send` | Puts the app's requests in line with the module's own |
@@ -103,6 +103,8 @@ The app asks for the list of recordings over the file channel (RDT). The module 
 | Reply to command 1 | 1, size of the file, four zero bytes, then the MP4 file |
 
 The channel carries one request at a time. The module waits until the app's own request is answered, and keeps the replies to its own requests from the app.
+
+That goes on while a session is being closed. A camera cannot be told to stop sending a file, and `libmiss.dll` hands over what arrives until it has closed the session. The app only has a reader for lists (`0x4C8330`). It would take the second word of a part of a video for the length of a list, and it does not check whether it got the memory for that: it writes to address 0 at `0x4C83E6`. The thread of `libmiss.dll` ends with that, and the app waits for it forever without a window. A list that the app has asked for still goes to it.
 
 A reply is only saved if as much came as it says, and if it is a video whose parts (the boxes of the MP4 file) are all complete. What can go wrong:
 

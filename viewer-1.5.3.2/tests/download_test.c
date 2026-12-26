@@ -243,7 +243,7 @@ static void test_connections(void)
     make_reply(5000, 7); push(S2, reply, 2048, 2048);
     make_reply(4000, 8); push(S1, reply, 4024, 2048); /* 12 bytes too many */ WAIT(job(b).state == DL_DONE); CHECK(same_file(L"par.mp4", reply + 12, 4000));
 
-    dl_closing(S2);                                        /* closed in mid-file, then opened again */
+    dl_closed(S2, dl_closing(S2));                         /* closed in mid-file, then opened again */
     CHECK(job(a).state == DL_QUEUED && !exists(L"two.mp4"));
     n = sent_n; app_n = 0; push(S2, reply, 100, 100); CHECK(app_n == 100);  /* a closed session is not ours */
     dl_opened(S3, "two", "m", NULL); app_list(S3); push(S3, list, list_n, 2048);
@@ -253,6 +253,54 @@ static void test_connections(void)
     app_list(S3); push(S3, list, list_n, 2048);
     WAIT(sent_n == n + 2); make_reply(5000, 9); push(S3, reply, 5012, 2048);
     WAIT(job(a).state == DL_DONE); CHECK(same_file(L"two.mp4", reply + 12, 5000));
+}
+
+/* libmiss.dll hands over what arrives until it has closed a session. The app only has a reader for lists: it takes a video for
+ * a list with a wrong length, and crashes. */
+static void test_closing(void)
+{
+    void *const s = (void *)0x7100, *const other = (void *)0x7200;
+    dl_camera c[32]; LONG n = sent_n; unsigned a, first, i, k;
+    open_ready(s, "close"); a = add("close", BASE, L"close.mp4"); WAIT(sent_n == n + 2);
+    make_reply(9000, 21); app_n = 0; push(s, reply, 2048, 2048); CHECK(job(a).state == DL_ACTIVE);
+    first = dl_closing(s); CHECK(first && job(a).state == DL_QUEUED);
+    push(s, reply + 2048, 4096, 2048); CHECK(app_n == 0);  /* the rest of the video */
+    CHECK(dl_closing(s) == 0); dl_closed(s, 0); push(s, reply + 6144, 100, 100); CHECK(app_n == 0);    /* closed once more meanwhile: the first one ends it */
+    dl_disconnected(s); push(s, reply + 6144, 2868, 2048); CHECK(app_n == 0);   /* libmiss.dll reports the end while it closes */
+    n = sent_n; Sleep(300); CHECK(sent_n == n && job(a).state == DL_QUEUED);    /* nothing is asked for on it */
+    dl_closed(s, first);
+
+    /* the same address for the next session, before the end of the last one is reported: it stays, also when it is being closed */
+    n = sent_n; open_ready(s, "close"); WAIT(sent_n == n + 2); first = dl_closing(s); open_ready(s, "close"); dl_closed(s, first);
+    WAIT(sent_n == n + 4 && job(a).state == DL_ACTIVE); i = dl_closing(s); dl_closed(s, first); app_n = 0; push(s, reply, 2048, 2048); CHECK(i != first && app_n == 0);
+    dl_closed(s, i); n = sent_n; open_ready(s, "close"); WAIT(sent_n == n + 2); push(s, reply, 9012, 2048); WAIT(job(a).state == DL_DONE); CHECK(same_file(L"close.mp4", reply + 12, 9000));
+
+    /* the reply to a file comes after the close: the request was not answered yet, or its reply is overdue */
+    for (i = 0; i < 2; i++) {
+        n = sent_n; a = add("close", BASE + 60 + i * 60, L"never.mp4"); WAIT(sent_n == n + 1); if (i) WAIT(job(a).state == DL_QUEUED && job(a).error == DL_E_NO_REPLY);
+        first = dl_closing(s); app_n = 0; push(s, reply, 9012, 2048); CHECK(app_n == 0); dl_cancel(a); dl_closed(s, first); open_ready(s, "close");
+    }
+
+    /* a list that the app has asked for is still the app's, whether its reply has begun or not; a late file behind it is not */
+    for (i = 0; i < 2; i++) {
+        n = sent_n; a = add("close", BASE + 180, i ? L"list2.mp4" : L"list1.mp4"); WAIT(sent_n == n + 1); push(s, reply, 9012, 2048); WAIT(job(a).state == DL_DONE);
+        app_list(s); k = i ? 36 : 0; if (k) push(s, list, k, k);
+        first = dl_closing(s); push(s, list + k, list_n - k, 36); CHECK(app_n == list_n && !memcmp(app, list, list_n));
+        push(s, reply, 9012, 2048); CHECK(app_n == list_n);
+        for (k = 0, n = (LONG)dl_cameras(c, 32); k < (unsigned)n; k++) if (!strcmp(c[k].did, "close")) CHECK(!c[k].connected && !c[k].listed);     /* although its list came */
+        dl_closed(s, first); open_ready(s, "close");
+    }
+    /* a list that stopped does not let a file through for ever; one that is complete does not replace what the next session got */
+    n = sent_n; a = add("close", BASE + 180, L"list3.mp4"); WAIT(sent_n == n + 1); push(s, reply, 9012, 2048); WAIT(job(a).state == DL_DONE);
+    app_list(s); push(s, list, 36, 36); first = dl_closing(s); Sleep(200); push(s, reply, 9012, 2048); CHECK(app_n == 36); dl_closed(s, first); open_ready(s, "close");
+    { dl_clip clips[8]; BYTE less[28]; memset(less, 0, sizeof less); put(less, 6); put(less + 4, 16); put(less + 12, BASE); put(less + 16, 60); put(less + 20, BASE + 60); put(less + 24, 60);
+      app_list(s); first = dl_closing(s); open_ready(other, "close"); app_n = 0; push(s, less, sizeof less, sizeof less); CHECK(app_n == sizeof less && dl_clips("close", clips, 8) == 4); dl_closed(s, first); dl_closed(other, dl_closing(other)); open_ready(s, "close"); }
+    dl_closed(s, dl_closing(s)); app_n = 0; push(s, reply, 100, 100); CHECK(app_n == 100);     /* after that it is not ours */
+    dl_opened(other, "close", "m", NULL); app_list(other); push(other, list, list_n, 2048); first = dl_closing(other); app_n = 0; push(other, list, list_n, 2048); CHECK(app_n == list_n); dl_closed(other, first);     /* one without downloads never was */
+
+    /* closed sessions do not take the room of others */
+    for (i = 0; i < 40; i++) { open_ready(s, "close"); dl_closed(s, dl_closing(s)); }
+    make_reply(300, 22); n = sent_n; open_ready(other, "close"); a = add("close", BASE + 180, L"close4.mp4"); WAIT(sent_n == n + 2 && sent[n + 1].s == other); push(other, reply, 312, 312); WAIT(job(a).state == DL_DONE); dl_closed(other, dl_closing(other));
 }
 
 static void test_two_sessions(void)
@@ -578,7 +626,7 @@ int main(int argc, char **argv)
     if (!dl_start(fake_send)) return 2;
     make_list();
     test_list(); test_download(); test_no_length(); test_first_word(); test_existing(); test_failures();
-    test_cancel(); test_connections(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_move_while_saving(); test_late_reply(); test_stuck(); test_too_slow(); test_memory(); test_space(); test_no_drive(); test_drops(); test_cut_short(); test_keep_damaged(); test_forget_failed(); test_bad_lists();
+    test_cancel(); test_connections(); test_closing(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_move_while_saving(); test_late_reply(); test_stuck(); test_too_slow(); test_memory(); test_space(); test_no_drive(); test_drops(); test_cut_short(); test_keep_damaged(); test_forget_failed(); test_bad_lists();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Each version of Xiaomi Camera Viewer has version numbers of its own; those below are for Viewer 1.5.3.2.
 
+## [Unreleased]
+
+### Fixed
+
+- The app could crash, and stay in memory without a window, when it was closed or a camera was stopped while a recording was being downloaded.
+
 ## [1.4.0] - 2026-12-26
 
 Only the add-on module is new. The patched EXE is the same as in 1.2.0 and 1.3.0.

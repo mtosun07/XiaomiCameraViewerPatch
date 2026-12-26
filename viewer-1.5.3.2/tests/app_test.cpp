@@ -692,7 +692,9 @@ int main(int argc, char **argv)
     play->click(); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle"));
     pause(2500); CHECK(marked("Zeta<i>: Kamera PIN")); cell.con.state = 11; CHECK(wait([&] { return unmarked(); }));     /* still, until it is connected */ w->grab().save(dir + "/window-waiting.png");
     wait([&] { return minute.elapsed() > 66000; }, 66000); CHECK(minute.elapsed() > 66000 && last.stops == 0 && x_close(s5) == 7);
+    void **late = reinterpret_cast<void **>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_late")); CHECK(late != nullptr); if (late) *late = s; app_bytes = 0;
     CHECK(x_close(s2) == 7 && x_close(s) == 7);
+    CHECK(app_bytes == 0);                          /* the app would take it for a list */
     QMetaObject::invokeMethod(&app, "aboutToQuit"); pause(100);
     { QFile q(dir + "/config/XiaomiCameraViewerPatch/queue.txt"); CHECK(q.open(QIODevice::ReadOnly)); const QByteArray left = q.readAll(); CHECK(left.startsWith("555 ") && left.count('\n') == 1); }
     pause(300);

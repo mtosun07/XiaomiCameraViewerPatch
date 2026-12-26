@@ -11,6 +11,7 @@ __declspec(dllexport) DWORD fake_base;                      /* start of the olde
 __declspec(dllexport) DWORD fake_newer;                     /* a full card: so many new ones took the place of the oldest */
 __declspec(dllexport) DWORD fake_damaged;                   /* start of one that ends in the middle of its data */
 __declspec(dllexport) DWORD fake_refused;                   /* start of one that is not sent */
+__declspec(dllexport) void *fake_late;                      /* a part of a file still comes while this session is being closed */
 
 static void push(void *s, const BYTE *d, int n) { int i; for (i = 0; i < n && g_open; i += 2048) { g_rdt(s, d + i, n - i < 2048 ? n - i : 2048, NULL); if (n > 20000) Sleep(2); } }
 static DWORD WINAPI answer(void *p)
@@ -33,7 +34,7 @@ static DWORD WINAPI answer(void *p)
 }
 int __cdecl f_rpc(int a) { return a + 75; }
 int __cdecl f_cmd(void *s, int a) { (void)s; return a + 82; }
-int __cdecl f_close(void *s) { (void)s; InterlockedDecrement(&g_open); return 7; }
+int __cdecl f_close(void *s) { static BYTE part[2048]; if (s == fake_late) { memset(part, 0xAB, sizeof part); g_rdt(s, part, sizeof part, NULL); } InterlockedDecrement(&g_open); return 7; }
 void *__cdecl f_open(void **dev, void *user) { (void)dev; (void)user; return (void *)(0x1000 * InterlockedIncrement(&g_open)); }
 int __cdecl f_send(void *s, const void *d, unsigned n)
 { req_t *r = (req_t *)calloc(1, sizeof *r); r->s = s; memcpy(r->m, d, n < 64 ? n : 64); CloseHandle(CreateThread(NULL, 0, answer, r, 0, NULL)); return 0; }

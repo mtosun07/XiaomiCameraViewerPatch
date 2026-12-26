@@ -60,7 +60,8 @@ typedef struct {
 int  dl_start(dl_send_fn send);
 void dl_opened(void *session, const char *did, const char *model, const WCHAR *name);   /* name can be NULL */
 void dl_disconnected(void *session);
-void dl_closing(void *session);                             /* before the real close; waits for a running send */
+unsigned dl_closing(void *session);                         /* before the real close; waits for a running send. What still comes of a file is kept from the app. 0: not known, or being closed already */
+void dl_closed(void *session, unsigned closing);            /* after the real close, with what dl_closing gave */
 int  dl_app_send(void *session, const void *data, unsigned len);
 /* 1: keep it from the app. A reply does not say which recording it is. So after a request that was not answered, nothing is
  * asked for until its reply has come after all, or there is a new connection. */

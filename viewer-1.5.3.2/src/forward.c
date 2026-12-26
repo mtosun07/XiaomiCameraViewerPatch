@@ -106,10 +106,14 @@ __declspec(naked) void __cdecl x_open(void)
 
 int __cdecl x_close(void *session)
 {
+    unsigned n = 0;
+    int r;
     ensure();
     if (!o_close) return -1;
-    if (g_enabled) dl_closing(session);
-    return o_close(session);
+    if (g_enabled) n = dl_closing(session);
+    r = o_close(session);                                  /* what arrives meanwhile still goes to on_rdt */
+    if (g_enabled) dl_closed(session, n);
+    return r;
 }
 
 int __cdecl x_rdt_send(void *session, const void *data, unsigned len)

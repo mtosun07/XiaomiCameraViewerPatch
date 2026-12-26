@@ -82,7 +82,7 @@ typedef struct {
     camera_t *cam;
     int   ready;                           /* the file channel has worked since the last connection */
     int   listed;                          /* a whole list has come since the last connection */
-    int   closing;
+    unsigned closing;                      /* the app closes it: the number that dl_closing gave */
     CRITICAL_SECTION send_cs;              /* taken before g_cs, never after */
 
     /* a request of the app and its reply */
@@ -261,7 +261,8 @@ static void end_file(session_t *s)
     buf_free(&s->data);
 }
 
-static void drop_connection(session_t *s)
+/* Nothing more is asked for on this connection. */
+static void drop_file(session_t *s)
 {
     job_t *k = s->file == F_NONE ? NULL : find_job(s->job);
     if (k) {
@@ -269,10 +270,15 @@ static void drop_connection(session_t *s)
         retry_job(k, DL_E_INCOMPLETE);
     }
     end_file(s);
-    buf_free(&s->list);
-    s->late = s->hold = 0;
-    s->list_on = s->app_busy = s->app_replied = s->waiting_n = s->ready = s->listed = 0;
+    s->late = s->hold = s->waiting_n = s->ready = s->listed = 0;
     changed();
+}
+
+static void drop_connection(session_t *s)
+{
+    drop_file(s);
+    buf_free(&s->list);
+    s->list_on = s->app_busy = s->app_replied = 0;
 }
 
 static void release(session_t *s)
@@ -293,7 +299,7 @@ static int __cdecl by_start(const void *a, const void *b)
 static void list_done(session_t *s, int whole)
 {
     unsigned i, n = 0, m = 0, total = s->list.n > 4 ? (s->list.n - 4) / 8 : 0;
-    dl_clip *c = (dl_clip *)malloc((total + 1) * sizeof *c);
+    dl_clip *c = s->closing ? NULL : (dl_clip *)malloc((total + 1) * sizeof *c);       /* there can be a newer list from the next session */
 
     if (c) {
         for (i = 0; i < total; i++) {
@@ -681,18 +687,34 @@ void dl_disconnected(void *handle)
     LeaveCriticalSection(&g_cs);
 }
 
-void dl_closing(void *handle)
+/* The session is known until dl_closed: libmiss.dll hands over what arrives until it has closed it, and the app would
+ * take a part of a video for a list. A list that the app has asked for still goes to it. */
+unsigned dl_closing(void *handle)
+{
+    static unsigned last;
+    session_t *s;
+    unsigned n = 0;
+    EnterCriticalSection(&g_cs);
+    if ((s = find_session(handle)) != NULL && !s->closing) {
+        if (!++last) last = 1;
+        s->closing = n = last;
+    }
+    LeaveCriticalSection(&g_cs);
+    if (!n) return 0;                                      /* or it is being closed already: the first one ends it */
+    EnterCriticalSection(&s->send_cs);
+    EnterCriticalSection(&g_cs);
+    if (s->handle == handle && s->closing == n) drop_file(s);
+    LeaveCriticalSection(&g_cs);
+    LeaveCriticalSection(&s->send_cs);
+    return n;
+}
+
+void dl_closed(void *handle, unsigned closing)
 {
     session_t *s;
     EnterCriticalSection(&g_cs);
-    if ((s = find_session(handle)) != NULL) s->closing = 1;
+    if (closing && (s = find_session(handle)) != NULL && s->closing == closing) release(s);     /* the address can be used again already */
     LeaveCriticalSection(&g_cs);
-    if (!s) return;
-    EnterCriticalSection(&s->send_cs);
-    EnterCriticalSection(&g_cs);
-    if (s->handle == handle) release(s);
-    LeaveCriticalSection(&g_cs);
-    LeaveCriticalSection(&s->send_cs);
 }
 
 int dl_app_send(void *handle, const void *data, unsigned len)
@@ -734,7 +756,8 @@ int dl_received(void *handle, const void *data, unsigned len)
     if (!data || !len) return 0;
     EnterCriticalSection(&g_cs);
     s = find_session(handle);
-    if (s && !s->closing) {
+    if (s && s->closing && s->app_replied && GetTickCount() - s->app_tick > T_IDLE) s->app_busy = s->app_replied = s->list_on = 0;     /* as in step, which leaves it alone */
+    if (s) {
         if (s->file == F_ASKED || s->file == F_RECEIVING) { file_chunk(s, (const BYTE *)data, len); mine = 1; }
         else if ((mine = app_chunk(s, (const BYTE *)data, len)) != 0 && s->late) {
             /* Leftovers of an earlier file have no command in front. */
@@ -763,7 +786,7 @@ unsigned dl_cameras(dl_camera *out, unsigned max)
         out[i].connected = out[i].listed = usable = 0;
         for (k = 0; k < MAX_SESSIONS; k++) {
             const session_t *s = &g_sessions[k];
-            if (!s->handle || s->cam != &g_cameras[i]) continue;
+            if (!s->handle || s->closing || s->cam != &g_cameras[i]) continue;
             out[i].connected |= s->ready; out[i].listed |= s->listed;
             usable |= s->ready && s->late != 3;
         }
