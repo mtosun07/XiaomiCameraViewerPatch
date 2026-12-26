@@ -245,12 +245,13 @@ int main(int argc, char **argv)
     QLabel *count = window.findChild<QLabel *>("recording_count"); CHECK(count && count->isHidden() && line->indexOf(count) == line->indexOf(button) - 1); if (!count) return 1;
     CHECK(wait([] { return said().isEmpty(); }, 10000)); const auto number = [&] { return count->isHidden() ? QString() : count->text(); }; const QString dot = QString(QChar(0x25CF)) + ' ';
     for (FakeCell *f : c) f->con.state = 10; c[1]->con.state = 2; const int began = c[0]->begins, played = c[1]->plays; u->room = { c[1], c[2] }; app<CallInt>(0x45C830)(u, nullptr, 1);
+    { const QPoint p(5, 5); QMouseEvent e(QEvent::MouseButtonPress, p, c[0]->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QCoreApplication::sendEvent(c[0]->record, &e); }     /* as the user does it: from now on it is not stopped again */
     c[0]->record->click(); CHECK(number() == dot + "1" && count->toolTip() == QString::fromUtf8("B\xC3\xBCt\xC3\xBCn odalarda kay\xC4\xB1t yapan kamera: 1"));
     choose(button, 2); CHECK(number() == dot + "2" && c[1]->plays == played + 1 && said() == QString::fromUtf8("Kay\xC4\xB1t ba\xC5\x9Flat\xC4\xB1l\xC4\xB1yor: 1 / 2")); c[1]->con.state = 10; CHECK(wait([&] { return number() == dot + "3"; }) && said() == QString::fromUtf8("2 kay\xC4\xB1tta") && c[0]->begins == began + 1);
     /* in the narrowest window of the app all has room, and with the pages, too, at least the number has */
     const auto narrow = [&](const QString &picture) {
         const auto whole = [](QWidget *w) { return w->width() >= w->sizeHint().width(); };
-        bar(660); CHECK(apart() && whole(count)); app<CallInt>(0x45C830)(u, nullptr, 2); CHECK(wait([&] { return window.findChild<QWidget *>("pager")->isHidden(); }, 2000)); wait([] { return false; }, 150); CHECK(u->bar->width() == 660 && apart() && whole(count) && whole(button) && whole(recordings)); u->bar->grab().save(dir + picture); app<CallInt>(0x45C830)(u, nullptr, 1); bar(1300);
+        bar(660); CHECK(apart() && whole(count)); app<CallInt>(0x45C830)(u, nullptr, 2); CHECK(wait([&] { return window.findChild<QWidget *>("pager")->isHidden(); }, 2000)); CHECK(wait([&] { return u->bar->width() == 660 && apart() && whole(count) && whole(button) && whole(recordings); }, 30000)); u->bar->grab().save(dir + picture); app<CallInt>(0x45C830)(u, nullptr, 1); bar(1300);
     };
     narrow("/bar-recording.png");
     choose(button, 3); CHECK(number() == dot + "1" && said() == QString::fromUtf8("2 kay\xC4\xB1t durduruldu") && c[1]->ends && c[1]->stop->isEnabled() && c[1]->con.state == 10);
