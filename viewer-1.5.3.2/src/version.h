@@ -3,6 +3,6 @@
 #ifndef VERSION_H
 #define VERSION_H
 #define VIEWER_VERSION "1.5.3.2"
-#define PATCH_VERSION "1.4.0"
-#define PATCH_VERSION_NUMBERS 1,4,0,0      /* the same for the file properties */
+#define PATCH_VERSION "1.4.1"
+#define PATCH_VERSION_NUMBERS 1,4,1,0      /* the same for the file properties */
 #endif

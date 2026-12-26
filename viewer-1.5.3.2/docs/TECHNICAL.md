@@ -342,7 +342,7 @@ The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), an
 
 The picture of the account is an `MLabel`. When the pointer enters it, the app opens the user menu (`0x45C970`). When the pointer leaves it, the app closes the menu after 200 ms and calls `activateWindow` for the main window (`0x45CB30`). So a pointer that only came along there put the windows of the module behind the main window. While the main window is not the active one, the module keeps both events from the picture. A click on it opens the menu.
 
-The zoom button of the title bar, `QPushButtonZoom`, had the same effect. Its tooltip is an `IMIToolTip`, a window that belongs to the main window (`0x45E73E`), and the app shows it when the pointer enters the button (`0x487830`). Windows brings the main window to the front together with such a window. The module keeps these events from the button in the same way. Its own notices also belong to the main window. After showing one, the module puts the main window back behind the window that was above it.
+The zoom button of the bar at the bottom, `QPushButtonZoom`, had the same effect. Its tooltip is an `IMIToolTip`, a window that belongs to the main window (`0x45E73E`), and the app shows it when the pointer enters the button (`0x487830`). Windows brings the main window to the front together with such a window. The module keeps these events from the button in the same way. Its own notices also belong to the main window. After showing one, the module puts the main window back behind the window that was above it.
 
 ### Trouble mark
 
@@ -600,7 +600,7 @@ The app also compares the MD5 of the files it ships with against a table in the 
 | File | SHA-256 |
 |---|---|
 | Original `Xiaomi Camera Viewer.exe` | `8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442` |
-| Patched `Xiaomi Camera Viewer.exe`, patches 1.2.0 to 1.4.0 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
+| Patched `Xiaomi Camera Viewer.exe`, patches 1.2.0 to 1.4.1 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.1.0 | `8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.0.0 | `04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E` |
 

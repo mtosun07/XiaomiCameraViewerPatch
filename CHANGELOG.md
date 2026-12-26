@@ -2,12 +2,14 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Each version of Xiaomi Camera Viewer has version numbers of its own; those below are for Viewer 1.5.3.2.
 
-## [Unreleased]
+## [1.4.1] - 2026-12-26
+
+Only the add-on module is new. The patched EXE is the same as in 1.2.0 to 1.4.0.
 
 ### Fixed
 
 - The app could crash, and stay in memory without a window, when it was closed or a camera was stopped while a recording was being downloaded.
-- The windows of the add-on could still disappear behind the main window, when the pointer passed over the zoom button in its title bar or the add-on showed a notice there.
+- The windows of the add-on could still disappear behind the main window, when the pointer passed over the zoom button at the bottom right or the add-on showed a notice.
 - In the list of recordings, the hour of the time range was selected after a click on **Download**.
 
 ### Changed
@@ -119,6 +121,7 @@ Only the add-on module is new. The patched EXE is the same as in 1.2.0.
 - Profiles for 36 more camera models, untested.
 - Camera report form for issues.
 
+[1.4.1]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/viewer-1.5.3.2-v1.4.0...viewer-1.5.3.2-v1.4.1
 [1.4.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.3.0...viewer-1.5.3.2-v1.4.0
 [1.3.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.1.0...v1.2.0

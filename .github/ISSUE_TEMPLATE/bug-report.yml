@@ -12,7 +12,7 @@ body:
     attributes:
       label: Patch version
       description: From the release you downloaded, or the latest entry in CHANGELOG.md.
-      placeholder: 1.4.0
+      placeholder: 1.4.1
     validations:
       required: true
   - type: dropdown

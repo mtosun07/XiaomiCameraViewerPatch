@@ -215,7 +215,7 @@ These are from the same product families, but no public report of working video 
 
 | Xiaomi Camera Viewer | Patch | Folder |
 |---|---|---|
-| 1.5.3.2 | [1.4.0](../../releases/tag/viewer-1.5.3.2-v1.4.0) | [`viewer-1.5.3.2`](viewer-1.5.3.2) |
+| 1.5.3.2 | [1.4.1](../../releases/tag/viewer-1.5.3.2-v1.4.1) | [`viewer-1.5.3.2`](viewer-1.5.3.2) |
 
 The releases up to 1.3.0 are for Viewer 1.5.3.2, too. Their tags have the form `v1.3.0`.
 

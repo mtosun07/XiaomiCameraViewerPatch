@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $AppDir = (Resolve-Path -LiteralPath $AppDir).ProviderPath
 
 $expected = '8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442'   # original 1.5.3.2
-$patched  = '94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7'   # patched 1.5.3.2, patches 1.2.0 to 1.4.0
+$patched  = '94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7'   # patched 1.5.3.2, patches 1.2.0 to 1.4.1
 $earlier  = @(                                                                   # replaced on update
     '8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE'   # patch 1.1.0
     '04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E'   # patch 1.0.0
