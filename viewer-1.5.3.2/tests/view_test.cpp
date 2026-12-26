@@ -12,6 +12,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -217,6 +218,31 @@ static void picture()
     qApp->removeEventFilter(&filter);
 }
 
+/* The order of real windows, in a process of its own: the other tests have a platform without them. */
+static int noticeOrder()
+{
+    QWidget w; w.setGeometry(100, 100, 400, 300); w.show(); QDialog own; own.setGeometry(150, 150, 300, 200); own.show(); QCoreApplication::processEvents();
+    const HWND main = reinterpret_cast<HWND>(w.winId()), other = reinterpret_cast<HWND>(own.winId());
+    const auto inFront = [&] { for (HWND h = GetWindow(other, GW_HWNDNEXT); h; h = GetWindow(h, GW_HWNDNEXT)) if (h == main) return true; return false; };
+    const auto prepare = [](QLabel *l) { l->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus); l->setAttribute(Qt::WA_ShowWithoutActivating); };      /* as the notices are */
+    QApplication::setActiveWindow(&own); if (!inFront()) return 11;
+    { QLabel plain("a", &w); prepare(&plain); plain.show(); if (inFront()) return 12; }       /* what Windows does: without it there is nothing to test */
+    SetWindowPos(other, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); QApplication::setActiveWindow(&own); if (!inFront()) return 13;
+    QLabel notice("a", &w); prepare(&notice); titlebar_notice(&notice);
+    return !IsWindowVisible(reinterpret_cast<HWND>(notice.winId())) ? 14 : inFront() ? 0 : 15;
+}
+
+/* on a desktop that nobody sees, so that nothing appears in front of what the user does */
+static void realWindows()
+{
+    wchar_t name[64]; swprintf_s(name, L"XiaomiCameraViewerPatchTest%lu", GetCurrentProcessId()); const HDESK desk = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr); CHECK(desk); if (!desk) return;
+    QProcess p; QProcessEnvironment env = QProcessEnvironment::systemEnvironment(); env.insert("QT_QPA_PLATFORM", "windows"); p.setProcessEnvironment(env);
+    p.setCreateProcessArgumentsModifier([&](QProcess::CreateProcessArguments *a) { a->startupInfo->lpDesktop = name; });
+    p.start(QCoreApplication::applicationFilePath(), { "notice" }); const bool over = p.waitForFinished(30000); if (!over) p.kill();
+    CHECK(over && p.exitStatus() == QProcess::NormalExit); if (p.exitCode()) printf("notice: %d\n", p.exitCode()); CHECK(p.exitCode() == 0);
+    p.waitForFinished(5000); CloseDesktop(desk);
+}
+
 static void titleBar()
 {
     struct F : QObject { bool eventFilter(QObject *o, QEvent *e) override { return titlebar_event(o, e); } } filter; qApp->installEventFilter(&filter);
@@ -245,6 +271,7 @@ static void titleBar()
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
+    if (!strcmp(argv[1], "notice")) { QApplication real(argc, argv); return noticeOrder(); }
     cover[0] = 1;
     setvbuf(stdout, nullptr, _IONBF, 0);
     QDir::setCurrent(QString::fromLocal8Bit(argv[1]));
@@ -410,7 +437,7 @@ int main(int argc, char **argv)
     choose("Same size/2 cameras"); look(); CHECK(pager->isVisible());
     delete u; g = nullptr; look(); CHECK(!pager->isVisible()); mouse(&window, QEvent::MouseButtonPress, QPoint(5, 5)); view_menu(QPoint(0, 0));
     windowGoes();
-    picture(); titleBar();
+    picture(); realWindows(); titleBar();
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);
     return fails != 0;
