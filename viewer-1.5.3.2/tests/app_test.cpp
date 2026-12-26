@@ -342,7 +342,9 @@ int main(int argc, char **argv)
     views->setCurrentRow(0); CHECK(!range->isEnabled() && !from->isEnabled() && !to->isEnabled()); views->setCurrentRow(6); CHECK(!from_day->isVisible() && range->isEnabled() && from->isEnabled() && to->isEnabled());
     pick(71); pick(70, Qt::ControlModifier); CHECK(go->text().contains("(2)"));
     QLabel *error = w->findChild<QLabel *>("error"), *now = w->findChild<QLabel *>("now"); QProgressBar *bar = w->findChild<QProgressBar *>();
-    go->click();
+    /* the button is disabled by the click, and the hours in the box after it do not become selected */
+    CHECK(rows->headerData(1, Qt::Horizontal, Qt::DisplayRole).toString() == QString::fromUtf8("Kay\xC4\xB1t zaman\xC4\xB1") && !qobject_cast<QAbstractSpinBox *>(w->focusWidget()));
+    go->setFocus(); go->click(); CHECK(!go->isEnabled() && w->focusWidget() == table && from->findChild<QLineEdit *>()->selectedText().isEmpty());
     CHECK(wait([&] { return text(70, 3) == saved_text && !now->isVisible() && bar->text().startsWith("2 / 2"); }) && text(71, 3) == saved_text);
     CHECK(views->item(6)->text().endsWith("\n2 / 72 indirildi") && !go->isEnabled() && app_bytes == list);
     const QString d = QDate::currentDate().addDays(-4).toString("yyyy-MM-dd");

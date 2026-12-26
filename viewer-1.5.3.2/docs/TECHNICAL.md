@@ -342,6 +342,8 @@ The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), an
 
 The picture of the account is an `MLabel`. When the pointer enters it, the app opens the user menu (`0x45C970`). When the pointer leaves it, the app closes the menu after 200 ms and calls `activateWindow` for the main window (`0x45CB30`). So a pointer that only came along there put the windows of the module behind the main window. While the main window is not the active one, the module keeps both events from the picture. A click on it opens the menu.
 
+The zoom button of the title bar, `QPushButtonZoom`, had the same effect. Its tooltip is an `IMIToolTip`, a window that belongs to the main window (`0x45E73E`), and the app shows it when the pointer enters the button (`0x487830`). Windows brings the main window to the front together with such a window. The module keeps these events from the button in the same way. Its own notices also belong to the main window. After showing one, the module puts the main window back behind the window that was above it.
+
 ### Trouble mark
 
 Every two seconds the module checks whether downloads need the user, and marks the button **SD card recordings** in the title bar with a red frame and a red dot on its picture. The tooltip has a line for each reason.

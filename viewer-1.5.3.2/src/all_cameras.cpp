@@ -371,7 +371,7 @@ bool AllCameras::show(const QString &text)
     m_notice->resize(size);
     const QPoint below = m_button->mapToGlobal(QPoint(0, m_button->height() + 6));
     m_notice->move(qMax(window->mapToGlobal(QPoint(0, 0)).x(), qMin(below.x(), window->mapToGlobal(QPoint(window->width(), 0)).x() - m_notice->width())), below.y());
-    m_notice->show();
+    titlebar_notice(m_notice);
     return true;
 }
 

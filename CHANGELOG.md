@@ -7,6 +7,12 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ### Fixed
 
 - The app could crash, and stay in memory without a window, when it was closed or a camera was stopped while a recording was being downloaded.
+- The windows of the add-on could still disappear behind the main window, when the pointer passed over the zoom button in its title bar or the add-on showed a notice there.
+- In the list of recordings, the hour of the time range was selected after a click on **Download**.
+
+### Changed
+
+- The column with the date and time of a recording is now called "Recorded at".
 
 ## [1.4.0] - 2026-12-26
 

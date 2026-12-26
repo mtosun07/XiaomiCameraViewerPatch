@@ -206,6 +206,14 @@ static void picture()
     /* the pointer was there when the window came back */
     QApplication::setActiveWindow(&own); enter(face); QApplication::setActiveWindow(&w); leave(face); CHECK(face->entered == 3 && face->left == 3); enter(face); leave(face); CHECK(face->entered == 4 && face->left == 4);
     QApplication::setActiveWindow(&own); struct C : QObject { int n = 0; bool eventFilter(QObject *, QEvent *e) override { n += e->type() == QEvent::Enter; return false; } } count; other->installEventFilter(&count); enter(other); CHECK(count.n == 1);      /* any other label */
+    /* the zoom button, whose tooltip is a window: the same, but a click there needs nothing else */
+    QPushButton *zoom = new QPushButton(&w); zoom->setObjectName("QPushButtonZoom"); struct D : C { int left = 0, pressed = 0; bool eventFilter(QObject *o, QEvent *e) override { left += e->type() == QEvent::Leave; pressed += e->type() == QEvent::MouseButtonPress; return C::eventFilter(o, e); } } seen; zoom->installEventFilter(&seen);
+    enter(zoom); leave(zoom); CHECK(seen.n == 0 && seen.left == 0); enter(zoom); press(zoom); CHECK(seen.n == 0 && seen.pressed == 1); leave(zoom); CHECK(seen.left == 1);
+    QApplication::setActiveWindow(&w); enter(zoom); leave(zoom); CHECK(seen.n == 1 && seen.left == 2);
+    /* the tooltip belongs to the main window: from there to the picture */
+    { QWidget tip(zoom, Qt::Window | Qt::FramelessWindowHint); tip.show(); QApplication::setActiveWindow(&tip); const int before = face->entered; enter(face); CHECK(face->entered == before + 1); leave(face); }
+    /* a notice of the module is shown, whichever window is in use */
+    for (QWidget *used : { &w, static_cast<QWidget *>(&own) }) { QApplication::setActiveWindow(used); QLabel notice(&w, Qt::ToolTip); titlebar_notice(&notice); CHECK(notice.isVisible() && used->isActiveWindow()); }
     qApp->removeEventFilter(&filter);
 }
 

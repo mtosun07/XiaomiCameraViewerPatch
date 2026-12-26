@@ -71,7 +71,7 @@ public:
     QVariant headerData(int section, Qt::Orientation o, int role) const override
     {
         if (o != Qt::Horizontal || role != Qt::DisplayRole) return QVariant();
-        return section == Camera ? T("Camera") : section == Recording ? T("Recording") : section == Length ? T("Length") : T("Status");
+        return section == Camera ? T("Camera") : section == Recording ? T("Recorded at") : section == Length ? T("Length") : T("Status");
     }
     QVariant data(const QModelIndex &i, int role) const override
     {
@@ -259,6 +259,8 @@ public:
         connect(m_table, &QTreeView::doubleClicked, this, [this](const QModelIndex &i) { activate(m_model->rows()[i.row()]); });
         connect(m_table, &QTreeView::customContextMenuRequested, this, [this](const QPoint &p) { if (m_table->indexAt(p).isValid()) clipMenu(m_table->viewport()->mapToGlobal(p)); });
         connect(m_camera, &QListWidget::customContextMenuRequested, this, [this](const QPoint &p) { if (const QListWidgetItem *i = m_camera->itemAt(p)) cameraMenu(i->data(Qt::UserRole).toByteArray(), m_camera->viewport()->mapToGlobal(p)); });
+        /* These can be disabled by what they do. Qt would give the focus to the next box then, and select the text in it. */
+        for (QPushButton *b : { m_download, m_delete, m_retry, m_cancelSome, m_cancel, m_none }) connect(b, &QPushButton::clicked, this, [this] { m_table->setFocus(); });
         connect(m_delete, &QPushButton::clicked, this, [this] { remove(); });
         connect(m_retry, &QPushButton::clicked, this, [this] { retry(); });
         connect(m_cancelSome, &QPushButton::clicked, this, [this] { cancelSelected(); });

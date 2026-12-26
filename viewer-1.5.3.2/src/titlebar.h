@@ -10,6 +10,7 @@
 
 bool titlebar_event(QObject *o, QEvent *e);     /* every event of the app; true: the app does not get it */
 void titlebar_resize_live(QWidget *window);      /* the window follows the mouse while it is resized, not only a frame */
+void titlebar_notice(QWidget *notice);          /* shows a window that belongs to the main window, which stays behind the one that is in use */
 void titlebar_fit(QWidget *views);              /* the account name makes room for the buttons beside that one of the app */
 
 /* The text of one of these buttons, which has a picture. In a narrow window only the picture and brief are left. */

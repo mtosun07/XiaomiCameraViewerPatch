@@ -38,7 +38,7 @@ Set-Content "$WorkDir\mp4\a.rsp" "$qt `"$root\src\mp4.cpp`" `"$root\tests\mp4_te
 & $cmd 'mp4' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\library\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\tests\library_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`""
 & $cmd 'library' 'cl @a.rsp || exit /b 1'
-Set-Content "$WorkDir\connect\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\all_cameras.cpp`" `"$root\tests\connect_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`""
+Set-Content "$WorkDir\connect\a.rsp" "$qt `"$root\src\library.cpp`" `"$root\src\joined.cpp`" `"$root\src\imported.cpp`" `"$root\src\mp4.cpp`" `"$root\src\connect.cpp`" `"$root\src\all_cameras.cpp`" `"$root\src\titlebar.cpp`" `"$root\tests\connect_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib"
 & $cmd 'connect' 'cl @a.rsp || exit /b 1'
 Set-Content "$WorkDir\view\a.rsp" "$qt `"$root\src\layout.cpp`" `"$root\src\layout_editor.cpp`" `"$root\src\view.cpp`" `"$root\src\titlebar.cpp`" `"$root\tests\view_test.cpp`" /Fe:test.exe `"$QtDir\lib\Qt5Core.lib`" `"$QtDir\lib\Qt5Gui.lib`" `"$QtDir\lib\Qt5Widgets.lib`" user32.lib /link /FIXED:NO"
 & $cmd 'view' 'cl @a.rsp || exit /b 1'

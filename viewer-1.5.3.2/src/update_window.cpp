@@ -917,7 +917,7 @@ void UpdateBar::showFirstNotice()
     updateFirstNoticeText();
     m_updates->noticeShown();
     placeFirstNotice();
-    m_firstNotice->show();
+    titlebar_notice(m_firstNotice);
 }
 
 void UpdateBar::updateFirstNoticeText()
@@ -959,7 +959,7 @@ void UpdateBar::showToast(const QVector<UpdateEntry> &entries)
     }
     m_toast->setText(lines.join('\n'));
     placeToast();
-    m_toast->show();
+    titlebar_notice(m_toast);
     m_hideToast.start();
 }
 
@@ -995,12 +995,12 @@ bool UpdateBar::eventFilter(QObject *o, QEvent *e)
                 if (m_toast) m_toast->hide();
             } else if (m_firstNotice && !m_noticeDismissed) {
                 placeFirstNotice();
-                m_firstNotice->show();
+                titlebar_notice(m_firstNotice);
             }
         } else if (e->type() == QEvent::Show) {
             if (m_firstNotice && !m_noticeDismissed && !m_mainWindow->isMinimized()) {
                 placeFirstNotice();
-                m_firstNotice->show();
+                titlebar_notice(m_firstNotice);
             }
         }
     }

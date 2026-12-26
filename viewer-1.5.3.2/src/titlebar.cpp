@@ -129,28 +129,53 @@ void titlebar_fit(QWidget *views)
     new NameFit(area, name);
 }
 
+/* The main window is in use, or one that belongs to it, such as a tooltip of the app. */
+static bool inUse(const QWidget *window)
+{
+    for (const QWidget *w = QApplication::activeWindow(); w; w = w->parentWidget() ? w->parentWidget()->window() : nullptr) if (w == window) return true;
+    return false;
+}
+
 /* When the pointer enters the picture of the account, the app opens its menu, and when it leaves, the app brings its
- * window to the front. While another window is in use, that one would be gone behind the main window only because the
- * pointer came along there. So the picture does not notice it then, until it is clicked. */
+ * window to the front. When it enters the zoom button, the app shows a tooltip that is a window of its own, and Windows
+ * brings the main window to the front together with that. While another window is in use, that one would be gone behind
+ * the main window only because the pointer came along there. So neither of them notices it then, the picture until it is
+ * clicked. */
 static bool passing(QObject *o, QEvent *e)
 {
     static QPointer<QObject> passed;
     static bool clicked;
-    if (!o->inherits("MLabel")) return false;                   /* no other one of the app reacts to the pointer */
+    const bool picture = o->inherits("MLabel");
+    if (!picture && o->objectName() != QLatin1String("QPushButtonZoom")) return false;      /* no other one of the app reacts to the pointer */
     const bool was = passed == o;
     if (e->type() == QEvent::Enter && !clicked) {
-        passed = static_cast<QWidget *>(o)->window()->isActiveWindow() ? nullptr : o;
+        passed = !o->isWidgetType() || inUse(static_cast<QWidget *>(o)->window()) ? nullptr : o;
         return passed;
     }
     if (e->type() != QEvent::Leave && e->type() != QEvent::MouseButtonPress) return false;
     passed.clear();
     if (!was || e->type() == QEvent::Leave) return was;
+    if (!picture) return false;
     const QMouseEvent *m = static_cast<QMouseEvent *>(e);
     QEnterEvent enter(m->localPos(), m->windowPos(), m->screenPos());
     clicked = true;
     QCoreApplication::sendEvent(o, &enter);
     clicked = false;
     return false;
+}
+
+/* Windows brings the main window to the front together with a window that belongs to it, also when that is not activated.
+ * So the main window goes back behind the one that was above it. */
+void titlebar_notice(QWidget *notice)
+{
+    const QWidget *owner = notice->parentWidget() ? notice->parentWidget()->window() : nullptr;
+    HWND above = nullptr;
+    const HWND main = owner && !notice->isVisible() && !inUse(owner) ? reinterpret_cast<HWND>(owner->winId()) : nullptr;
+    if (main) above = GetWindow(main, GW_HWNDPREV);
+    while (above && (!IsWindowVisible(above) || GetWindow(above, GW_OWNER) == main)) above = GetWindow(above, GW_HWNDPREV);
+    if (above && GetWindowLongW(above, GWL_EXSTYLE) & WS_EX_TOPMOST) above = nullptr;       /* nothing but what always stays in front */
+    notice->show();
+    if (above) SetWindowPos(main, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 bool titlebar_event(QObject *o, QEvent *e)
