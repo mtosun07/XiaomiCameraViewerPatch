@@ -466,6 +466,22 @@ int main(int argc, char **argv)
         /* no prior saved rect: picks a reachable default on the maximized monitor */
         const QRect fresh = frame_maximized_place(QRect(), QRect(-2558, -1440, 2560, 1400), monitors);
         CHECK(fresh.isValid() && monitors[3].work.contains(fresh));
+        /* temporary move to a smaller monitor and back does not shrink or recenter the original normal rect */
+        const QRect big(120, 130, 2200, 1200);
+        CHECK(frame_maximized_place(big, monitors[0].work, monitors) == monitors[0].work);
+        CHECK(frame_maximized_place(big, monitors[1].work, monitors) == big);
+    }
+    /* aboutToQuit flushes a pending move made within 500 ms */
+    {
+        QWidget w; w.setWindowFlags(Qt::FramelessWindowHint); w.setGeometry(100, 100, 400, 300);
+        QPushButton *mx = new QPushButton(&w), *rs = new QPushButton(&w);
+        mx->setObjectName("max_btn_"); rs->setObjectName("restore_btn_"); rs->hide();
+        settings().remove("window/place"); settings().remove("window/maximized"); settings().sync();
+        frame_watch(&w); w.show(); for (int i = 0; i < 10; i++) { QCoreApplication::processEvents(); Sleep(10); }
+        w.setGeometry(70, 80, 405, 305);
+        QMetaObject::invokeMethod(&application, "aboutToQuit");
+        settings().sync();
+        CHECK(settings().value("window/place").toRect() == QRect(70, 80, 405, 305) && !settings().value("window/maximized").toBool());
     }
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);

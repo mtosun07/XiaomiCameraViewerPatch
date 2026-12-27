@@ -339,7 +339,7 @@ While the window is resized, the app moves only a frame and changes the window a
 
 The app shows the resize pointer at every edge, but at the top the title bar takes the mouse and moves the window, and at the bottom right the magnifier takes it. In these places, 6 pixels wide, the module resizes the window itself.
 
-The size and the place of the window are kept in `settings.ini` (`window/place`, `window/maximized`) and used at the next start, unless its title bar would not be on any monitor. In full screen nothing is kept.
+The size and the place of the window are kept in `settings.ini` (`window/place`, `window/maximized`) and used at the next start, unless its title bar would not be on any monitor. When the window is maximized, the saved rectangle is moved onto that monitor (clamped to fit if smaller) so the next start maximizes on the same monitor, while keeping the original normal rectangle in memory for the current session; pending changes are flushed on close or exit. In full screen nothing is kept.
 
 The account name, `user_name_`, has a fixed width of 100 pixels (`0x45DD8F`), and the window can be as narrow as 660. With the buttons of the module beside it, the name would be drawn below them. So the module makes the name narrower when there is not enough room, and gives it its width back later. If that is not enough, the buttons **Update**, **All cameras** and **SD card recordings** keep only their pictures, all three together, and the tooltip has the name. The pictures are drawn in [`src/icons.h`](../src/icons.h).
 

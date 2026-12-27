@@ -115,12 +115,9 @@ private:
             settings().setValue("window/place", m_normal);
             return;
         }
-        const QRect was = m_normal.isValid() ? m_normal : settings().value("window/place").toRect();
-        const QRect r = frame_maximized_place(was, window->geometry(), currentScreens());
-        if (r.isValid()) {
-            m_normal = r;
-            settings().setValue("window/place", r);
-        }
+        if (!m_normal.isValid()) m_normal = settings().value("window/place").toRect();
+        const QRect r = frame_maximized_place(m_normal, window->geometry(), currentScreens());
+        if (r.isValid()) settings().setValue("window/place", r);
     }
     QTimer m_save;
     QRect m_normal;

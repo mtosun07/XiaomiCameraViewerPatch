@@ -14,6 +14,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QScreen>
 #include <QSettings>
 #include <QTimer>
 #include <QToolButton>
@@ -111,13 +112,21 @@ static void frame(QSettings &set)
         f.window.close();
         CHECK(place() == QRect(80, 90, 410, 310) && !maximized());
     }
-    /* maximized on another screen while stored place belongs to an old screen: moves stored place onto the active screen */
+    /* off-screen stored place is ignored on start and replaced by the active screen's place once maximized */
     {
         set.setValue("window/place", QRect(-1585, 360, 1627, 891)); set.setValue("window/maximized", true); set.sync();
         Frame f; f.open();
         f.max->click(); settle();
         const QRect p = place();
         CHECK(maximized() && QRect(0, 0, 800, 800).contains(p) && p.isValid());
+    }
+    /* normal window whose top-left corner is off the screen: maximizing moves the stored place onto the active screen */
+    {
+        Frame f; f.open(); f.restore->click(); settle();
+        f.window.setGeometry(-20, 100, 400, 300); QCoreApplication::processEvents();
+        f.max->click(); settle();
+        const QRect a = QGuiApplication::primaryScreen()->availableGeometry();
+        CHECK(maximized() && place() == QRect(a.x() + (a.width() - 400) / 2, a.y() + (a.height() - 300) / 2, 400, 300));
     }
 }
 
