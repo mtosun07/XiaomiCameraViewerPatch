@@ -54,7 +54,7 @@ Click **SD card recordings** in the title bar of the app, or in the user menu.
 
 - **Download** single recordings, a selection or whole days. A double click downloads a recording, or plays it when it is there.
 - **Time range:** select the recordings between two times, for example 14:10 to 14:40. In the list of all recordings, you give a date with each time, and everything in between is selected. Either way, the list goes to the first selected recording.
-- **Automatic download:** as soon as something is recorded, or every day at a set time. The app must be running. Cameras that are not playing are left out unless you turn on **Open cameras that are not playing**.
+- **Automatic download:** new recordings of a camera that is open are downloaded within about two minutes. With **Open cameras that are not playing**, the others are opened for a moment every 10 minutes to look for new recordings. Or every day at a set time. The app must be running.
 - **Join** recordings into one video for each hour, day, month or time slot, into videos of about 60 minutes, or into a single one. The window shows how many videos this makes before you start. Recordings are never split or re-encoded. Once a joined video is ready, the clips that were downloaded only for it are deleted.
 - **Join what is already here:** select downloaded recordings and choose where the video goes. It is a copy; the recordings stay, and can be joined again. That also works for recordings that are only in a joined video by now: they are taken out of it without any loss, and the video stays as it is. If that is not possible, they are downloaded again from the SD card for it, and removed afterwards.
 - **Import from card:** put the camera's SD card in a card reader and copy the recordings from there. For a full card this is much faster than Wi-Fi. Nothing on the card is changed. It works with cards that have a folder `MIJIA_RECORD_VIDEO`, and with those of the C201, which have files such as `video_0002_0_10_<first>_<last>.mp4` instead.
@@ -215,7 +215,7 @@ These are from the same product families, but no public report of working video 
 
 | Xiaomi Camera Viewer | Patch | Folder |
 |---|---|---|
-| 1.5.3.2 | [1.4.1](../../releases/tag/viewer-1.5.3.2-v1.4.1) | [`viewer-1.5.3.2`](viewer-1.5.3.2) |
+| 1.5.3.2 | [1.4.2](../../releases/tag/viewer-1.5.3.2-v1.4.2) | [`viewer-1.5.3.2`](viewer-1.5.3.2) |
 
 The releases up to 1.3.0 are for Viewer 1.5.3.2, too. Their tags have the form `v1.3.0`.
 

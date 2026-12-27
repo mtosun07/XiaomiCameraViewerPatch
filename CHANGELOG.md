@@ -2,6 +2,23 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/). Each version of Xiaomi Camera Viewer has version numbers of its own; those below are for Viewer 1.5.3.2.
 
+## [1.4.2] - 2026-12-27
+
+Only the add-on module is new. The patched EXE is the same as in 1.2.0 to 1.4.1.
+
+### Fixed
+
+- Automatic downloads stopped finding new recordings of an open camera while the main window was minimized or the camera was on another page or room, because the app only refreshes the recording list while the camera is visible. The add-on now requests the list itself after 100 seconds without a whole list.
+
+### Changed
+
+- With **Open cameras that are not playing**, disconnected cameras are now checked every 10 minutes instead of every 30 minutes.
+- A camera opened automatically is closed after 25 seconds when there is nothing to download, instead of staying open for 60 seconds.
+
+### Added
+
+- The recordings window shows the next check time and a **Check now** button for the selected camera when it is waiting for its next automatic check.
+
 ## [1.4.1] - 2026-12-26
 
 Only the add-on module is new. The patched EXE is the same as in 1.2.0 to 1.4.0.
@@ -121,6 +138,7 @@ Only the add-on module is new. The patched EXE is the same as in 1.2.0.
 - Profiles for 36 more camera models, untested.
 - Camera report form for issues.
 
+[1.4.2]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/viewer-1.5.3.2-v1.4.1...viewer-1.5.3.2-v1.4.2
 [1.4.1]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/viewer-1.5.3.2-v1.4.0...viewer-1.5.3.2-v1.4.1
 [1.4.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.3.0...viewer-1.5.3.2-v1.4.0
 [1.3.0]: https://github.com/mtosun07/XiaomiCameraViewerPatch/compare/v1.2.0...v1.3.0

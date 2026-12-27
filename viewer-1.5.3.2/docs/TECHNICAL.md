@@ -104,6 +104,8 @@ The app asks for the list of recordings over the file channel (RDT). The module 
 
 The channel carries one request at a time. The module waits until the app's own request is answered, and keeps the replies to its own requests from the app.
 
+When the main window is minimized or a camera cell is on another page or room, the app skips its frame handler (`0x4C679F`) unless live recording is on, so its 90-second list refresh (`0x4C7704`) never runs. Once the last whole list on a connected session is 100 seconds old, the module sends the 4-byte command 6 request itself. It uses the same queue as the app's requests, never cuts into a running file transfer, and does not run while the app's own request is active or waiting. Replies to the module's own list requests are kept from the app, including while a session is closing.
+
 That goes on while a session is being closed. A camera cannot be told to stop sending a file, and `libmiss.dll` hands over what arrives until it has closed the session. The app only has a reader for lists (`0x4C8330`). It would take the second word of a part of a video for the length of a list, and it does not check whether it got the memory for that: it writes to address 0 at `0x4C83E6`. The thread of `libmiss.dll` ends with that, and the app waits for it forever without a window. A list that the app has asked for still goes to it.
 
 A reply is only saved if as much came as it says, and if it is a video whose parts (the boxes of the MP4 file) are all complete. What can go wrong:
@@ -150,9 +152,10 @@ The module runs inside the app's process and uses the Qt files that the app ship
 
 To open a camera for a download, it presses the app's own Play and Stop Play buttons in the main window. There are no connections to cameras besides the app's.
 
-- A camera that was opened for a download is closed 60 seconds after the last one. A camera that the user opened stays open, also if that was done with **Connect** in the window of the recordings.
+- A camera that was opened for a download is closed 60 seconds after the last one, or 25 seconds after connecting if nothing was downloaded. A camera that the user opened stays open, also if that was done with **Connect** in the window of the recordings.
+- With **Open cameras that are not playing**, disconnected cameras are opened every 10 minutes to check for new recordings (every 2 minutes if offline or asleep, every 5 minutes while downloads wait). The recordings window shows the next check time and a **Check now** button for the selected camera.
 - In the states 1 (reads the properties) and 8 (disconnects) the app does not take a Play. The button is pressed as soon as the camera is in state 2 or 4.
-- A camera has 90 seconds to connect. The app asks for the list of recordings right after the connection and then about every 90 seconds, and the module can ask for files only after such a list. So if the video is there, but no list, it waits up to 180 seconds.
+- A camera has 90 seconds to connect. The app asks for the list of recordings right after the connection and then about every 90 seconds while the cell is visible (otherwise the module asks after 100 seconds), and the module can ask for files only after such a list. So if the video is there, but no list, it waits up to 180 seconds.
 - **Connect** is not shown while the video of the camera is there, and cannot be pressed while the camera is on its way (states 6, 7 and 9). Until the list comes, the window says that it waits for it.
 
 For the layouts, five functions of the main window are redirected in memory. The file on disk is not changed for this. If the first bytes of any function are not the expected ones, or the memory of any of them cannot be made writable, none is redirected: the layouts stay off and the rest works.
@@ -600,7 +603,7 @@ The app also compares the MD5 of the files it ships with against a table in the 
 | File | SHA-256 |
 |---|---|
 | Original `Xiaomi Camera Viewer.exe` | `8C994A93ECE35CF21DE95B22964FC64C8C579E126F7719404FC6D894D4375442` |
-| Patched `Xiaomi Camera Viewer.exe`, patches 1.2.0 to 1.4.1 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
+| Patched `Xiaomi Camera Viewer.exe`, patches 1.2.0 to 1.4.2 | `94A15B486D1BB434BAFF5B6A55841733BBDC421E597D5EC82B178ABD7B5366E7` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.1.0 | `8244475792F46B241AFE9AF31458DDD66EC5BEB0126C80A2A95EACA6529B98AE` |
 | Patched `Xiaomi Camera Viewer.exe`, patch 1.0.0 | `04B4A9256B61D49194A3A70086264452F2E9DB1DDB3B7701BEDD35468AFDA75E` |
 
