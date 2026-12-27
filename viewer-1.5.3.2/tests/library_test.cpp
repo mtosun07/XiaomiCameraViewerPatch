@@ -748,6 +748,21 @@ static void past(const QString &dir)
     CHECK(l.pastCameras().isEmpty()); l.lookAgain(); CHECK(ids(l.pastCameras()) == "Old|a.b|901,One [two]|a.b|904");
     QSet<DWORD> unlisted; const QVector<dl_clip> all = l.recordings(c, &unlisted);
     CHECK(all.size() == 3 && all[0].start == h - 60 && all[0].seconds == 0 && all[1].start == h && all[1].seconds == 60 && all[2].start == h + 60 && all[2].seconds == 60 && unlisted == QSet<DWORD>({ h - 60 }));
+    CHECK(l.recordingCount(c) == 3);
+    /* recordingCount() stays in sync with recordings() across list growth, full-card rotation, deleted files and folder changes */
+    { dl_camera live = c;
+      setClips("903", { h, h + 60, h + 120 }); live.clips = 3; live.list = 1;
+      CHECK(l.recordingCount(live) == 4 && l.recordings(live, &unlisted).size() == 4);
+      setClips("903", { h + 120, h + 180, h + 240 }); live.clips = 3; live.list = 2;  /* full card: same SD count (3), h + 60 rolled off but stays on disk */
+      CHECK(l.recordingCount(live) == 5 && l.recordings(live, &unlisted).size() == 5 && unlisted == QSet<DWORD>({ h - 60, h + 60 }));
+      CHECK(l.add(live, dl_clip{ h + 300, 60 })); finish(DL_DONE); l.refreshJobs();  /* downloaded clip not in current SD list invalidates cached count */
+      CHECK(l.recordingCount(live) == 6 && l.recordings(live, &unlisted).size() == 6);
+      CHECK(QFile::remove(d + "/Live [some.model 903]/" + stamp(h - 60, "903")));
+      l.lookAgain(); CHECK(l.recordingCount(live) == 4 && l.recordings(live, &unlisted).size() == 4);
+      l.setFolder(dir + "/past2"); CHECK(l.recordingCount(live) == 3);
+      l.setFolder(d); CHECK(l.recordingCount(live) == 4);
+      touch(d + "/Live [some.model 903]/" + stamp(h - 60, "903")); l.lookAgain();
+      setClips("903", { h, h + 60 }); restart(); }
     CHECK(l.recordings(l.pastCameras()[0], &unlisted).size() == 1 && unlisted == QSet<DWORD>({ h }));
     /* taken from the list, also after a restart; there again after the camera was back */
     l.removePast("901"); CHECK(ids(l.pastCameras()) == "One [two]|a.b|904");

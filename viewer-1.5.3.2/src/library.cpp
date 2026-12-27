@@ -218,6 +218,7 @@ QSet<DWORD> Library::saved(const dl_camera &c)
     for (auto q = m_targets.cbegin(); q != m_targets.cend(); ++q) if (q.key().first == c.did && !alone.contains(q.key().second)) count(c.did, *q, 1);
     for (auto q = m_importing.cbegin(); q != m_importing.cend(); ++q) if (q.key().first == c.did && !alone.contains(q.key().second) && !m_targets.contains(q.key())) count(c.did, *q, 1);
     m_saved.insert(c.did, found);
+    m_counts.remove(c.did);
     return found;
 }
 
@@ -309,7 +310,21 @@ QVector<dl_clip> Library::recordings(const dl_camera &c, QSet<DWORD> *unlisted)
     for (const dl_clip &k : v) unlisted->remove(k.start);
     for (DWORD start : *unlisted) v << dl_clip{ start, 0 };
     std::sort(v.begin(), v.end(), [](const dl_clip &a, const dl_clip &b) { return a.start < b.start; });
+    m_counts.insert(c.did, Count{ c.list, c.clips, v.size() });
     return v;
+}
+
+int Library::recordingCount(const dl_camera &c)
+{
+    const QSet<DWORD> have = saved(c);
+    const auto i = m_counts.constFind(c.did);
+    if (i != m_counts.constEnd() && i->list == c.list && i->clips == c.clips) return i->total;
+    const QVector<dl_clip> card = clips(c.did);
+    QSet<DWORD> unseen = have;
+    for (const dl_clip &k : card) unseen.remove(k.start);
+    const int total = card.size() + unseen.size();
+    m_counts.insert(c.did, Count{ c.list, c.clips, total });
+    return total;
 }
 
 QVector<dl_clip> Library::clips(const QByteArray &did) const
@@ -367,7 +382,7 @@ void Library::refreshJobs()
         if (state == DL_QUEUED || state == DL_ACTIVE) { ++t; continue; }
         if (m_saved.contains(did)) {
             if (state == DL_DONE || state == DL_SKIPPED) {
-                m_saved[did].insert(start);
+                if (!m_saved[did].contains(start)) { m_saved[did].insert(start); m_counts.remove(did); }
                 if (j->error == DL_E_DAMAGED) {
                     const QString place = damagedPlace(*t);
                     count(did, *t, -1);
@@ -509,7 +524,7 @@ bool Library::add(const dl_camera &c, const dl_clip &clip, bool first, bool keep
     QHash<ClipKey, dl_job>::const_iterator i = m_jobs.constFind(k);
     if (i != m_jobs.constEnd() && (i->state == DL_QUEUED || i->state == DL_ACTIVE)) return false;
     const QString place = target(c, clip), file = nativePath(place);
-    if (fromPreview(c, clip, place)) { m_saved[c.did].insert(clip.start); m_alone[c.did].insert(clip.start, m_targets.take(k)); return false; }
+    if (fromPreview(c, clip, place)) { m_saved[c.did].insert(clip.start); m_counts.remove(c.did); m_alone[c.did].insert(clip.start, m_targets.take(k)); return false; }
     dl_job j = {};
     j.id = dl_add(c.did, clip, reinterpret_cast<const WCHAR *>(file.utf16()), first, keep);
     if (!j.id) return false;

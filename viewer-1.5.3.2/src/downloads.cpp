@@ -1302,7 +1302,7 @@ private:
             const QByteArray did = m_camera->item(i)->data(Qt::UserRole).toByteArray();
             for (const dl_camera &k : cams) {
                 if (did != k.did) continue;
-                QString s = m_past.contains(did) ? T("No longer in the app") : k.connected ? T("%1 recordings").arg(k.clips) : shownState(did) == CellPlaying ? T("Waiting for the list") : g_connector->state(did) == Connector::Opening || onItsWay(shownState(did)) ? T("Connecting...") : T("Not connected");
+                QString s = m_past.contains(did) ? T("No longer in the app") : k.connected ? T("%1 recordings").arg(did == m_did ? m_clips.size() : g_library->recordingCount(k)) : shownState(did) == CellPlaying ? T("Waiting for the list") : g_connector->state(did) == Connector::Opening || onItsWay(shownState(did)) ? T("Connecting...") : T("Not connected");
                 if (left.contains(did)) s += ", " + T("%1 left").arg(left[did]);
                 m_camera->item(i)->setText(Library::cameraName(k) + '\n' + s);
                 m_camera->item(i)->setToolTip("<p style='white-space:pre'>" + m_camera->item(i)->text().toHtmlEscaped() + "</p>");     /* a name is never taken for HTML */

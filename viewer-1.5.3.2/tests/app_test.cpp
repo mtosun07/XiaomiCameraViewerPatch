@@ -388,15 +388,17 @@ int main(int argc, char **argv)
     CHECK(text(40, 1) == chosen && text(table->indexAt(QPoint(1, 1)).row(), 1) == top);
     *newer = 2; CHECK(x_rdt_send(s, &six, 4) == 0);
     CHECK(wait([&] { return views->item(1)->text().endsWith("/ 302 indirildi"); }) && rows->rowCount() == 72 && views->currentRow() == 6);
+    CHECK(cams->item(0)->text() == name + QString::fromUtf8("\n302 kay\xC4\xB1t"));
     CHECK(table->currentIndex().isValid() && text(table->currentIndex().row(), 1) == current);  /* Shift and the arrow keys go on from the same recording */
     CHECK(go->text().contains("(3)") && text(table->selectionModel()->selection().first().top(), 1) == chosen && text(table->indexAt(QPoint(1, 1)).row(), 1) == top);
     /* a file that was deleted is missed the next time the window is shown */
     { QDirIterator i(dir + "/clips/" + name + " [some.model 123456789]", { "*00-*.mp4", "*01-*.mp4", "*.mp4" }, QDir::Files, QDirIterator::Subdirectories); QStringList moved; while (i.hasNext()) moved << i.next();
       CHECK(moved.size() == 3 && views->item(6)->text().endsWith("\n3 / 72 indirildi") && text(68, 3) == saved_text);
       for (const QString &m : moved) QFile::rename(m, m + ".away");
-      w->hide(); w->show(); CHECK(views->currentRow() == 2 && views->item(6)->text().endsWith("\n0 / 70 indirildi")); views->setCurrentRow(6); CHECK(text(68, 3).isEmpty());
+      w->hide(); w->show(); CHECK(views->currentRow() == 2 && views->item(6)->text().endsWith("\n0 / 70 indirildi") && cams->item(0)->text() == name + QString::fromUtf8("\n300 kay\xC4\xB1t")); views->setCurrentRow(6); CHECK(text(68, 3).isEmpty());
       for (const QString &m : moved) QFile::rename(m + ".away", m);
-      w->hide(); w->show(); CHECK(views->item(6)->text().endsWith("\n3 / 72 indirildi")); }
+      w->hide(); w->show(); CHECK(views->item(6)->text().endsWith("\n3 / 72 indirildi") && cams->item(0)->text() == name + QString::fromUtf8("\n302 kay\xC4\xB1t"));
+      cams->setCurrentRow(2); CHECK(cams->item(0)->text() == name + QString::fromUtf8("\n302 kay\xC4\xB1t")); cams->setCurrentRow(0); views->setCurrentRow(6); }
     /* a double click downloads; what is there can be deleted, after a question */
     { const bool safe = replace("GetDriveTypeW", reinterpret_cast<void *>(fake_drive)); CHECK(safe); if (!safe) return 1; }
     CHECK(replace("SHFileOperationW", reinterpret_cast<void *>(fake_delete)) && replace("SetThreadExecutionState", reinterpret_cast<void *>(fake_awake)));
@@ -727,6 +729,24 @@ int main(int argc, char **argv)
                 CHECK(check_cam.plays == 1 && !next_check->isVisible() && !check_now->isVisible());
                 auto_open->click(); mode->setCurrentIndex(0); emit mode->activated(0);
             }
+        }
+    }
+    /* a non-selected connected camera also includes saved recordings that are no longer on its SD card */
+    {
+        const int off = QDateTime(QDate(2020, 1, 2), QTime(3, 1, 30)).offsetFromUtc() / 60;
+        const QString z = QString::asprintf("%c%02d%02d", off < 0 ? '-' : '+', qAbs(off) / 60, qAbs(off) % 60);
+        const QString extra = dir + "/clips/other.model [other.model 987]/2020-01-02_03-01-30" + z + "-987.mp4";
+        QDir().mkpath(QFileInfo(extra).path()); { QFile v(extra); CHECK(v.open(QIODevice::WriteOnly)); }
+        w->hide(); w->show();
+        int row2 = -1; for (int i = 0; i < cams->count(); i++) if (cams->item(i)->data(Qt::UserRole).toByteArray() == "987") row2 = i;
+        CHECK(row2 > 0 && cams->currentRow() == 0 && x_rdt_send(s2, &six, 4) == 0);
+        if (row2 > 0) {
+            CHECK(wait([&] { return cams->item(row2)->text() == QString::fromUtf8("other.model\n301 kay\xC4\xB1t"); }));
+            cams->setCurrentRow(row2);
+            CHECK(views->item(1)->text() == QString::fromUtf8("T\xC3\xBCm kay\xC4\xB1tlar\n1 / 301 indirildi"));
+            CHECK(QDir(QFileInfo(extra).path()).removeRecursively());
+            w->hide(); w->show();
+            CHECK(cams->item(row2)->text() == QString::fromUtf8("other.model\n300 kay\xC4\xB1t"));
         }
     }
     wait([&] { return minute.elapsed() > 66000; }, 66000); CHECK(minute.elapsed() > 66000 && last.stops == 0 && x_close(s5) == 7);

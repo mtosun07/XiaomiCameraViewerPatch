@@ -9,6 +9,7 @@ Only the add-on module is new. The patched EXE is the same as in 1.2.0 to 1.4.1.
 ### Fixed
 
 - Automatic downloads stopped finding new recordings of an open camera while the main window was minimized or the camera was on another page or room, because the app only refreshes the recording list while the camera is visible. The add-on now requests the list itself after 100 seconds without a whole list.
+- Camera cards in the recordings window only counted recordings still on the camera's SD card, so their numbers did not match **All recordings** when older downloaded recordings were kept on disk.
 
 ### Changed
 

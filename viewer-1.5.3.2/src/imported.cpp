@@ -261,7 +261,7 @@ void Library::importStep()
         if (!d.second) { m_importState.failed++; dropPlace(key, place); continue; }
         m_importState.done++;
         copied.insert(key);
-        if (m_saved.contains(did)) { m_saved[did].insert(d.first); m_alone[did].insert(d.first, place); }
+        if (m_saved.contains(did)) { m_saved[did].insert(d.first); m_counts.remove(did); m_alone[did].insert(d.first, place); }
         const dl_job j = m_jobs.value(key, dl_job());
         if (j.id && j.state == DL_QUEUED) dl_cancel(j.id);      /* it need not come from the camera any more */
     }

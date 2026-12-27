@@ -67,6 +67,7 @@ public:
     void removePast(const QByteArray &did);                 /* from the list above; the files stay */
     QVector<dl_clip> clips(const QByteArray &did) const;    /* oldest first */
     QVector<dl_clip> recordings(const dl_camera &c, QSet<DWORD> *unlisted);     /* the same with those that are here but not in the camera's list; their length is 0 */
+    int recordingCount(const dl_camera &c);                 /* as recordings().size(), cached until the list or saved files change */
     struct Offsets { qint64 day; bool same; int offset; int at(DWORD start); };     /* from UTC, for many clips in order; begins with day -1 */
     static bool inHours(const dl_clip &clip, const QTime &from, const QTime &to, Offsets &offsets);     /* some of it was recorded then, on any day; over midnight if to is earlier */
     static bool inPeriod(const dl_clip &clip, const QDateTime &from, const QDateTime &to, Offsets &offsets);    /* some of it was recorded between the two; they are what the clock shows, given as UTC */
@@ -228,6 +229,8 @@ private:
     bool m_lookedForPast = false;
     QHash<ClipKey, dl_job> m_jobs;
     QHash<QByteArray, QSet<DWORD>> m_saved;                 /* by camera ID; new files are added by refreshJobs() */
+    struct Count { unsigned list, clips; int total; };
+    QHash<QByteArray, Count> m_counts;                      /* cached recordingCount(), by camera ID */
     QHash<ClipKey, QDateTime> m_retry;                      /* when a failed automatic download is tried again */
     QSet<unsigned> m_failuresSeen;                          /* jobs */
     QString m_badFolder;
