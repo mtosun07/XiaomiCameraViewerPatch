@@ -1,6 +1,7 @@
 #include "frame.h"
 #include "library.h"
 #include <QAbstractButton>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPointer>
@@ -14,14 +15,40 @@ static QAbstractButton *maxButton() { return g_window ? g_window->findChild<QAbs
 
 /* ---- the last place ---- */
 
-/* Enough of the title bar can be reached with the mouse. A monitor may be gone since then. */
-static bool reachable(const QRect &window)
+static QVector<FrameScreen> currentScreens()
 {
-    for (const QScreen *s : QGuiApplication::screens()) {
-        const QRect title = QRect(window.topLeft(), QSize(window.width(), 40)) & s->availableGeometry();
+    QVector<FrameScreen> out;
+    for (const QScreen *s : QGuiApplication::screens()) out << FrameScreen{ s->geometry(), s->availableGeometry() };
+    return out;
+}
+
+/* Enough of the title bar can be reached with the mouse. A monitor may be gone since then. */
+static bool reachableIn(const QRect &window, const QVector<FrameScreen> &screens)
+{
+    for (const FrameScreen &s : screens) {
+        const QRect title = QRect(window.topLeft(), QSize(window.width(), 40)) & s.work;
         if (title.width() >= 100 && title.height() >= 20) return true;
     }
     return false;
+}
+
+static int screenIndex(const QPoint &p, const QVector<FrameScreen> &screens)
+{
+    for (int i = 0; i < screens.size(); i++) if (screens[i].bounds.contains(p)) return i;
+    return -1;
+}
+
+/* When a maximized window is moved to another monitor, or maximized before the normal place was saved, the stored
+ * rectangle must sit on the same monitor so the next start maximizes there instead of jumping back. */
+QRect frame_maximized_place(const QRect &saved, const QRect &window, const QVector<FrameScreen> &screens)
+{
+    int cur = screenIndex(window.center(), screens);
+    if (cur < 0) cur = screenIndex(window.topLeft(), screens);
+    if (cur < 0) return saved;
+    if (saved.isValid() && reachableIn(saved, screens) && screenIndex(saved.topLeft(), screens) == cur) return saved;
+    const QRect &a = screens[cur].work;
+    const QSize size = saved.isValid() ? saved.size().boundedTo(a.size()) : QSize(qMin(1280, a.width()), qMin(720, a.height()));
+    return QRect(a.x() + (a.width() - size.width()) / 2, a.y() + (a.height() - size.height()) / 2, size.width(), size.height());
 }
 
 class Place : public QObject {
@@ -31,26 +58,49 @@ public:
         m_save.setSingleShot(true);
         m_save.setInterval(500);
         connect(&m_save, &QTimer::timeout, this, [this] { save(); });
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+            if (m_save.isActive()) { m_save.stop(); save(); }
+            settings().sync();
+        });
         QTimer::singleShot(0, this, [this] { restore(); });     /* the app has placed it by then */
     }
 
 protected:
     bool eventFilter(QObject *, QEvent *e) override
     {
-        if (e->type() == QEvent::Move || e->type() == QEvent::Resize) m_save.start();
+        if (e->type() == QEvent::Move || e->type() == QEvent::Resize || e->type() == QEvent::WindowStateChange) {
+            noteNormal();
+            m_save.start();
+        } else if (e->type() == QEvent::Close) {
+            m_save.stop();
+            save();
+            settings().sync();
+        }
         return false;
     }
 
 private:
+    void noteNormal()
+    {
+        const QWidget *window = static_cast<QWidget *>(parent());
+        const QAbstractButton *max = maxButton(), *restore = window->findChild<QAbstractButton *>("restore_btn_");
+        if (!max || !restore || window->isMinimized() || !max->isVisible() || restore->isVisible()) return;
+        const QRect g = window->geometry();
+        const QVector<FrameScreen> screens = currentScreens();
+        const int i = screenIndex(g.center(), screens);
+        if (i >= 0 && g.width() >= screens[i].work.width() && g.height() >= screens[i].work.height()) return;
+        m_normal = g;
+    }
     void restore()
     {
         QWidget *window = static_cast<QWidget *>(parent());
         const QRect r = settings().value("window/place").toRect();
         QAbstractButton *max = maxButton();
-        if (r.isValid() && reachable(r) && max && max->isVisible()) {
+        if (r.isValid() && reachableIn(r, currentScreens()) && max && max->isVisible()) {
+            m_normal = r;
             window->setGeometry(r);
             if (settings().value("window/maximized").toBool()) max->click();        /* on the screen of its corner */
-        }
+        } else noteNormal();
         window->installEventFilter(this);
     }
     void save()
@@ -58,10 +108,22 @@ private:
         const QWidget *window = static_cast<QWidget *>(parent());
         const QAbstractButton *max = maxButton(), *restore = window->findChild<QAbstractButton *>("restore_btn_");
         if (!max || !restore || window->isMinimized() || max->isVisible() == restore->isVisible()) return;     /* minimized, closed or in full screen */
-        settings().setValue("window/maximized", restore->isVisible());
-        if (max->isVisible()) settings().setValue("window/place", window->geometry());     /* otherwise the one from before counts */
+        const bool maximized = restore->isVisible();
+        settings().setValue("window/maximized", maximized);
+        if (!maximized) {
+            m_normal = window->geometry();
+            settings().setValue("window/place", m_normal);
+            return;
+        }
+        const QRect was = m_normal.isValid() ? m_normal : settings().value("window/place").toRect();
+        const QRect r = frame_maximized_place(was, window->geometry(), currentScreens());
+        if (r.isValid()) {
+            m_normal = r;
+            settings().setValue("window/place", r);
+        }
     }
     QTimer m_save;
+    QRect m_normal;
 };
 
 void frame_watch(QWidget *window)

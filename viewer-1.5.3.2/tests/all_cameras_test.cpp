@@ -90,6 +90,35 @@ static void frame(QSettings &set)
     { Frame f; f.open(); CHECK(f.max->isVisible() && f.window.geometry() == QRect(150, 200, 500, 400)); f.window.move(160, 210); f.window.hide(); f.window.show(); pause(100); CHECK(f.window.pos() == QPoint(160, 210)); }       /* only once for a window */
     for (const QRect &r : { QRect(5000, 100, 400, 300), QRect(100, -200, 400, 300), QRect(-350, 100, 400, 300) }) { set.setValue("window/place", r); set.sync(); Frame f; f.open(); CHECK(f.window.geometry() == QRect(100, 100, 400, 300)); }       /* its monitor is gone */
     set.setValue("window/place", QRect(10, 20, 120, 60)); set.sync(); { Frame f; f.open(); CHECK(f.window.geometry() == QRect(10, 20, 200, 150)); }
+    /* moved and maximized right away (before the 500 ms timer): the new normal place is still saved */
+    {
+        Frame f; f.open();
+        f.window.setGeometry(120, 140, 420, 320);
+        f.layout(); f.max->click(); settle();
+        CHECK(place() == QRect(120, 140, 420, 320) && maximized());
+    }
+    /* even if the maximize handler resizes the window before hiding max_btn_, the normal place is not overwritten with the full work area */
+    {
+        Frame f; f.open(); f.restore->click(); settle();
+        f.window.setGeometry(130, 150, 430, 330);
+        f.window.setGeometry(0, 0, 800, 800); f.max->hide(); f.restore->show(); settle();
+        CHECK(place() == QRect(130, 150, 430, 330) && maximized());
+    }
+    /* moved and closed right away (before the 500 ms timer): flushed on close */
+    {
+        Frame f; f.open(); f.restore->click(); settle();
+        f.window.setGeometry(80, 90, 410, 310);
+        f.window.close();
+        CHECK(place() == QRect(80, 90, 410, 310) && !maximized());
+    }
+    /* maximized on another screen while stored place belongs to an old screen: moves stored place onto the active screen */
+    {
+        set.setValue("window/place", QRect(-1585, 360, 1627, 891)); set.setValue("window/maximized", true); set.sync();
+        Frame f; f.open();
+        f.max->click(); settle();
+        const QRect p = place();
+        CHECK(maximized() && QRect(0, 0, 800, 800).contains(p) && p.isValid());
+    }
 }
 
 struct Seen { QStringList entries; QList<bool> enabled; bool fits = false; int separator = -1; };

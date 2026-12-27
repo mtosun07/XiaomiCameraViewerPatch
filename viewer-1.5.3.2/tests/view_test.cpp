@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include "../src/connect.h"
+#include "../src/frame.h"
 #include "../src/layout.h"
 #include "../src/layout_editor.h"
 #include "../src/text.h"
@@ -438,6 +439,34 @@ int main(int argc, char **argv)
     delete u; g = nullptr; look(); CHECK(!pager->isVisible()); mouse(&window, QEvent::MouseButtonPress, QPoint(5, 5)); view_menu(QPoint(0, 0));
     windowGoes();
     picture(); realWindows(); titleBar();
+    /* maximized window moved across monitors keeps the monitor it ended on */
+    {
+        const QVector<FrameScreen> monitors = {
+            { QRect(-1920, 0, 1920, 1080), QRect(-1920, 0, 1920, 1040) },
+            { QRect(0, 0, 2560, 1440), QRect(0, 0, 2560, 1400) },
+            { QRect(2, -1440, 2560, 1440), QRect(2, -1440, 2560, 1400) },
+            { QRect(-2558, -1440, 2560, 1440), QRect(-2558, -1440, 2560, 1400) },
+        };
+        const QRect on_left(-1585, 360, 1627, 891);
+        /* same monitor: saved normal rectangle is kept */
+        CHECK(frame_maximized_place(on_left, QRect(-1920, 0, 1920, 1040), monitors) == on_left);
+        /* moved maximized from monitor 2 to primary, top-right and top-left: moves onto that monitor */
+        const QRect on_primary = frame_maximized_place(on_left, QRect(0, 0, 2560, 1400), monitors);
+        CHECK(monitors[1].work.contains(on_primary) && on_primary.size() == on_left.size());
+        const QRect on_top_right = frame_maximized_place(on_left, QRect(2, -1440, 2560, 1400), monitors);
+        CHECK(monitors[2].work.contains(on_top_right) && on_top_right.size() == on_left.size());
+        const QRect on_top_left = frame_maximized_place(on_left, QRect(-2558, -1440, 2560, 1400), monitors);
+        CHECK(monitors[3].work.contains(on_top_left) && on_top_left.size() == on_left.size());
+        /* larger normal window moved maximized onto a smaller monitor: clamped to fit */
+        const QRect smaller = frame_maximized_place(QRect(100, 100, 2200, 1200), QRect(-1920, 0, 1920, 1040), monitors);
+        CHECK(smaller == monitors[0].work);
+        /* straddling normal window maximized on primary: topLeft must land on primary */
+        const QRect straddle = frame_maximized_place(QRect(-20, 100, 1600, 900), QRect(0, 0, 2560, 1400), monitors);
+        CHECK(monitors[1].bounds.contains(straddle.topLeft()) && monitors[1].work.contains(straddle));
+        /* no prior saved rect: picks a reachable default on the maximized monitor */
+        const QRect fresh = frame_maximized_place(QRect(), QRect(-2558, -1440, 2560, 1400), monitors);
+        CHECK(fresh.isValid() && monitors[3].work.contains(fresh));
+    }
     printf("%d checks, %d failed\n", checks, fails);
     fflush(stdout);
     return fails != 0;
