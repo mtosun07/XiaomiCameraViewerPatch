@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
+#include <QListWidget>
 #include <QMutex>
 #include <QPushButton>
 #include <QTreeView>
@@ -27,11 +28,12 @@ public:
 };
 
 static const DWORD H = 1790000000;
-static const int CLIPS = 6;
+static int clip_count = 6;
 struct Request { quintptr session; DWORD command, start; };
 static QMutex lock;
 static QVector<Request> requests;                               /* what the camera has not answered yet */
 static QVector<Request> asked;                                  /* all requests for files */
+static int list_requests;                                       /* all list requests (command 6) */
 static quintptr session, last_session = 0x1000;                 /* of the camera; 0: not connected */
 static DWORD silent;                                            /* start of the recording that it does not answer */
 static QVector<QByteArray> app;                                 /* what the app got */
@@ -39,7 +41,7 @@ static QVector<QByteArray> app;                                 /* what the app 
 static int __cdecl send(void *s, const void *d, unsigned n)     /* also on the thread of the queue */
 {
     DWORD v[3] = {}; memcpy(v, d, qMin(n, unsigned(sizeof v))); QMutexLocker l(&lock);
-    requests << Request{ quintptr(s), v[0], v[2] }; if (v[0] == 1) asked << requests.last();
+    requests << Request{ quintptr(s), v[0], v[2] }; if (v[0] == 1) asked << requests.last(); else if (v[0] == 6) list_requests++;
     return 0;
 }
 static void push(quintptr s, const QByteArray &d) { for (int i = 0; i < d.size(); i += 2048) if (!dl_received(reinterpret_cast<void *>(s), d.constData() + i, unsigned(qMin(2048, d.size() - i)))) app << d.mid(i, 2048); }
@@ -50,7 +52,7 @@ static QByteArray video(DWORD start)                            /* its start is 
     return b;
 }
 static QByteArray reply(DWORD start) { const QByteArray v = video(start); return words({ 1, DWORD(v.size()), 0 }) + v; }
-static QByteArray list() { QByteArray b = words({ 6, CLIPS * 8, 0 }); for (int i = 0; i < CLIPS; i++) b += words({ H + DWORD(i) * 60, 60 }); return b; }
+static QByteArray list() { QByteArray b = words({ 6, DWORD(clip_count) * 8, 0 }); for (int i = 0; i < clip_count; i++) b += words({ H + DWORD(i) * 60, 60 }); return b; }
 static void answer()
 {
     QVector<Request> now; { QMutexLocker l(&lock); now = requests; requests.clear(); }
@@ -101,7 +103,7 @@ int main(int argc, char **argv)
         if (i == 1) text_set_turkish(false); if (i == 2) { texts.chinese = true; QCoreApplication::installTranslator(&texts); }
         w->resize(w->minimumSizeHint().width(), 700); pause(700); CHECK(said->isVisible() && said->text().split('\n').contains(U(lines[i])) && said->height() >= said->heightForWidth(said->width()));
         /* the same for a preview, which waits too */
-        QTreeView *table = w->findChild<QTreeView *>(); QLabel *picture = w->findChild<QLabel *>("picture"); QPushButton *play = w->findChild<QPushButton *>("play"); CHECK(table && picture && play && table->model()->rowCount() == CLIPS); if (fails) return 1;
+        QTreeView *table = w->findChild<QTreeView *>(); QLabel *picture = w->findChild<QLabel *>("picture"); QPushButton *play = w->findChild<QPushButton *>("play"); CHECK(table && picture && play && table->model()->rowCount() == clip_count); if (fails) return 1;
         table->setCurrentIndex(table->model()->index(0, 0)); play->click(); pause(700); CHECK(picture->text() == U(lines[i]) && l.previewJob().state == DL_QUEUED && picture->fontMetrics().boundingRect(QRect(0, 0, picture->width(), 10000), Qt::TextWordWrap, picture->text()).height() <= picture->height());
         w->grab().save(dir + QString("/stuck-%1.png").arg(i)); play->click(); pause(50); CHECK(!l.previewJob().id && picture->text() != U(lines[i]));
     }
@@ -116,6 +118,19 @@ int main(int argc, char **argv)
     CHECK(run([&] { return state(4).state == DL_DONE && state(5).state == DL_DONE; }) && right(4) && right(5) && cell.plays == 3);
     /* it was the user who opened the camera: it stays open */
     for (int i = 0; i < 20; i++) { now = now.addSecs(300); pause(20); } CHECK(cell.stops == 2 && cell.con.state == 10 && cam().connected);
+    /* hidden cell and minimized window: the app stops asking for lists, the module refreshes the list and downloads a new recording on its own */
+    {
+        l.setAuto(AutoAlways, QTime(3, 0), true); CHECK(l.autoStep(now) == 0);
+        cell.hide(); w->showMinimized(); app.clear();
+        int before_lists; { QMutexLocker g(&lock); before_lists = list_requests; }
+        clip_count = 7;
+        CHECK(run([&] { l.autoStep(now); return state(6).state == DL_DONE; }));
+        int after_lists; { QMutexLocker g(&lock); after_lists = list_requests; }
+        CHECK(after_lists > before_lists && app.isEmpty() && right(6));
+        w->showNormal();
+        QListWidget *cams = w->findChild<QListWidget *>("cameras"), *views = w->findChild<QListWidget *>("views");
+        CHECK(cams && views && run([&] { return cams->item(0)->text().contains("7") && views->item(1)->text().contains("7 / 7"); }));
+    }
     w->hide(); printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
