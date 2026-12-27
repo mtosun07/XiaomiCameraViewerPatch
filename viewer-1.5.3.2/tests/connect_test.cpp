@@ -427,6 +427,24 @@ static void checking()
     CHECK(c.checkNow("c3", t4.addSecs(230)) && u.plays == 2);
     u.con.state = 10; connected("c3", true); c.step(t4.addSecs(232));
     c.step(t4.addSecs(232 + 120)); CHECK(u.stops == 1);                                 /* stayed open, only the initial renew stop */
+
+    /* AutoDaily: nextCheck() only once the set time has passed and until today's check has run */
+    const QDateTime day(QDate(2026, 12, 11), QTime(2, 50));
+    l.setAuto(AutoDaily, QTime(3, 0), false); l.setAutoOpen(true);
+    CHECK(!c.nextCheck("c1", day).isValid());
+    CHECK(c.nextCheck("c1", day.addSecs(600)).isValid());                               /* 03:00: due */
+    v.con.state = 10; connected("c1", true); cams[0].listed = 1; l.autoStep(day.addSecs(605));
+    connected("c1", false); v.con.state = 2; c.step(day.addSecs(610));
+    CHECK(!c.nextCheck("c1", day.addSecs(615)).isValid());                              /* already done today */
+    CHECK(c.nextCheck("c1", day.addDays(1).addSecs(600)).isValid());                    /* due again tomorrow */
+
+    /* full disk: queued downloads do not schedule a check while paused, matching step() */
+    l.setAuto(AutoOff, QTime(3, 0), false); l.setAutoOpen(false);
+    job("c1", DL_QUEUED); c.step(day.addSecs(700));
+    full = 1; c.step(day.addSecs(702));
+    CHECK(!c.nextCheck("c1", day.addSecs(705)).isValid());
+    full = 0; c.step(day.addSecs(706));
+    CHECK(c.state("c1") == C::Opening || c.nextCheck("c1", day.addSecs(707)).isValid());
     cams.clear(); queue.clear();
 }
 

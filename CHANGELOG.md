@@ -12,12 +12,12 @@ Only the add-on module is new. The patched EXE is the same as in 1.2.0 to 1.4.1.
 
 ### Changed
 
-- With **Open cameras that are not playing**, disconnected cameras are now checked every 10 minutes instead of every 30 minutes.
+- With **Open cameras that are not playing** and **As soon as recorded**, disconnected cameras are now checked every 10 minutes instead of every 30 minutes (and in **Every day at**, retries after the set time use the same interval).
 - A camera opened automatically is closed after 25 seconds when there is nothing to download, instead of staying open for 60 seconds.
 
 ### Added
 
-- The recordings window shows the next check time and a **Check now** button for the selected camera when it is waiting for its next automatic check.
+- The recordings window shows the next check time and a **Check now** button for the selected camera when it is waiting for an automatic check or a retry.
 
 ## [1.4.1] - 2026-12-26
 

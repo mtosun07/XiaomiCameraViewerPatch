@@ -669,11 +669,14 @@ static void test_list_refresh(void)
         Sleep(300); n = sent_n; app_list(s); CHECK(sent_n == n + 1 && sent_cmd(n) == 6);
         push(s, list5, list5_n, 2048); CHECK(app_n == list5_n);
     }
-    /* while the app's own request is running, the module does not send another one */
-    Sleep(500); n = sent_n; app_list(s); CHECK(sent_n == n + 1);
-    Sleep(140); CHECK(sent_n == n + 1);                     /* past list_age, still waiting for the app's reply */
-    push(s, list5, list5_n, 2048); CHECK(app_n == list5_n);
+    /* while the app's own request is running past list_age, the module does not send another one */
+    test_list_ms = 900;
+    Sleep(550); n = sent_n; app_list(s); CHECK(sent_n == n + 1);
+    for (i = 0; i < 6; i++) { push(s, list5 + i * 12, 12, 12); Sleep(70); }        /* reaches 970 ms > list_age while app reply streams */
+    CHECK(sent_n == n + 1);
+    push(s, list5 + 72, list5_n - 72, 2048); CHECK(app_n == list5_n);
     Sleep(250); CHECK(sent_n == n + 1);
+    test_list_ms = 600;
 
     /* if the app asks while our own list request is running, it waits in the same queue and gets its reply afterwards */
     n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
@@ -691,7 +694,7 @@ static void test_list_refresh(void)
     n = sent_n; a = add("refresh", BASE, L"rf1.mp4"); b = add("refresh", BASE + 60, L"rf2.mp4");
     WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 1 && sent_start(n) == BASE);
     make_reply(5000, 91);
-    for (i = 0; i < 14; i++) { push(s, reply + i * 200, 200, 200); Sleep(50); }   /* steady transfer past list_age */
+    for (i = 0; i < 28; i++) { push(s, reply + i * 100, 100, 100); Sleep(25); }   /* steady transfer past list_age */
     CHECK(sent_n == n + 1);                                 /* nothing sent mid-file */
     app_n = 0; push(s, reply + 2800, 5012 - 2800, 2048);
     WAIT(job(a).state == DL_DONE);
@@ -700,7 +703,7 @@ static void test_list_refresh(void)
     push(s, list5, list5_n, 2048); CHECK(app_n == 0);
     WAIT(sent_n == n + 3); CHECK(sent_cmd(n + 2) == 1 && sent_start(n + 2) == BASE + 60);
     /* during the second file, the app queues its own list request: that one goes first and our own does not run */
-    for (i = 0; i < 14; i++) { push(s, reply + i * 200, 200, 200); Sleep(50); }
+    for (i = 0; i < 28; i++) { push(s, reply + i * 100, 100, 100); Sleep(25); }
     app_list(s); CHECK(sent_n == n + 3);
     push(s, reply + 2800, 5012 - 2800, 2048); WAIT(job(b).state == DL_DONE);
     WAIT(sent_n == n + 4); CHECK(sent_cmd(n + 3) == 6);
@@ -729,9 +732,22 @@ static void test_list_refresh(void)
     /* send failure: holds for T_RETRY even if the worker wakes early, and succeeds once sending works again */
     send_result = -1; n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
     a = add("refresh", BASE + 180, L"rf_hold.mp4"); dl_cancel(a);
-    Sleep(40); CHECK(sent_n == n + 1); send_result = 0;
+    Sleep(20); CHECK(sent_n == n + 1); send_result = 0;
     WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6);
     app_n = 0; push(s, list5, list5_n, 2048); CHECK(app_n == 0);
+
+    /* over-large list reply to our own request: kept from the app, keeps the existing whole list, frees the channel after T_IDLE */
+    { BYTE huge[12] = {0}; put(huge, 6); put(huge + 4, 0x7FFFFFFF);
+      n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+      app_n = 0; push(s, huge, 12, 12); CHECK(app_n == 0 && dl_clips("refresh", clips, 8) == 5);
+      Sleep(300); app_list(s); CHECK(sent_n == n + 2);
+      push(s, list5, list5_n, 2048); CHECK(app_n == list5_n); }
+
+    /* disconnect while our own list request is in flight: clears app_own so the next app request goes right out */
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    dl_disconnected(s);
+    app_list(s); CHECK(sent_n == n + 2);
+    push(s, list5, list5_n, 2048); CHECK(app_n == list5_n);
 
     /* reply arriving while closing: kept from the app, and does not overwrite a newer session's list */
     n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
