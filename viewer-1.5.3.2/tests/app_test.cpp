@@ -693,6 +693,42 @@ int main(int argc, char **argv)
     pick(0); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle")); play->click(); CHECK(play->isEnabled() && play->text() == QString::fromUtf8("\xC4\xB0ptal") && picture->text() == QString::fromUtf8("Ba\xC4\x9Flan\xC4\xB1yor..."));
     play->click(); CHECK(play->text() == QString::fromUtf8("\xC3\x96nizle"));
     pause(2500); CHECK(marked("Zeta<i>: Kamera PIN")); cell.con.state = 11; CHECK(wait([&] { return unmarked(); }));     /* still, until it is connected */ w->grab().save(dir + "/window-waiting.png");
+    /* next check time and "Check now" for a camera that is not playing */
+    {
+        QLabel *next_check = w->findChild<QLabel *>("next_check"); QPushButton *check_now = w->findChild<QPushButton *>("check_now");
+        CHECK(next_check && check_now && !next_check->isVisible() && !check_now->isVisible());
+        if (next_check && check_now) {
+            FakeCell check_cam("888", "CheckCam", 11); check_cam.show(); check_cam.hide();
+            CHECK(wait([&] { return cams->count() == 5; }));
+            int row8 = -1; for (int i = 0; i < cams->count(); i++) if (cams->item(i)->data(Qt::UserRole).toByteArray() == "888") row8 = i;
+            CHECK(row8 >= 0); if (row8 >= 0) cams->setCurrentRow(row8);
+            QComboBox *mode = nullptr; for (QComboBox *b : w->findChildren<QComboBox *>()) if (b->count() == 3) mode = b;
+            QAbstractButton *auto_open = button(w, QString::fromUtf8("Oynat\xC4\xB1lmayan")), *include = button(w, "Bu kameray");
+            CHECK(mode && auto_open && include && !next_check->isVisible() && !check_now->isVisible());
+            if (mode && auto_open && include) {
+                mode->setCurrentIndex(1); emit mode->activated(1); auto_open->click();
+                CHECK(wait([&] { return error->isVisible() && error->text().contains("CheckCam") && next_check->isVisible() && check_now->isVisible(); }));
+                const auto check_lang = [&](const QString &prefix, const QString &btn, const char *shot) {
+                    QCoreApplication::processEvents(); QCoreApplication::processEvents();
+                    CHECK(next_check->isVisible() && next_check->text().startsWith(prefix) && next_check->text().size() == prefix.size() + 5);
+                    CHECK(check_now->isVisible() && check_now->isEnabled() && check_now->text() == btn);
+                    CHECK(next_check->width() >= next_check->sizeHint().width() && check_now->width() >= check_now->sizeHint().width() && w->width() == width);
+                    w->grab().save(dir + shot);
+                };
+                check_lang("Sonraki denetim: ", QString::fromUtf8("\xC5\x9Eimdi denetle"), "/window-nextcheck-tr.png");
+                languages->show(); click(languages, english); QCoreApplication::processEvents();
+                check_lang("Next check: ", "Check now", "/window-nextcheck-en.png");
+                languages->show(); click(languages, zh); pause(100);
+                check_lang(QString::fromUtf8("\xE4\xB8\x8B\xE6\xAC\xA1\xE6\xA3\x80\xE6\x9F\xA5\xEF\xBC\x9A"), QString::fromUtf8("\xE7\xAB\x8B\xE5\x8D\xB3\xE6\xA3\x80\xE6\x9F\xA5"), "/window-nextcheck-zh.png");
+                languages->show(); click(languages, turkish); QCoreApplication::processEvents();
+                include->click(); CHECK(!next_check->isVisible() && !check_now->isVisible());
+                include->click(); CHECK(next_check->isVisible() && check_now->isVisible());
+                check_cam.con.state = 2; check_now->click();
+                CHECK(check_cam.plays == 1 && !next_check->isVisible() && !check_now->isVisible());
+                auto_open->click(); mode->setCurrentIndex(0); emit mode->activated(0);
+            }
+        }
+    }
     wait([&] { return minute.elapsed() > 66000; }, 66000); CHECK(minute.elapsed() > 66000 && last.stops == 0 && x_close(s5) == 7);
     void **late = reinterpret_cast<void **>(GetProcAddress(GetModuleHandleA("libmiss.dll"), "fake_late")); CHECK(late != nullptr); if (late) *late = s; app_bytes = 0;
     CHECK(x_close(s2) == 7 && x_close(s) == 7);

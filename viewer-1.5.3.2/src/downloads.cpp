@@ -113,9 +113,23 @@ public:
         QGridLayout *g = new QGridLayout(this);
         g->setSpacing(8);
         g->addWidget(m_cameraLabel = new QLabel, 0, 0, Qt::AlignTop);
-        g->addWidget(m_camera = new QListWidget, 0, 1, 1, 2);
-        g->addWidget(m_connect = new QPushButton, 0, 3);
-        g->addWidget(m_remove = new QPushButton, 0, 3);     /* only one of the two is shown */
+        QHBoxLayout *topRow = new QHBoxLayout;
+        topRow->addWidget(m_camera = new QListWidget, 1);
+        QVBoxLayout *cameraActions = new QVBoxLayout;
+        cameraActions->setSpacing(4);
+        QHBoxLayout *cameraButtons = new QHBoxLayout;
+        cameraButtons->setSpacing(6);
+        cameraButtons->addStretch();
+        cameraButtons->addWidget(m_checkNow = new QPushButton);
+        cameraButtons->addWidget(m_connect = new QPushButton);
+        cameraButtons->addWidget(m_remove = new QPushButton);     /* not shown together with Connect */
+        cameraActions->addLayout(cameraButtons);
+        cameraActions->addWidget(m_nextCheck = new QLabel, 0, Qt::AlignRight);
+        cameraActions->addStretch();
+        topRow->addLayout(cameraActions);
+        g->addLayout(topRow, 0, 1, 1, 3);
+        m_checkNow->setObjectName("check_now");
+        m_nextCheck->setObjectName("next_check");
         m_cameraLabel->setMargin(4);
         m_camera->setObjectName("cameras");
         m_camera->setFlow(QListView::LeftToRight);
@@ -260,7 +274,7 @@ public:
         connect(m_table, &QTreeView::customContextMenuRequested, this, [this](const QPoint &p) { if (m_table->indexAt(p).isValid()) clipMenu(m_table->viewport()->mapToGlobal(p)); });
         connect(m_camera, &QListWidget::customContextMenuRequested, this, [this](const QPoint &p) { if (const QListWidgetItem *i = m_camera->itemAt(p)) cameraMenu(i->data(Qt::UserRole).toByteArray(), m_camera->viewport()->mapToGlobal(p)); });
         /* These can be disabled by what they do. Qt would give the focus to the next box then, and select the text in it. */
-        for (QPushButton *b : { m_download, m_delete, m_retry, m_cancelSome, m_cancel, m_none }) connect(b, &QPushButton::clicked, this, [this] { m_table->setFocus(); });
+        for (QPushButton *b : { m_download, m_delete, m_retry, m_cancelSome, m_cancel, m_none, m_checkNow }) connect(b, &QPushButton::clicked, this, [this] { m_table->setFocus(); });
         connect(m_delete, &QPushButton::clicked, this, [this] { remove(); });
         connect(m_retry, &QPushButton::clicked, this, [this] { retry(); });
         connect(m_cancelSome, &QPushButton::clicked, this, [this] { cancelSelected(); });
@@ -299,10 +313,11 @@ public:
         connect(m_time, &QTimeEdit::editingFinished, this, [this] { storeAuto(); });
         connect(m_older, &QCheckBox::clicked, this, [this] { storeAuto(); });
         connect(m_connect, &QPushButton::clicked, this, [this] { g_connector->open(m_did, QDateTime::currentDateTime(), true); refresh(); });
+        connect(m_checkNow, &QPushButton::clicked, this, [this] { g_connector->checkNow(m_did, QDateTime::currentDateTime()); refresh(); });
         connect(m_import, &QPushButton::clicked, this, [this] { importCard(); });
         connect(m_remove, &QPushButton::clicked, this, [this] { removeCamera(); });
-        connect(m_autoOpen, &QCheckBox::clicked, this, [](bool on) { g_library->setAutoOpen(on); });
-        connect(m_include, &QCheckBox::clicked, this, [this](bool on) { g_library->setAutoCamera(m_did, on); });
+        connect(m_autoOpen, &QCheckBox::clicked, this, [this](bool on) { g_library->setAutoOpen(on); refresh(); });
+        connect(m_include, &QCheckBox::clicked, this, [this](bool on) { g_library->setAutoCamera(m_did, on); refresh(); });
 
         QTimer *t = new QTimer(this);
         connect(t, &QTimer::timeout, this, [this] { if (isVisible() && (version() != m_version || (inFront(this) && !m_inFront))) refresh(); });
@@ -402,6 +417,7 @@ private:
         m_include->setText(T("Include this camera"));
         m_autoOpen->setText(T("Open cameras that are not playing"));
         m_connect->setText(T("Connect"));
+        m_checkNow->setText(T("Check now"));
         m_remove->setText(T("Remove from list"));
         m_import->setText(T("Import from card..."));
         m_import->setToolTip(T("Copies the recordings from the SD card of the selected camera, when the card is in a card reader."));
@@ -458,6 +474,7 @@ private:
     {
         g_library->setAuto(AutoMode(m_mode->currentIndex()), m_time->time(), m_older->isChecked());
         autoControls();
+        refresh();
     }
 
     /* ---- an SD card in a card reader ---- */
@@ -1273,6 +1290,11 @@ private:
         m_connect->setVisible(c && !c->connected && !past && shown != CellPlaying);     /* there is nothing to connect while its video is there */
         m_remove->setVisible(past);
         m_connect->setEnabled(state != Connector::Opening && !onItsWay(shown));
+        const QDateTime next = c && !c->connected && !past && shown != CellPlaying ? g_connector->nextCheck(m_did, QDateTime::currentDateTime()) : QDateTime();
+        m_nextCheck->setText(next.isValid() ? T("Next check: %1").arg(next.toString("HH:mm")) : QString());
+        m_nextCheck->setVisible(next.isValid());
+        m_checkNow->setVisible(next.isValid());
+        m_checkNow->setEnabled(next.isValid() && state != Connector::Opening && !onItsWay(shown));
         m_error->setText(error);
         m_error->setVisible(!error.isEmpty());
         const QVector<dl_camera> cams = cameras();
@@ -1306,14 +1328,14 @@ private:
 
     static QString count(int n, int of) { return T("%1 of %2 downloaded").arg(n).arg(of); }
 
-    QLabel *m_cameraLabel, *m_selectHint, *m_folderLabel, *m_autoLabel, *m_hint, *m_now, *m_error, *m_joinLabel, *m_autoJoinLabel, *m_plan, *m_rangeLabel;
+    QLabel *m_cameraLabel, *m_selectHint, *m_folderLabel, *m_autoLabel, *m_hint, *m_now, *m_error, *m_joinLabel, *m_autoJoinLabel, *m_plan, *m_rangeLabel, *m_nextCheck;
     QLineEdit *m_folder;
     QComboBox *m_mode, *m_join, *m_autoJoin, *m_folders;
     QListWidget *m_camera, *m_views;
     QTreeView *m_table;
     Clips *m_model;
     Preview *m_preview;
-    QPushButton *m_all, *m_new, *m_none, *m_range, *m_download, *m_delete, *m_retry, *m_cancelSome, *m_cancel, *m_change, *m_open, *m_connect, *m_remove, *m_import;
+    QPushButton *m_all, *m_new, *m_none, *m_range, *m_download, *m_delete, *m_retry, *m_cancelSome, *m_cancel, *m_change, *m_open, *m_connect, *m_checkNow, *m_remove, *m_import;
     QProgressBar *m_progress;
     QTimeEdit *m_time, *m_from, *m_to;
     QDateEdit *m_fromDay, *m_toDay;

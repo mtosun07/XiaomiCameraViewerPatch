@@ -27,7 +27,7 @@ static const char WINDOW_STYLE[] =
     "QHeaderView::section{background:#f2f2f2;border:0;border-bottom:1px solid #cccccc;padding:5px}"
     "QProgressBar{border:1px solid #cccccc;border-radius:4px;background:#f2f2f2;text-align:center;min-height:16px}"
     "QProgressBar::chunk{background:#00bc9c}"
-    "QLabel#hint{color:#7f7f7f}"
+    "QLabel#hint,QLabel#next_check{color:#7f7f7f}"
     "QLineEdit{border:0;background:transparent}"
     "QLabel#picture{background:#1e1e1e;color:#cccccc;padding:0 12px}"
     "QMenu{background:#ffffff;border:1px solid #cccccc}"

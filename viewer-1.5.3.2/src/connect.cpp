@@ -6,8 +6,9 @@
 static const int OPEN_SECONDS = 90;                             /* the app itself tries several times */
 static const int LIST_SECONDS = 180;                            /* the same once its video is there: the app asks for the list about every 90 seconds */
 static const int LATE_SECONDS = 90;                             /* a camera that was given up can still connect: Stop Play is lost while the app waits for the cloud */
+static const int CHECK_SECONDS = 25;                            /* when nothing is downloaded: enough for autoStep() to look at the list */
 static const int LINGER_SECONDS = 60;                           /* time for a new list, and for a next download */
-static const int RETRY_SECONDS = 30 * 60;                       /* between two automatic openings of a camera */
+static const int RETRY_SECONDS = 10 * 60;                       /* between two automatic openings of a camera */
 static const int QUEUE_SECONDS = 5 * 60;                        /* the same while clips of it wait, and it did connect last time */
 static const int TOUCH_SECONDS = 10;                            /* a connection that ends this soon after a click was stopped by the user */
 static const int RENEW_SECONDS = 30 * 60;                       /* between two new connections, because the video stops for a moment */
@@ -85,6 +86,41 @@ bool Connector::open(const QByteArray &did, const QDateTime &now, bool stay)
     i.tried = i.since = now;
     i.ours = !stay;
     return press(did, now);
+}
+
+bool Connector::checkNow(const QByteArray &did, const QDateTime &now)
+{
+    return open(did, now, m_items.value(did).owed);
+}
+
+bool Connector::isBusy(const QByteArray &did) const
+{
+    if (!dl_paused()) for (const dl_job &j : m_library->jobs()) if (did == j.did && (j.state == DL_QUEUED || j.state == DL_ACTIVE)) return true;
+    const dl_job &p = m_library->previewJob();
+    return p.id && did == p.did && (p.state == DL_QUEUED || p.state == DL_ACTIVE);
+}
+
+int Connector::pauseSeconds(const Item &i, bool waiting)
+{
+    return i.reason == Offline || i.reason == Asleep ? OFFLINE_SECONDS
+           : i.owed || (waiting && i.state == Idle) ? QUEUE_SECONDS : RETRY_SECONDS;
+}
+
+QDateTime Connector::nextCheck(const QByteArray &did, const QDateTime &now) const
+{
+    const QWidget *cell = cell_find(did);
+    if (!cell) return QDateTime();
+    const int shown = cell_state(cell);
+    if (shown == CellPlaying || shown == CellAuthing || shown == CellConnecting || shown == CellWaiting) return QDateTime();
+    const Item i = m_items.value(did);
+    if (i.state == Opening) return QDateTime();
+    for (const dl_camera &c : m_library->cameras())
+        if (did == c.did && c.connected && !(i.renewing && c.stuck)) return QDateTime();
+    const bool waiting = isBusy(did) && !i.left;
+    if (!waiting && !i.owed && !m_library->autoDue(did, now)) return QDateTime();
+    if (!i.tried.isValid()) return now;
+    const QDateTime when = i.tried.addSecs(pauseSeconds(i, waiting));
+    return when > now ? when : now;
 }
 
 /* Presses Play, or waits for the moment when that is possible: step() calls it again until then. */
@@ -166,7 +202,8 @@ void Connector::stopped(const QByteArray &did, const QDateTime &now)
     i.ours = i.renewing = i.owed = false;
     i.left = true;
     i.touched = i.tried = now;                                  /* the connection ends a little later, see step() */
-    if (i.state == Opening) { i.state = Idle; i.reason = NoReason; m_version++; }
+    if (i.state == Opening) { i.state = Idle; i.reason = NoReason; }
+    m_version++;
 }
 
 void Connector::touched(QWidget *w, const QDateTime &now)
@@ -196,7 +233,7 @@ void Connector::step(const QDateTime &now)
         if (there) { seen.on = true; seen.left = seen.renewing = seen.owed = false; seen.failed = NoReason; }
         else if (seen.on) {
             seen.on = false;
-            if (seen.touched.isValid() && seen.touched.secsTo(now) <= TOUCH_SECONDS) { seen.left = true; seen.tried = now; }
+            if (seen.touched.isValid() && seen.touched.secsTo(now) <= TOUCH_SECONDS) { seen.left = true; seen.tried = now; m_version++; }
         }
         const QWidget *cell = cell_find(did);
         const int shown = cell ? cell_state(cell) : 0;
@@ -204,13 +241,12 @@ void Connector::step(const QDateTime &now)
         const Item last = seen;
         const bool waiting = busy.contains(did) && !last.left;
         if (!there && (waiting || last.owed || m_library->autoDue(did, now))) {
-            const int pause = last.reason == Offline || last.reason == Asleep ? OFFLINE_SECONDS
-                              : last.owed || (waiting && last.state == Idle) ? QUEUE_SECONDS : RETRY_SECONDS;
+            const int pause = pauseSeconds(last, waiting);
             if (!last.tried.isValid() || last.tried.secsTo(now) >= pause) open(did, now, last.owed);
         }
         if (!there && last.state == Opening && !last.pressed) press(did, now);
         Item &i = m_items[did];
-        if (there && i.state != Idle) { i.state = Idle; i.reason = NoReason; i.since = now; m_version++; }
+        if (there && i.state != Idle) { i.state = Idle; i.reason = NoReason; i.since = now; i.worked = busy.contains(did); m_version++; }
         else if (i.state == Opening && i.since.secsTo(now) >= (shown == CellPlaying ? LIST_SECONDS : OPEN_SECONDS)) {
             const bool ours = i.ours && i.pressed;
             fail(i, NoAnswer);
@@ -222,8 +258,8 @@ void Connector::step(const QDateTime &now)
             else if (state == CellConnecting || state == CellWaiting || state == CellPlaying) close(did);
         } else if (i.state == Idle && i.ours) {
             if (!there) i.ours = false;                         /* stopped by the user or by the app */
-            else if (busy.contains(did)) i.since = now;
-            else if (i.since.secsTo(now) >= LINGER_SECONDS) { i.ours = false; close(did); }
+            else if (busy.contains(did)) { i.since = now; i.worked = true; }
+            else if (i.since.secsTo(now) >= (i.worked ? LINGER_SECONDS : CHECK_SECONDS)) { i.ours = false; i.tried = now; m_version++; close(did); }
         }
         if (there && c.stuck && busy.contains(did)) renew(did, cell, now);
     }

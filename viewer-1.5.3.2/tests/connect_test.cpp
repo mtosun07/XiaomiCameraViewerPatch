@@ -348,6 +348,88 @@ static void renewing()
     cams.clear(); queue.clear();
 }
 
+/* 10-minute interval, 25-second empty check, nextCheck() and checkNow(). */
+static void checking()
+{
+    typedef Connector C; const QDateTime t(QDate(2026, 12, 10), QTime(12, 0)); cams.clear(); queue.clear(); full = 0;
+    Library l; l.setAuto(AutoAlways, QTime(3, 0), false); l.setAutoOpen(false); C c(&l, nullptr);
+    FakeCell v("c1", "CheckOne", 2), w("c2", "CheckTwo", 11); v.show(); v.hide(); w.show(); w.hide();
+    connected("c1", false); connected("c2", false); c.step(t);
+    /* nothing scheduled while autoOpen is off */
+    CHECK(!c.nextCheck("c1", t).isValid() && !c.nextCheck("gone", t).isValid());
+
+    /* empty check: closes at 25 s (not 24 s), and next check is 10 min after closing */
+    CHECK(c.open("c1", t) && v.plays == 1 && !c.nextCheck("c1", t).isValid());
+    v.con.state = 10; connected("c1", true); c.step(t.addSecs(2));
+    CHECK(!c.nextCheck("c1", t.addSecs(3)).isValid());
+    c.step(t.addSecs(26)); CHECK(v.stops == 0);
+    c.step(t.addSecs(27)); CHECK(v.stops == 1);
+    connected("c1", false); v.con.state = 2; c.step(t.addSecs(29));
+    l.setAutoOpen(true);
+    CHECK(c.nextCheck("c1", t.addSecs(30)) == t.addSecs(27 + 600));
+    /* does not open before 10 min, opens right at 10 min */
+    c.step(t.addSecs(27 + 599)); CHECK(v.plays == 1);
+    c.step(t.addSecs(27 + 600)); CHECK(v.plays == 2 && c.state("c1") == C::Opening && !c.nextCheck("c1", t.addSecs(27 + 600)).isValid());
+
+    /* a download that is already queued at the moment the camera connects keeps it open 60 s even if it ends before the next step */
+    job("c1", DL_ACTIVE); v.con.state = 10; connected("c1", true);
+    const QDateTime t2 = t.addSecs(27 + 602);
+    c.step(t2); queue.clear();
+    c.step(t2.addSecs(25)); CHECK(v.stops == 1);
+    c.step(t2.addSecs(59)); CHECK(v.stops == 1);
+    c.step(t2.addSecs(60)); CHECK(v.stops == 2);
+    connected("c1", false); v.con.state = 2; c.step(t2.addSecs(62));
+
+    /* a long download (> 10 min) does not immediately re-open after closing; and a later empty check resets worked -> 25 s again */
+    const QDateTime t3 = t2.addSecs(700);
+    c.step(t3); CHECK(v.plays == 3);
+    v.con.state = 10; connected("c1", true); job("c1", DL_ACTIVE); c.step(t3.addSecs(2));
+    c.step(t3.addSecs(900)); CHECK(v.stops == 2);               /* 15 min download */
+    queue.clear(); c.step(t3.addSecs(959)); CHECK(v.stops == 2);
+    c.step(t3.addSecs(960)); CHECK(v.stops == 3);               /* tried updated to t3+960 */
+    connected("c1", false); v.con.state = 2; c.step(t3.addSecs(962)); CHECK(v.plays == 3 && c.nextCheck("c1", t3.addSecs(962)) == t3.addSecs(960 + 600));
+    /* checkNow() opens immediately without waiting 10 min, and because nothing downloads this time, closes at 25 s (worked was reset) */
+    CHECK(c.checkNow("c1", t3.addSecs(970)) && v.plays == 4);
+    v.con.state = 10; connected("c1", true); c.step(t3.addSecs(972));
+    c.step(t3.addSecs(972 + 24)); CHECK(v.stops == 3);
+    c.step(t3.addSecs(972 + 25)); CHECK(v.stops == 4);
+    connected("c1", false); v.con.state = 2; c.step(t3.addSecs(972 + 27));
+
+    /* nextCheck() states: playing/connecting/connected/waiting-to-press -> invalid; offline -> 2 min; stopped -> 10 min; excluded -> invalid */
+    v.con.state = 10; CHECK(!c.nextCheck("c1", t3.addSecs(1000)).isValid());
+    for (int st : { 6, 7, 9 }) { v.con.state = st; CHECK(!c.nextCheck("c1", t3.addSecs(1000)).isValid()); }
+    v.con.state = 2; connected("c1", true); CHECK(!c.nextCheck("c1", t3.addSecs(1000)).isValid()); connected("c1", false);
+    CHECK(c.nextCheck("c1", t3.addSecs(1000)) == t3.addSecs(972 + 25 + 600));
+    l.setAutoCamera("c1", false); CHECK(!c.nextCheck("c1", t3.addSecs(1000)).isValid());
+    l.setAutoCamera("c1", true);
+    /* opening while cell is reading properties (state 1, not yet pressed): nextCheck is invalid */
+    { FakeCell r("c4", "ReadCam", 1); r.show(); r.hide(); connected("c4", false); CHECK(c.open("c4", t3.addSecs(1000)) && c.state("c4") == C::Opening && !c.nextCheck("c4", t3.addSecs(1001)).isValid()); }
+    /* offline camera: 2-minute pause */
+    const QDateTime t4 = t3.addSecs(2000);
+    c.step(t4); CHECK(c.reason("c2") == C::Offline && c.nextCheck("c2", t4.addSecs(1)) == t4.addSecs(120));
+    w.con.state = 2; CHECK(c.checkNow("c2", t4.addSecs(10)) && w.plays == 1);
+    /* stopped by user: 10 min pause, checkNow clears left */
+    w.con.state = 10; connected("c2", true); c.step(t4.addSecs(12));
+    c.stopped("c2", t4.addSecs(20)); connected("c2", false); w.con.state = 2; c.step(t4.addSecs(22));
+    CHECK(c.nextCheck("c2", t4.addSecs(25)) == t4.addSecs(22 + 600));
+    CHECK(c.checkNow("c2", t4.addSecs(30)) && w.plays == 2);
+    w.con.state = 10; connected("c2", true); c.step(t4.addSecs(32));
+    c.step(t4.addSecs(32 + 25)); CHECK(w.stops == 1);
+    connected("c2", false); w.con.state = 2; c.step(t4.addSecs(60));
+
+    /* checkNow() on an owed user camera keeps stay = true (does not close after 25 s) */
+    l.setAuto(AutoOff, QTime(3, 0), false); l.setAutoOpen(false);
+    FakeCell u("c3", "OwedCam", 10); u.show(); u.hide(); connected("c3", true); c.step(t4.addSecs(100));
+    connected("c3", true, true); job("c3", DL_QUEUED); c.step(t4.addSecs(120));          /* renew: owed = true */
+    connected("c3", false); u.con.state = 2; c.step(t4.addSecs(122)); CHECK(u.plays == 1); queue.clear();
+    u.con.state = 4; c.step(t4.addSecs(212)); CHECK(c.state("c3") == C::Failed);
+    CHECK(c.nextCheck("c3", t4.addSecs(220)) == t4.addSecs(120 + 300));                 /* QUEUE_SECONDS = 5 min for owed */
+    CHECK(c.checkNow("c3", t4.addSecs(230)) && u.plays == 2);
+    u.con.state = 10; connected("c3", true); c.step(t4.addSecs(232));
+    c.step(t4.addSecs(232 + 120)); CHECK(u.stops == 1);                                 /* stayed open, only the initial renew stop */
+    cams.clear(); queue.clear();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -368,7 +450,7 @@ int main(int argc, char **argv)
 
     /* connected: closed a minute after the last download, not before */
     connected("1", true); c.step(t.addSecs(6)); CHECK(c.state("1") == C::Idle);
-    c.step(t.addSecs(60)); CHECK(a.stops == 0);
+    c.step(t.addSecs(30)); CHECK(a.stops == 0);
     job("1", DL_ACTIVE); c.step(t.addSecs(300)); CHECK(a.stops == 0);
     job("1", DL_DONE); c.step(t.addSecs(359)); CHECK(a.stops == 0);
     c.step(t.addSecs(360)); CHECK(a.stops == 1);
@@ -431,12 +513,13 @@ int main(int argc, char **argv)
     c.step(n.addSecs(90)); CHECK(b.stops == 2);
     d.con.state = 2; c.step(n.addSecs(119)); CHECK(d.plays == 0);
     c.step(n.addSecs(120)); CHECK(d.plays == 1);                /* back online: soon */
-    c.step(n.addSecs(1799)); CHECK(b.plays == 3); c.step(n.addSecs(1800)); CHECK(b.plays == 4);
+    c.step(n.addSecs(599)); CHECK(b.plays == 3); c.step(n.addSecs(600)); CHECK(b.plays == 4);
     /* one that the user played and stopped again is left alone until the next turn */
     FakeCell g("6", "Gamma", 2); connected("6", true); c.step(n.addSecs(1900)); c.touched(&g, n.addSecs(1901)); connected("6", false);
-    c.step(n.addSecs(1902)); c.step(n.addSecs(3701)); CHECK(g.plays == 0); c.step(n.addSecs(3702)); CHECK(g.plays == 1);
+    c.step(n.addSecs(1902)); c.step(n.addSecs(2501)); CHECK(g.plays == 0); c.step(n.addSecs(2502)); CHECK(g.plays == 1);
     opening();
     renewing();
+    checking();
     allCameras();
     windowGoes();
     printf("%d checks, %d failed\n", checks, fails);
