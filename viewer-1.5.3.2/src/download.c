@@ -27,6 +27,9 @@
 #define T_FILE        (15 * 60 * 1000)     /* for one file. The slowest camera took 31 seconds for a minute of video */
 #define T_CHECKED     30000                /* what was seen of the target is true for so long */
 #endif
+#ifndef T_LIST
+#define T_LIST        100000               /* list refresh when the app does not ask, e.g. for a hidden cell */
+#endif
 #define MAX_SPACE     (30 * 60 * 1000)     /* the longest time between two looks */
 #define SPARE         (100u << 20)         /* stays free on the disk */
 #define UNSEEN        (16u << 20)          /* room for a file of a camera that has not sent any yet: a minute of video has 4 to 7 MB */
@@ -36,15 +39,18 @@ BOOL dl_test_write(HANDLE f, const void *p, DWORD n, DWORD *done);
 ULONGLONG dl_test_free(const WCHAR *path);
 int dl_test_gone(const WCHAR *path);
 void *dl_test_grow(void *p, size_t n);
+DWORD dl_test_list_ms(void);
 #define write_file(f, p, n, done) dl_test_write(f, p, n, done)
 #define free_space dl_test_free
 #define root_gone dl_test_gone
 #define grow dl_test_grow
 #define flush_file(f) 0                     /* a slow disk would take longer than the short times of the tests */
+#define list_age() dl_test_list_ms()
 #else
 #define write_file(f, p, n, done) WriteFile(f, p, n, done, NULL)
 #define flush_file(f) dl_flush(f)
 #define grow realloc
+#define list_age() ((DWORD)T_LIST)
 static ULONGLONG free_space(const WCHAR *path)
 {
     WCHAR root[MAX_PATH];
@@ -85,12 +91,15 @@ typedef struct {
     unsigned closing;                      /* the app closes it: the number that dl_closing gave */
     CRITICAL_SECTION send_cs;              /* taken before g_cs, never after */
 
-    /* a request of the app and its reply */
-    int   app_busy, app_replied;
+    /* a request of the app and its reply, or our own list request */
+    int   app_busy, app_replied, app_own;
     DWORD app_cmd, app_tick;
     int   list_on;
     DWORD list_want;
     buf_t list;
+    DWORD list_tick;                       /* last whole list on this session, or when it became ready */
+    int   list_tried;                      /* a list was requested here since the last whole one */
+    DWORD list_tried_tick;
     struct { BYTE data[MAX_REQUEST]; unsigned len; } waiting[MAX_WAITING];
     int   waiting_n;
 
@@ -270,7 +279,7 @@ static void drop_file(session_t *s)
         retry_job(k, DL_E_INCOMPLETE);
     }
     end_file(s);
-    s->late = s->hold = s->waiting_n = s->ready = s->listed = 0;
+    s->late = s->hold = s->waiting_n = s->ready = s->listed = s->list_tried = 0;
     changed();
 }
 
@@ -278,7 +287,7 @@ static void drop_connection(session_t *s)
 {
     drop_file(s);
     buf_free(&s->list);
-    s->list_on = s->app_busy = s->app_replied = 0;
+    s->list_on = s->app_busy = s->app_replied = s->app_own = 0;
 }
 
 static void release(session_t *s)
@@ -313,17 +322,29 @@ static void list_done(session_t *s, int whole)
         if (m != s->cam->count || (m && memcmp(c, s->cam->clips, m * sizeof *c))) s->cam->list++;
         free(s->cam->clips);
         s->cam->clips = c; s->cam->count = m;
-        if (whole) s->listed = 1;
+        if (whole) {
+            int k;
+            DWORD now = GetTickCount();
+            s->listed = 1;
+            for (k = 0; k < MAX_SESSIONS; k++)
+                if (g_sessions[k].handle && !g_sessions[k].closing && g_sessions[k].cam == s->cam) {
+                    g_sessions[k].list_tick = now;
+                    g_sessions[k].list_tried = 0;
+                }
+        }
         changed();
     }
-    s->list_on = s->app_busy = 0;
+    s->list_on = s->app_busy = s->app_own = 0;
     buf_free(&s->list);
 }
 
-/* A chunk of a reply to the app. Returns 1 if the app must not see it. */
+/* A chunk of a reply to the app, or to our own list request. Returns 1 if the app must not see it. */
 static int app_chunk(session_t *s, const BYTE *d, unsigned n)
 {
+    int own;
+    DWORD now;
     if (!s->app_busy) return s->used;                      /* leftovers of a file */
+    own = s->app_own;
     if (!s->app_replied) {
         /* A file that ended early can still send data; the app would take it for its reply. */
         if (s->used && (n < 8 || u32(d) != s->app_cmd)) return 1;
@@ -334,13 +355,14 @@ static int app_chunk(session_t *s, const BYTE *d, unsigned n)
             d += 8; n -= 8;
         }
     }
-    s->app_tick = GetTickCount();
-    s->ready = 1;
+    now = GetTickCount();
+    s->app_tick = now;
+    if (!s->closing && !s->ready) { s->ready = 1; s->list_tick = now; }
     if (s->list_on) {
         if (!buf_add(&s->list, d, n, MAX_LIST + 4096)) { s->list_on = 0; buf_free(&s->list); }
         else if (s->list.n >= s->list_want + 4) { list_done(s, 1); SetEvent(g_wake); }
     }
-    return 0;
+    return own;
 }
 
 /* ---- file replies (g_cs held) ------------------------------------------- */
@@ -480,6 +502,14 @@ static int other_transfer(session_t *s)
     return 0;
 }
 
+static int other_busy(session_t *s)
+{
+    int i;
+    for (i = 0; i < MAX_SESSIONS; i++)
+        if (&g_sessions[i] != s && g_sessions[i].handle && !g_sessions[i].closing && g_sessions[i].cam == s->cam && (g_sessions[i].file != F_NONE || g_sessions[i].app_busy)) return 1;
+    return 0;
+}
+
 /* Both locks held; g_cs is released during the send. */
 static int send_unlocked(session_t *s, const BYTE *d, unsigned n)
 {
@@ -493,11 +523,34 @@ static int send_unlocked(session_t *s, const BYTE *d, unsigned n)
 
 static void app_request(session_t *s, const BYTE *d, unsigned n)
 {
-    s->app_busy = 1; s->app_replied = 0;
+    s->app_busy = 1; s->app_replied = 0; s->app_own = 0;
     s->app_cmd = n >= 4 ? u32(d) : 0;
     s->app_tick = GetTickCount();
     s->list_on = 0;
     buf_free(&s->list);
+}
+
+static int need_list(session_t *s, DWORD now)
+{
+    DWORD age = list_age();
+    if (!s->ready || s->late || s->hold || other_busy(s)) return 0;
+    if (now - s->list_tick < age) return 0;
+    if (s->list_tried && now - s->list_tried_tick < age) return 0;
+    return 1;
+}
+
+static void ask_list(session_t *s)
+{
+    DWORD v = CMD_LIST;
+    app_request(s, (const BYTE *)&v, sizeof v);
+    s->app_own = 1;
+    s->used = 1;
+    s->list_tried = 1;
+    s->list_tried_tick = s->app_tick;
+    if (send_unlocked(s, (const BYTE *)&v, sizeof v)) {
+        s->app_busy = s->app_own = s->list_tried = 0;
+        s->hold = 1; s->hold_tick = GetTickCount();
+    }
 }
 
 static void ask(session_t *s, job_t *k)
@@ -557,7 +610,7 @@ static void step(session_t *s)
     if (s->app_busy && now - s->app_tick > (DWORD)(s->app_replied ? T_IDLE : T_NO_REPLY)) {
         /* A list that stopped early does not replace a whole one. */
         if (s->list_on && (s->list.n >= s->list_want || !s->cam->count)) list_done(s, s->list.n >= s->list_want);
-        else { s->list_on = s->app_busy = 0; buf_free(&s->list); }
+        else { s->list_on = s->app_busy = s->app_own = 0; buf_free(&s->list); }
     }
     if (s->file == F_ASKED && now - s->file_tick > T_NO_REPLY) {
         if ((k = find_job(s->job)) != NULL) { k->ignored = 1; retry_job(k, DL_E_NO_REPLY); }
@@ -594,6 +647,8 @@ static void step(session_t *s)
             memmove(s->waiting, s->waiting + 1, --s->waiting_n * sizeof s->waiting[0]);
             app_request(s, m, n);
             if (send_unlocked(s, m, n)) s->app_busy = 0;
+        } else if (need_list(s, now)) {
+            ask_list(s);
         } else if (s->ready && !s->late && !s->hold && !other_transfer(s) && (k = next_job(s->cam->did)) != NULL) {
             if (is_checked(k)) ask(s, k);
             else { id = k->j.id; need = space_for(k); target = _wcsdup(k->path); }
@@ -729,7 +784,7 @@ int dl_app_send(void *handle, const void *data, unsigned len)
 
     EnterCriticalSection(&s->send_cs);
     EnterCriticalSection(&g_cs);
-    if (s->handle == handle && s->file != F_NONE && len <= MAX_REQUEST) {
+    if (s->handle == handle && !s->closing && (s->file != F_NONE || s->app_own || s->waiting_n) && len <= MAX_REQUEST) {
         /* One request at a time: the app's request goes out after the file. */
         for (i = 0; i < s->waiting_n; i++)
             if (s->waiting[i].len == len && !memcmp(s->waiting[i].data, data, len)) break;
@@ -756,7 +811,7 @@ int dl_received(void *handle, const void *data, unsigned len)
     if (!data || !len) return 0;
     EnterCriticalSection(&g_cs);
     s = find_session(handle);
-    if (s && s->closing && s->app_replied && GetTickCount() - s->app_tick > T_IDLE) s->app_busy = s->app_replied = s->list_on = 0;     /* as in step, which leaves it alone */
+    if (s && s->closing && s->app_replied && GetTickCount() - s->app_tick > T_IDLE) s->app_busy = s->app_replied = s->list_on = s->app_own = 0;     /* as in step, which leaves it alone */
     if (s) {
         if (s->file == F_ASKED || s->file == F_RECEIVING) { file_chunk(s, (const BYTE *)data, len); mine = 1; }
         else if ((mine = app_chunk(s, (const BYTE *)data, len)) != 0 && s->late) {

@@ -75,6 +75,8 @@ ULONGLONG dl_test_free(const WCHAR *path) { wcsncpy(disk_asked, path, MAX_PATH -
 
 /* ---- the memory ---- */
 static volatile LONG grow_calls, grow_fails; static volatile size_t grow_most;
+static volatile LONG test_list_ms = 100000;
+DWORD dl_test_list_ms(void) { return (DWORD)test_list_ms; }
 void *dl_test_grow(void *p, size_t n)
 {
     InterlockedIncrement(&grow_calls);
@@ -618,6 +620,153 @@ static void test_bad_lists(void)
     dl_cancel(0); CHECK(job(a).state == DL_CANCELLED);
 }
 
+/* When the app does not ask for the list (for example in a hidden cell), the module asks for it itself. */
+static void test_list_refresh(void)
+{
+    void *const s = (void *)0xD100, *const other = (void *)0xD200, *const idle = (void *)0xD300;
+    BYTE list5[4096]; unsigned list5_n;
+    dl_clip clips[8]; dl_camera cams[32];
+    LONG n; unsigned a, b, first, i, gen = 0, total;
+    /* close earlier sessions so only these talk */
+    for (i = 0; i < 6; i++) { void *old[] = { S1, S3, S4, S5, (void *)0x6000, (void *)0x8000 }; dl_closed(old[i], dl_closing(old[i])); }
+    for (i = 0; i < 4; i++) { void *old[] = { (void *)0x9000, (void *)0xA000, (void *)0xB000, (void *)0xC000 }; dl_closed(old[i], dl_closing(old[i])); }
+
+    /* a 5-clip list (one new recording) */
+    memcpy(list5, list, list_n); put(list5 + 4, (list_n - 12) + 8);
+    put(list5 + list_n, BASE + 360); put(list5 + list_n + 4, 60);
+    list5_n = list_n + 8;
+
+    test_list_ms = 600;
+    /* an opened session without any reply yet is not asked */
+    n = sent_n; dl_opened(idle, "noready", "m", NULL); Sleep(750); CHECK(sent_n == n);
+    dl_closed(idle, dl_closing(idle));
+
+    /* unanswered own list on a session without any file downloads: late reply is kept from the app, and app_own clears */
+    test_list_ms = 1200;
+    open_ready(idle, "fresh"); n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    Sleep(400); CHECK(!stuck("fresh") && sent_n == n + 1);
+    app_n = 0; push(idle, list, list_n, 2048); CHECK(app_n == 0);
+    app_list(idle); CHECK(sent_n == n + 2);
+    push(idle, list5, list5_n, 2048); CHECK(app_n == list5_n);
+    dl_closed(idle, dl_closing(idle));
+    test_list_ms = 600;
+
+    /* hidden cell: no request before the age, then a 4-byte command 6; its reply stays here and updates the clips */
+    open_ready(s, "refresh"); n = sent_n; app_n = 0;
+    for (i = 0, total = dl_cameras(cams, 32); i < total; i++) if (!strcmp(cams[i].did, "refresh")) gen = cams[i].list;
+    Sleep(250); CHECK(sent_n == n);
+    WAIT(sent_n == n + 1); CHECK(sent[n].s == s && sent[n].n == 4 && sent_cmd(n) == 6);
+    push(s, list5, list5_n, 36);
+    CHECK(app_n == 0 && dl_clips("refresh", clips, 8) == 5 && clips[4].start == BASE + 360);
+    for (i = 0, total = dl_cameras(cams, 32); i < total; i++) if (!strcmp(cams[i].did, "refresh")) CHECK(cams[i].list == gen + 1 && cams[i].listed);
+    /* unchanged list: still refreshes, does not bump list generation */
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent[n].s == s && sent_cmd(n) == 6);
+    push(s, list5, list5_n, 2048); CHECK(app_n == 0);
+    for (i = 0, total = dl_cameras(cams, 32); i < total; i++) if (!strcmp(cams[i].did, "refresh")) CHECK(cams[i].list == gen + 1);
+
+    /* if the app keeps refreshing on time, the module never asks */
+    for (i = 0; i < 3; i++) {
+        Sleep(300); n = sent_n; app_list(s); CHECK(sent_n == n + 1 && sent_cmd(n) == 6);
+        push(s, list5, list5_n, 2048); CHECK(app_n == list5_n);
+    }
+    /* while the app's own request is running, the module does not send another one */
+    Sleep(500); n = sent_n; app_list(s); CHECK(sent_n == n + 1);
+    Sleep(140); CHECK(sent_n == n + 1);                     /* past list_age, still waiting for the app's reply */
+    push(s, list5, list5_n, 2048); CHECK(app_n == list5_n);
+    Sleep(250); CHECK(sent_n == n + 1);
+
+    /* if the app asks while our own list request is running, it waits in the same queue and gets its reply afterwards */
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    app_list(s); CHECK(sent_n == n + 1);                    /* held back, not sent on top of ours */
+    push(s, list, list_n, 36); CHECK(app_n == 0 && dl_clips("refresh", clips, 8) == 4);
+    WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6);
+    push(s, list5, list5_n, 2048); CHECK(app_n == list5_n && dl_clips("refresh", clips, 8) == 5);
+
+    /* a partial app list does not reset the timer for a whole list */
+    Sleep(250); n = sent_n; app_list(s); push(s, list, 28, 28); CHECK(app_n == 28);
+    WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6);     /* module asks after the original whole list aged out */
+    app_n = 0; push(s, list5, list5_n, 2048); CHECK(app_n == 0 && dl_clips("refresh", clips, 8) == 5);
+
+    /* during a file download: never cuts in; goes out between two files, before the next file */
+    n = sent_n; a = add("refresh", BASE, L"rf1.mp4"); b = add("refresh", BASE + 60, L"rf2.mp4");
+    WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 1 && sent_start(n) == BASE);
+    make_reply(5000, 91);
+    for (i = 0; i < 14; i++) { push(s, reply + i * 200, 200, 200); Sleep(50); }   /* steady transfer past list_age */
+    CHECK(sent_n == n + 1);                                 /* nothing sent mid-file */
+    app_n = 0; push(s, reply + 2800, 5012 - 2800, 2048);
+    WAIT(job(a).state == DL_DONE);
+    WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6 && sent[n + 1].n == 4);     /* list between the two files */
+    Sleep(80); CHECK(sent_n == n + 2);                      /* next file waits for the list reply */
+    push(s, list5, list5_n, 2048); CHECK(app_n == 0);
+    WAIT(sent_n == n + 3); CHECK(sent_cmd(n + 2) == 1 && sent_start(n + 2) == BASE + 60);
+    /* during the second file, the app queues its own list request: that one goes first and our own does not run */
+    for (i = 0; i < 14; i++) { push(s, reply + i * 200, 200, 200); Sleep(50); }
+    app_list(s); CHECK(sent_n == n + 3);
+    push(s, reply + 2800, 5012 - 2800, 2048); WAIT(job(b).state == DL_DONE);
+    WAIT(sent_n == n + 4); CHECK(sent_cmd(n + 3) == 6);
+    push(s, list5, list5_n, 2048); CHECK(app_n == list5_n);
+    Sleep(250); CHECK(sent_n == n + 4);
+
+    /* unanswered list request: clears after T_NO_REPLY, does not mark stuck, does not spam, lets files run, retries after list_age */
+    test_list_ms = 1200;
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    Sleep(400); CHECK(!stuck("refresh") && sent_n == n + 1);
+    app_n = 0; push(s, list, list_n, 2048); CHECK(app_n == 0);                    /* late list while idle is kept from the app */
+    a = add("refresh", BASE + 120, L"rf3.mp4"); WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 1);
+    push(s, list, list_n, 2048); CHECK(app_n == 0);                               /* late list while F_ASKED is ignored and kept from app */
+    serve(n + 1); WAIT(job(a).state == DL_DONE);
+    WAIT(sent_n == n + 3); CHECK(sent_cmd(n + 2) == 6);                           /* tried again after list_age */
+    app_n = 0; push(s, list5, list5_n, 2048); CHECK(app_n == 0);
+    test_list_ms = 600;
+
+    /* partial reply to our own list request: does not overwrite the whole list and does not tight-loop */
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    app_n = 0; push(s, list, 28, 28); CHECK(app_n == 0);
+    Sleep(300); CHECK(dl_clips("refresh", clips, 8) == 5 && sent_n == n + 1);
+    WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6);
+    push(s, list5, list5_n, 2048); CHECK(app_n == 0);
+
+    /* send failure: holds for T_RETRY even if the worker wakes early, and succeeds once sending works again */
+    send_result = -1; n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    a = add("refresh", BASE + 180, L"rf_hold.mp4"); dl_cancel(a);
+    Sleep(40); CHECK(sent_n == n + 1); send_result = 0;
+    WAIT(sent_n == n + 2); CHECK(sent_cmd(n + 1) == 6);
+    app_n = 0; push(s, list5, list5_n, 2048); CHECK(app_n == 0);
+
+    /* reply arriving while closing: kept from the app, and does not overwrite a newer session's list */
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    first = dl_closing(s);
+    dl_opened(other, "refresh", "model", NULL); app_list(other); push(other, list5, list5_n, 2048); CHECK(dl_clips("refresh", clips, 8) == 5);
+    app_n = 0; push(s, list, list_n, 36); CHECK(app_n == 0 && dl_clips("refresh", clips, 8) == 5);
+    /* closing session never sends another list request */
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent[n].s == other && sent_cmd(n) == 6);
+    dl_closed(s, first);
+    /* split reply across dl_closing: neither part leaks to the app */
+    app_n = 0; push(other, list5, 36, 36); first = dl_closing(other); push(other, list5 + 36, list5_n - 36, 36); CHECK(app_n == 0);
+    dl_closed(other, first);
+
+    /* two sessions for the same camera: only one asks, and a whole list resets both */
+    open_ready(s, "pair"); open_ready(other, "pair");
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    Sleep(200); CHECK(sent_n == n + 1);
+    app_n = 0; push(sent[n].s, list5, list5_n, 2048); CHECK(app_n == 0 && dl_clips("pair", clips, 8) == 5);
+    Sleep(250); CHECK(sent_n == n + 1);
+    dl_closed(s, dl_closing(s)); dl_closed(other, dl_closing(other));
+
+    /* a session whose initial list stopped early (ready, not listed) gets a whole list on refresh */
+    dl_opened(s, "partial", "m", NULL); app_list(s); push(s, list, 28, 28);
+    WAIT(dl_clips("partial", clips, 8) == 2);
+    n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
+    app_n = 0; push(s, list5, list5_n, 2048); CHECK(app_n == 0 && dl_clips("partial", clips, 8) == 5);
+    for (i = 0, total = dl_cameras(cams, 32); i < total; i++) if (!strcmp(cams[i].did, "partial")) CHECK(cams[i].listed);
+    /* stuck session does not send list refreshes */
+    n = sent_n; a = add("partial", BASE, L"rf_stuck.mp4"); WAIT(sent_n == n + 1 && sent_cmd(n) == 1);
+    WAIT(stuck("partial") == 1); dl_cancel(a);
+    n = sent_n; Sleep(750); CHECK(sent_n == n);
+    dl_closed(s, dl_closing(s));
+    test_list_ms = 100000;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -626,7 +775,7 @@ int main(int argc, char **argv)
     if (!dl_start(fake_send)) return 2;
     make_list();
     test_list(); test_download(); test_no_length(); test_first_word(); test_existing(); test_failures();
-    test_cancel(); test_connections(); test_closing(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_move_while_saving(); test_late_reply(); test_stuck(); test_too_slow(); test_memory(); test_space(); test_no_drive(); test_drops(); test_cut_short(); test_keep_damaged(); test_forget_failed(); test_bad_lists();
+    test_cancel(); test_connections(); test_closing(); test_two_sessions(); test_order(); test_preview(); test_preview_disk(); test_full_disk(); test_move_while_saving(); test_late_reply(); test_stuck(); test_too_slow(); test_memory(); test_space(); test_no_drive(); test_drops(); test_cut_short(); test_keep_damaged(); test_forget_failed(); test_bad_lists(); test_list_refresh();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
