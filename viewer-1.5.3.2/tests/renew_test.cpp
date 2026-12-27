@@ -122,7 +122,7 @@ int main(int argc, char **argv)
     {
         l.setAuto(AutoAlways, QTime(3, 0), true); CHECK(l.autoStep(now) == 0);
         cell.hide(); w->showMinimized(); app.clear();
-        int before_lists; { QMutexLocker g(&lock); before_lists = list_requests; }
+        int before_lists; { QMutexLocker g(&lock); before_lists = list_requests; for (const Request &r : requests) if (r.command == 6) before_lists--; }     /* one that is not answered yet gets the new list */
         clip_count = 7;
         CHECK(run([&] { l.autoStep(now); return state(6).state == DL_DONE; }));
         int after_lists; { QMutexLocker g(&lock); after_lists = list_requests; }

@@ -740,7 +740,7 @@ static void test_list_refresh(void)
     { BYTE huge[12] = {0}; put(huge, 6); put(huge + 4, 0x7FFFFFFF);
       n = sent_n; WAIT(sent_n == n + 1); CHECK(sent_cmd(n) == 6);
       app_n = 0; push(s, huge, 12, 12); CHECK(app_n == 0 && dl_clips("refresh", clips, 8) == 5);
-      Sleep(300); app_list(s); CHECK(sent_n == n + 2);
+      Sleep(430); app_list(s); CHECK(sent_n == n + 2);
       push(s, list5, list5_n, 2048); CHECK(app_n == list5_n); }
 
     /* disconnect while our own list request is in flight: clears app_own so the next app request goes right out */

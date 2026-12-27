@@ -240,7 +240,11 @@ static void previews(const QString &dir)
     finish(DL_DONE); l.refreshJobs(); CHECK(l.previewJob().state == DL_DONE && l.jobs().isEmpty() && !l.saved(c).contains(b.start));
     CHECK(QDir::toNativeSeparators(l.previewFile(c, b)) == paths[1]);
     /* a download takes the file that is there; the other one is asked for */
-    CHECK(!l.add(c, b) && queue.size() == 2 && l.saved(c).contains(b.start) && l.previewFile(c, b) == l.path(c, b));
+    { dl_camera c2 = c; setClips("p1", { now, now + 120 }); c2.clips = 2; c2.list = 1;
+      CHECK(l.recordingCount(c2) == 2);
+      CHECK(!l.add(c2, b) && queue.size() == 2 && l.saved(c2).contains(b.start) && l.previewFile(c2, b) == l.path(c2, b));
+      QSet<DWORD> u; CHECK(l.recordingCount(c2) == 3 && l.recordings(c2, &u).size() == 3);
+      setClips("p1", { now, now + 60, now + 120 }); }
     { QFile f(l.path(c, b)); CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == "video"); }
     CHECK(l.add(c, a) && queue.size() == 3);
     /* cancelled: nothing is left of it, and it can be asked for again */
@@ -640,8 +644,10 @@ static void cards(const QString &dir)
     /* one is here, two wait for the camera, one of those for a joined video, and one is damaged */
     const QByteArray mine = "mine"; { QFile f(l.path(c, { h + 54, 60 })); CHECK(f.open(QIODevice::WriteOnly)); f.write(mine); }
     l.add(c, { h + 654, 60 }); l.join(c, { { h + 1254, 60 }, { h + 1854, 60 } }, { JoinAll, 0 }); CHECK(queue.size() == 3); const QString waits = l.path(c, { h + 654, 60 });
+    CHECK(l.recordingCount(c) == 1);
     CHECK(l.notHere(c, card).size() == 9 && l.importCard(c, card) && !l.importCard(c, card) && l.importState().running && l.working(at(h)) && l.importState().total == 9);
     CHECK(finish_import(l) && l.importState().done == 8 && l.importState().failed == 1 && l.importState().error == 0 && l.importState().percent == 100);
+    { QSet<DWORD> u; CHECK(l.recordingCount(c) == 9 && l.recordings(c, &u).size() == 9); }
     for (int i = 1; i < 10; i++) { const DWORD s = h + 54 + DWORD(i) * 600; CHECK(content(l.path(c, { s, 60 })) == (i == 5 ? QByteArray("-") : i == 4 ? fragmentMp4(i) : plainMp4(i)) && l.saved(c).contains(s) == (i != 5)); }
     CHECK(content(l.path(c, { h + 54, 60 })) == mine && l.path(c, { h + 654, 60 }) == waits && l.path(c, { h + 654, 60 }) == d + "/Card [some.model c1]/" + stamp(h + 654, "c1"));
     for (const dl_job &j : queue) CHECK(j.state == DL_CANCELLED);

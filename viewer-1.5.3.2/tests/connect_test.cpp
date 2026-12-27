@@ -440,11 +440,13 @@ static void checking()
 
     /* full disk: queued downloads do not schedule a check while paused, matching step() */
     l.setAuto(AutoOff, QTime(3, 0), false); l.setAutoOpen(false);
-    job("c1", DL_QUEUED); c.step(day.addSecs(700));
+    const int plays = v.plays;
+    job("c1", DL_QUEUED); l.refreshJobs();
+    CHECK(c.nextCheck("c1", day.addSecs(700)).isValid());
     full = 1; c.step(day.addSecs(702));
-    CHECK(!c.nextCheck("c1", day.addSecs(705)).isValid());
+    CHECK(!c.nextCheck("c1", day.addSecs(705)).isValid() && v.plays == plays);
     full = 0; c.step(day.addSecs(706));
-    CHECK(c.state("c1") == C::Opening || c.nextCheck("c1", day.addSecs(707)).isValid());
+    CHECK(c.state("c1") == C::Opening && v.plays == plays + 1);
     cams.clear(); queue.clear();
 }
 
