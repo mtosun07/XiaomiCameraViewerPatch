@@ -3,7 +3,8 @@
 Adds cameras that the Windows app **Xiaomi Camera Viewer 1.5.3.2** hides, so that you can watch their live video on a PC.
 
 - **Xiaomi Smart Camera C201** (`xiaomi.camera.c201`): tested and working.
-- **36 other models**, such as the C300, C302, C401, C500, CW300, CW400 and CW500: **untested**, a potential fix only. [Your feedback is needed](#untested-models).
+- **Xiaomi Outdoor Camera CW300** (`mxiang.camera.moc006`): [reported to work](#reported-to-work) by a user.
+- **35 other models**, such as the C300, C302, C401, C500, CW400 and CW500: **untested**, a potential fix only. [Your feedback is needed](#untested-models).
 
 The official app hides these cameras because their models are missing from the camera list it downloads from Xiaomi. This patch makes the app read a local copy of that list, with the missing models added.
 
@@ -118,7 +119,7 @@ Click **All cameras** in the title bar and choose **Camera settings**, or choose
 - **Camera on** is the camera itself. While it is off, it neither films nor records to its SD card. That is not the same as **Close all cameras**, which only closes the live video in the app.
 - What is shown in grey cannot be changed here, such as the space on the SD card.
 
-The settings of the three models in the table [Tested with](#tested-with) were compared with the Mi Home app, as far as the app has them. Those of the 36 [untested models](#untested-models) were not. For any other model the window says that there are no settings.
+The settings of the three models in the table [Tested with](#tested-with) were compared with the Mi Home app, as far as the app has them. Those of the 36 [other models](#untested-models) were not. For any other model the window says that there are no settings.
 
 Some settings may not be in the Mi Home app at all. The window gives you access to them, but there is nothing to compare them with. For some, such as **Motion sensitivity**, it is also hard to tell from the camera whether a value has an effect, or the one that its name says. That a change counts as applied only means that the camera has kept the value. You use such settings at your own risk.
 
@@ -141,9 +142,17 @@ For a tested model, the comparison and the correction are in the menu of the rig
 ## Untested models
 
 > [!IMPORTANT]
-> The author does not own these cameras, so **none of them has been tested with this patch**. They are added as a potential solution. A camera may appear in the list and still show no picture, no sound or the wrong pan and tilt direction.
+> The author does not own these cameras, so **none of them was tested before it was added**. They are added as a potential solution. A camera may appear in the list and still show no picture, no sound or the wrong pan and tilt direction.
 
 **If you have one of them, please [report your result](../../issues/new?template=camera-report.yml)**, whether it works or not. Reports decide which models move to the tested list and which get fixed or removed.
+
+### Reported to work
+
+Users of this patch have reported these. What is not named here is not known.
+
+| Camera | Model | Works | Report |
+|---|---|---|---|
+| Xiaomi Outdoor Camera CW300 | `mxiang.camera.moc006` | Live video in every quality, pan and tilt | [#1](https://github.com/mtosun07/XiaomiCameraViewerPatch/issues/1) |
 
 ### More likely to work
 
@@ -162,7 +171,6 @@ Users of other open source software have reported live video from these models o
 | Xiaomi Outdoor Camera CW700S | `isa.camera.700sa` |
 | Xiaomi Smart Camera C301 | `mxiang.camera.c301` |
 | Xiaomi Smart Camera C500 Dual (China) | `mxiang.camera.c500ch` |
-| Xiaomi Outdoor Camera CW300 | `mxiang.camera.moc006` |
 | Xiaomi Outdoor Camera AW300 (China) | `mxiang.camera.mod11` |
 | Xiaomi Outdoor Camera AW300 | `mxiang.camera.mod13` |
 | Xiaomi Smart Camera 3 3K (China) | `xiaomi.camera.069a03` |
@@ -311,7 +319,7 @@ Addresses, bytes and hashes are in [viewer-1.5.3.2/docs/TECHNICAL.md](viewer-1.5
 
 - **No automatic camera list updates.** The patched app does not download new lists. To refresh yours, restore the original, start and close the app once, then build and install again.
 - **App updates remove the patch.** Versions other than 1.5.3.2 are not supported.
-- **Only the C201 is confirmed.** All other added models are [untested](#untested-models).
+- **Only the C201 was tested by the author.** The CW300 was [reported to work](#reported-to-work); all other added models are [untested](#untested-models).
 - **Only three models have tested settings.** Those of the others can be wrong, see [Settings of untested models](#settings-of-untested-models).
 - **Automatic downloads need the app.** They run only while it is open and signed in.
 - **Changes that wait need the app.** A camera gets them only while the app is open and signed in.
